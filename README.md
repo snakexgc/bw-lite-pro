@@ -1,8 +1,8 @@
 # BW Lite
 
-[![CI](https://github.com/yowmamasita/bw-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/yowmamasita/bw-lite/actions/workflows/ci.yml)
+[![CI](https://github.com/snakexgc/bw-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/snakexgc/bw-lite/actions/workflows/ci.yml)
 
-A tiny Chrome and Firefox extension for Bitwarden and Vaultwarden. Around 2,000 lines of plain JavaScript, no build step and no framework.
+A Chrome and Firefox extension for Bitwarden and Vaultwarden, written in plain JavaScript with no build step.
 
 <p>
   <img src="screenshots/popup.png" width="300" alt="Popup with logins for github.com from two vaults">
@@ -11,11 +11,13 @@ A tiny Chrome and Firefox extension for Bitwarden and Vaultwarden. Around 2,000 
 
 It searches your logins, fills them, shows TOTP codes, saves passkeys and signs in with them, and offers to save or update a login after you sign in. Add as many accounts as you like on bitwarden.com, bitwarden.eu or your own Vaultwarden and they show up as one list with a colored tag for each vault.
 
-Click into a login field and the logins for that site show up right under it. Ctrl+Shift+L (Cmd+Shift+L on a Mac) fills the top one without opening the popup, and the login you used last stays on top. Logins inside iframes get filled too, but only when the frame's own address matches. Matching follows Bitwarden's match setting on each URL and its equivalent domains, so google.com and youtube.com count as one site. Logins set to re-prompt for the master password ask for it in the popup before they fill, copy or open, and stay out of the shortcut and the in-page menu.
+With the vault unlocked, opening a saved HTTPS origin automatically fills a recognized login form when exactly one login matches. Forms that appear later on the page are checked too. Automatic filling runs in the top document, respects existing input and leaves submission to you. You can turn it off under **Vaults**.
+
+When several accounts match, click a login field to choose one. Ctrl+Shift+L (Cmd+Shift+L on a Mac) fills the top matching account. The toolbar and shortcut also find login forms inside iframes using each frame's own URL. The toolbar shows the host for embedded logins. When several providers match and the intended embedded form is unclear, the shortcut opens the picker. Manual filling uses Bitwarden's URI match settings and equivalent domains. Logins that require a master-password re-prompt can be filled from the popup after verification.
 
 Passkeys are stored the same way Bitwarden stores them, so the official apps can use the ones you make here and the other way round. If you'd rather use your phone or a security key, one button hands the request back to the browser.
 
-After a submitted login, a small page bar offers a Review save button. Review opens the extension's own confirmation window; the page never hosts the vault or the saved password.
+Submitting a new login, registration or password change can show a **Review save** bar, including when the page stays at the same URL. Matching confirmation fields identify the new password. A username from the preceding step can be carried forward within the same tab, frame and origin for one minute. Registrations create a new login. An identical login already saved for that origin produces no prompt. For updates, the extension's confirmation window shows the target vault, entry and saved URLs. Updating a protected login requires your master password.
 
 <img src="screenshots/save.png" width="408" alt="Save prompt asking which vault to save a new login to">
 
@@ -23,35 +25,34 @@ Opening or unlocking the popup syncs any vault last synced more than 5 minutes a
 
 ## Install
 
-- **Chrome, Edge, Brave:** [Chrome Web Store](https://chromewebstore.google.com/detail/dfjjkaikjkemjhjnpmbimmlbbccngmjb)
-- **Firefox 140+:** [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/bw-lite/)
+To install this build in Chrome, Edge or Brave:
 
-Or load it unpacked in Chrome, for example to run `main`:
-
-1. Download `bw-lite-<version>.zip` from [Releases](https://github.com/yowmamasita/bw-lite/releases) and unzip it somewhere permanent
+1. Download `bw-lite-<version>.zip` from [Releases](https://github.com/snakexgc/bw-lite/releases) and unzip it somewhere permanent
 2. Open `chrome://extensions` and turn on Developer mode
 3. Click Load unpacked and pick the `bw-lite` folder
 
-The unpacked extension's ID is always `edggmjogcnhnppgfidekhhdjpdjcpdmk`; the store versions have their own IDs and their own storage, so a vault added in one isn't in the other.
+The unpacked extension keeps the ID `edggmjogcnhnppgfidekhhdjpdjcpdmk` across releases. The Firefox ZIP is an unsigned extension for temporary loading via `about:debugging`.
 
 ## Security
 
-Your master password never leaves the popup. The vault key and the decrypted list live in the browser's memory-only session storage and are gone when you lock or quit the browser. Never lock keeps the key on disk instead, exactly like Bitwarden's own Never timeout. Cached vault contents on disk are encrypted; account metadata and login tokens are stored in the browser profile. Nothing gets filled without a click or the shortcut. This code hasn't had an independent security review. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Your master password never leaves the popup. The vault key and the decrypted list live in the browser's memory-only session storage and are gone when you lock or quit the browser. Never lock keeps the key on disk instead, exactly like Bitwarden's own Never timeout. Cached vault contents on disk are encrypted. Account metadata and login tokens are stored in the browser profile. Unattended filling requires an explicitly saved HTTPS origin, a same-origin form destination and an entry eligible for filling without a master-password re-prompt. This code hasn't had an independent security review. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 Secure notes, cards and identities aren't supported and stay hidden. Two-step login works with authenticator apps and Bitwarden's emailed new device codes.
 
 ## Development
 
 ```sh
-node test.mjs
+node test/test.mjs
 docker run -d --name bwlite-vw -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true \
   -e LOGIN_RATELIMIT_MAX_BURST=100 -e LOGIN_RATELIMIT_SECONDS=1 vaultwarden/server
-node test.mjs --integration
+node test/test.mjs --integration
 ./pack.sh
 ```
 
-`node test.mjs` runs the offline checks; the optional `--integration` checks use the disposable local Vaultwarden above. CI runs both on every push and pull request, then builds and lints the extension for Firefox.
+`node test/test.mjs` runs the offline checks. Add `--integration` to test against the disposable local Vaultwarden above. CI also runs the browser suite on pushes to `main` and on pull requests, then builds and lints the extension for Firefox.
 
-`./pack.sh` builds `dist/bw-lite-<version>.zip` to load unpacked in Chrome, `dist/bw-lite-<version>-chrome.zip` for the Chrome Web Store and `dist/bw-lite-<version>-firefox.zip` for Firefox Add-ons (Firefox gets `background.scripts` instead of the service worker; `manifest.json` in the repo is the Chrome one). To release, bump `version` in `manifest.json`, commit, and push a matching annotated tag whose message is the release notes (`git tag -a v0.3.3 -m "notes" && git push origin v0.3.3`). The Release workflow runs the tests and publishes the zips and a source archive as a GitHub release. Not every release goes to the stores: for the ones that should, run the Stores workflow (Actions → Stores → Run workflow, or `gh workflow run store.yml -f tag=v0.4.2`); it submits the Firefox zip with the source archive and the release notes to Firefox Add-ons and the Chrome zip to the Chrome Web Store, using the repository secrets `AMO_JWT_ISSUER`, `AMO_JWT_SECRET` ([API key page](https://addons.mozilla.org/developers/addon/api/key/)) and `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` ([how to get them](https://github.com/fregante/chrome-webstore-upload-keys)).
+To exercise the unpacked extension in Chromium against that same disposable server, run `npm install --no-save --no-package-lock playwright@1.65.1`, `npx playwright install chromium`, then `node test/test.mjs --integration --browser`. This checks embedded logins, split registration, protected updates and the resulting credentials in Vaultwarden. It also runs the form recognition regression suite. You can run it independently with `node test/test-forms-browser.mjs`.
+
+To publish a [GitHub Release](https://github.com/snakexgc/bw-lite/releases), set the version in `manifest.json`, commit it and push a matching annotated tag (for example, `v0.4.2` for version `0.4.2`). The Release workflow runs CI and publishes the three extension ZIPs and a source archive. The tag message supplies the release notes. Store submission requires manually running the separate Stores workflow.
 
  Not affiliated with Bitwarden, Inc. MIT licensed. `vendor/argon2.umd.min.js` is [hash-wasm](https://github.com/Daninet/hash-wasm), also MIT. `vendor/public_suffix_list.dat` and the generated `vendor/public_suffix_list.js` are the [Public Suffix List](https://publicsuffix.org/list/) from 2026-10-20, licensed under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/); keep both files together when updating the list, and regenerate the .js with `vendor/psl.sh <list date>`. `vendor/argon2.umd.min.js` is `dist/argon2.umd.min.js` from hash-wasm 4.12.0, unmodified.

@@ -1,16 +1,17 @@
 // Offline checks for bw.js; add --integration to run the optional throwaway Vaultwarden checks:
 //   docker run -d --name bwlite-vw -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true vaultwarden/server
-//   node test.mjs --integration
+//   node test/test.mjs --integration
 import assert from 'node:assert/strict';
 import nodeCrypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import * as bw from './bw.js';
-import { mutateAccounts, withStateLock } from './coord.js';
-import { fillTab } from './autofill.js';
+import * as bw from '../bw.js';
+import { mutateAccounts, withStateLock } from '../coord.js';
+import { fillTab, findFillSites, loginsBySite } from '../autofill.js';
 
-globalThis.hashwasm = createRequire(import.meta.url)('./vendor/argon2.umd.min.js');
+const readSource = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+globalThis.hashwasm = createRequire(import.meta.url)('../vendor/argon2.umd.min.js');
 const SERVER = process.env.SERVER || 'http://localhost:8099';
 const PASSWORD = 'correct horse battery staple';
 
@@ -34,6 +35,12 @@ const rawUnknown = { id: 'raw', revisionDate: '1', type: 1, data: { opaque: 'kee
 await bw.saveCipher({ server: 'https://vault.example', tokens: { access: jwt, expires: Date.now() + 60e3 } }, k,
   { id: 'raw', raw: rawUnknown, key: k, password: 'old', uris: [] },
   { name: 'Name', username: 'u', password: 'new', totp: '', notes: '', uris: [] });
+const submittedBody = savedBody;
+await assert.rejects(bw.saveCipher({ server: 'https://vault.example', tokens: { access: jwt, expires: Date.now() + 60e3 } }, k,
+  { id: 'raw', raw: rawUnknown, key: k, password: 'old', uris: [] },
+  { name: 'Name', username: 'u', password: 'new', totp: '', notes: '', uris: [] }, async () => false),
+  { name: 'Error', message: 'Vault locked or removed before the save finished' }, 'a save revoked during preparation must stop before submitting the cipher');
+assert.equal(savedBody, submittedBody, 'revoking the confirmation leaves the network untouched');
 globalThis.fetch = oldFetch;
 assert.deepEqual(savedBody.data, { opaque: 'keep' }, 'unknown cipher fields survive an edit');
 assert.equal(savedBody.lastKnownRevisionDate, '1', 'edits keep the revision captured by the form for optimistic concurrency');
@@ -134,11 +141,16 @@ else delete globalThis.navigator.locks;
 const oldChrome = globalThis.chrome;
 let fillCalls = 0;
 const fillTargets = [];
+const requestedFiles = [];
 globalThis.chrome = { scripting: { executeScript: async ({ target, files, func }) => {
   fillCalls++;
   fillTargets.push(target);
-  if (files) return [];
-  if (target.allFrames) return [{ frameId: 0, result: 'https://example.com/login' }];
+  if (files) { requestedFiles.push(...files); return []; }
+  if (target.allFrames) return [
+    { frameId: 2, result: { href: 'https://other.example/', score: 200, focused: true, token: 'foreign' } },
+    { frameId: 0, result: { href: 'https://example.com/login', score: 20, focused: false, token: 'top' } },
+    { frameId: 1, documentId: 'winner', result: { href: 'https://example.com/login', score: 30, focused: true, token: 'frame' } },
+  ];
   return [{ result: true }];
 } } };
 let authorized = false;
@@ -146,8 +158,26 @@ assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, asy
 assert.equal(fillCalls, 0, 'fill does not inject before the authorization guard');
 authorized = true;
 assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => authorized), true);
-assert.deepEqual(fillTargets, [{ tabId: 1, allFrames: true }, { tabId: 1, allFrames: true }, { tabId: 1, frameIds: [0] }],
-  'fill checks every frame and fills only the matching one');
+assert.deepEqual(fillTargets, [{ tabId: 1, allFrames: true }, { tabId: 1, allFrames: true }, { tabId: 1, documentIds: ['winner'] }],
+  'fill checks every frame and gives the selected matching document the credentials');
+const manifest = JSON.parse(await readSource('manifest.json'));
+assert.deepEqual(requestedFiles, manifest.content_scripts.find(s => s.all_frames).js);
+assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => true,
+  { frameId: 0, href: 'https://example.com/login' }), true);
+assert.deepEqual(fillTargets.at(-1), { tabId: 1, frameIds: [0] },
+  'manual fill stays in the chosen document even if another matching frame now has focus');
+globalThis.chrome.scripting.executeScript = async ({ files }) => files ? [] : [{ frameId: 0, documentId: 'top-document', result: null }];
+const [topFallback] = await findFillSites({ id: 1, url: 'https://example.com/login' });
+assert.equal(topFallback.frameId, 0, 'a top-site entry listed before any form appears stays bound to the top frame');
+assert.equal(topFallback.documentId, 'top-document');
+const passwordEntry = { uris: ['https://example.com'], username: 'user', password: 'pass' };
+const sameUrl = 'https://example.com/login';
+const eligibleFrames = [
+  { frameId: 0, href: sameUrl, fields: { otp: true } },
+  { frameId: 1, href: sameUrl, fields: { password: true } },
+];
+assert.equal(loginsBySite([passwordEntry], eligibleFrames, null, () => 0).get(passwordEntry)?.frameId, 1,
+  'a top-page OTP form must not mask a matching password form in another frame at the same URL');
 if (oldChrome) globalThis.chrome = oldChrome;
 else delete globalThis.chrome;
 console.log('offline checks ok');
@@ -187,7 +217,7 @@ const bridgeContext = {
     },
   },
 };
-vm.runInNewContext(await readFile('./bridge.js', 'utf8'), bridgeContext);
+vm.runInNewContext(await readSource('bridge.js'), bridgeContext);
 await bridgeListeners.message({ source: bridgeWindow, data: {
   bwliteReq: 'bridge-1', kind: 'get', options: { challenge: 'c', rpId: 'example.com', evil: 'discard' }, evil: 'discard',
 } });
@@ -217,7 +247,7 @@ assert.equal(JSON.stringify(bridgePosts.at(-1).m), JSON.stringify({ bwliteRes: '
 console.log('bridge boundary checks ok');
 
 // Minimal Chrome storage/runtime harness for service-worker regressions; no browser or Docker is needed.
-const changesListeners = [], runtimeListeners = [], tabUpdates = [], sentTabs = [], createdWindows = [];
+const changesListeners = [], runtimeListeners = [], commandListeners = [], tabUpdates = [], sentTabs = [], createdWindows = [];
 const makeArea = (area) => {
   const data = new Map();
   const keyList = (keys) => keys === null ? [...data.keys()] : Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(keys || {});
@@ -236,7 +266,7 @@ globalThis.chrome = {
     onChanged: { addListener: (fn) => changesListeners.push(fn) },
   },
   action: { setBadgeBackgroundColor: () => {}, setBadgeText: async () => {}, openPopup: async () => {} },
-  commands: { onCommand: { addListener: () => {} } },
+  commands: { onCommand: { addListener: fn => commandListeners.push(fn) } },
   tabs: {
     query: async () => [], get: async (id) => ({ id, url: 'https://two.example/home' }),
     sendMessage: async (...args) => sentTabs.push(args),
@@ -246,7 +276,7 @@ globalThis.chrome = {
   runtime: { onMessage: { addListener: (fn) => runtimeListeners.push(fn) } },
   scripting: { executeScript: async () => [] },
 };
-await import(`./background.js?offline=${Date.now()}`);
+await import(`../background.js?offline=${Date.now()}`);
 const sendRuntime = (message, sender = { tab: { id: 1 }, url: 'https://one.example/' }) => new Promise((resolve) => {
   for (const listener of runtimeListeners) {
     let answered = false;
@@ -278,10 +308,87 @@ await sessionStore.set({
 });
 const perAccountMenu = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://shared.example/login' });
 assert.deepEqual(perAccountMenu.map((i) => i.username), ['a'], 'equivalent domains stay scoped to their account');
+{
+  const frameUrl = 'https://one.example/signin';
+  const scripted = chrome.scripting.executeScript;
+  const targetFrames = [];
+  chrome.scripting.executeScript = async ({ target, files, args }) => {
+    if (files) return [];
+    if (!args) return [{ frameId: 2, documentId: 'embedded', result: [
+      { href: frameUrl, focused: true, score: 120, fields: { username: true, password: true } },
+    ] }];
+    if (target.allFrames) return [{ frameId: 2, documentId: 'embedded', result:
+      { href: frameUrl, focused: true, score: 120, token: 'idp-form' } }];
+    targetFrames.push({ documentId: target.documentIds?.[0], username: args[2] });
+    return [{ result: true }];
+  };
+  try {
+    await commandListeners[0]('autofill', { id: 7, url: 'https://portal.example/' });
+    assert.deepEqual(targetFrames, [{ documentId: 'embedded', username: 'a' }],
+      'the keyboard command discovers a login that matches only the identity-provider frame');
+  } finally {
+    chrome.scripting.executeScript = scripted;
+    await localStore.remove('used');
+  }
+}
 await sessionStore.set({ 'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'b', password: 'p', totp: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7', uris: ['https://two.example'] }]) });
 const badTotpFill = await sendRuntime({ bwliteFillKey: 'b:b1' }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.equal(badTotpFill.password, 'p', 'bad TOTP does not suppress password fill');
 assert.equal(badTotpFill.code, null, 'bad TOTP is omitted from the clipboard payload');
+const autoPage = { tab: { id: 1 }, frameId: 0, url: 'https://two.example/home', origin: 'https://two.example' };
+const automatic = (sender, kind = 'login', passwordOnly = false) => sendRuntime({ bwliteAuto: { href: sender.url, kind, passwordOnly } }, sender);
+assert.deepEqual(await automatic(autoPage), { username: 'b', password: 'p' });
+assert.deepEqual(await automatic(autoPage, 'username'), { username: 'b', password: '' });
+{
+  const slot = 'pending:1', credential = { username: 'b', password: 'p' };
+  const step = { at: Date.now(), frameId: 0, origin: autoPage.origin, username: 'different', registration: false };
+  await sessionStore.set({ [slot]: step });
+  assert.equal(await automatic(autoPage, 'login', true), null, 'a password-only step must honor the account already submitted');
+  assert.deepEqual(await automatic(autoPage), credential, 'a separate complete login form checks its own identity');
+  for (const patch of [{ username: 'b' }, { at: Date.now() - 61000 }, { origin: 'https://one.example' }, { frameId: 3 }]) {
+    await sessionStore.set({ [slot]: { ...step, ...patch } });
+    assert.deepEqual(await automatic(autoPage, 'login', true), credential);
+  }
+  await sessionStore.set({ [slot]: { ...step, username: 'b', registration: true } });
+  assert.equal(await automatic(autoPage, 'login', true), null, 'a password-only registration step must stay empty');
+  await sessionStore.remove(slot);
+  await sessionStore.set({ 'pending:3': step });
+  assert.deepEqual(await automatic(autoPage, 'login', true), credential, 'another tab does not affect this password step');
+  await sessionStore.remove('pending:3');
+
+  const set = sessionStore.set.bind(sessionStore);
+  let started, release;
+  const writing = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  sessionStore.set = async values => {
+    if (values[slot]) { started(); await gate; }
+    return set(values);
+  };
+  try {
+    const submitted = sendRuntime({ bwliteSubmit: { username: 'different', password: '' } }, autoPage);
+    await writing;
+    const next = automatic(autoPage, 'login', true);
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    await submitted;
+    assert.equal(await next, null, 'the password lookup waits for the preceding username step to be stored');
+  } finally {
+    release();
+    sessionStore.set = set;
+    await sessionStore.remove(slot);
+  }
+}
+assert.equal(await automatic({ ...autoPage, frameId: 1 }), null);
+assert.equal(await automatic({ ...autoPage, origin: 'null' }), undefined);
+await localStore.set({ autoFill: false });
+assert.equal(await automatic(autoPage), null);
+await localStore.set({ autoFill: true });
+const autoEntry = { id: 'one', username: 'u', password: 'p', uris: ['https://two.example'] };
+for (const entries of [[{ ...autoEntry, reprompt: true }], [autoEntry, { ...autoEntry, id: 'two' }],
+  [{ ...autoEntry, uris: ['https://login.two.example'] }], [{ ...autoEntry, m: [5] }]]) {
+  await sessionStore.set({ 'b:list': JSON.stringify(entries) });
+  assert.equal(await automatic(autoPage), null);
+}
 await Promise.all([
   sendRuntime({ bwliteUsed: { a: 'b', id: 'b1' } }, {}),
   sendRuntime({ bwliteUsed: { a: 'b', id: 'b2' } }, {}),
@@ -352,21 +459,75 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: offerKey }, { tab: { id: 7 }, 
 await sendRuntime({ bwliteSubmit: { username: 'carol', password: '' } }, { tab: { id: 7 }, url: 'https://login.two.example/' });
 assert.equal(sessionStore.data.get('pending:7')?.username, 'carol', 'the username step outlives the service worker');
 await sendRuntime({ bwliteSubmit: { username: '', password: 'pw2' } }, { tab: { id: 7 }, url: 'https://login.two.example/password' });
-const subBefore = sentTabs.length;
-await tabUpdates[0](7, { status: 'complete' }, { id: 7, url: 'https://app.two.example/home', status: 'complete' });
-assert.equal(sentTabs.length, subBefore + 1, 'a sign-in that lands on another subdomain is offered');
-const subKey = sentTabs.at(-1)[1].bwliteBar;
+const landed = { tab: { id: 7 }, frameId: 0, url: 'https://app.two.example/home' };
+const subKey = await sendRuntime({ bwliteBarReady: true }, landed);
+assert.equal(subKey, sentTabs.at(-1)[1].bwliteBar, 'navigation reuses the same offer already available to a SPA');
 assert.equal(sessionStore.data.get(`save:${subKey}`).username, 'carol', 'a two-step login keeps its username');
 assert.equal(sessionStore.data.get(`save:${subKey}`).origin, 'https://login.two.example', 'the offer saves the sign-in page');
-assert.equal(sessionStore.data.has('pending:7'), false, 'a pending login is offered once');
 assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, frameId: 0, url: 'https://two.example/home' })).opened, true,
   'the save offer opens from another page of the same site');
+assert.equal(await sendRuntime({ bwliteBarReady: true }, landed), null, 'opened offers do not reappear');
+await sessionStore.set({ 'b:list': JSON.stringify([autoEntry, { ...autoEntry, id: 'two', username: 'second', password: 'old2' }]) });
+const saveSender = { ...autoPage, tab: { id: 10 } };
+const submit = data => sendRuntime({ bwliteSubmit: data }, saveSender);
+await submit({ username: '', previousPassword: 'old2', password: 'replacement' });
+const changeKey = await sendRuntime({ bwliteBarReady: true }, saveSender);
+assert.equal(sessionStore.data.get(`save:${changeKey}`).id, 'two', 'the old password disambiguates a change');
+assert.equal(sessionStore.data.get(`save:${changeKey}`).previousPassword, undefined);
+await sendRuntime({ bwliteBarDismiss: changeKey }, saveSender);
+assert.equal(sessionStore.data.has(`save:${changeKey}`), false);
+await submit({ username: '', password: 'unknown', previousPassword: 'unrecognized' });
+assert.equal(await sendRuntime({ bwliteBarReady: true }, saveSender), null);
+await submit({ username: 'u', password: 'p' });
+assert.equal(await sendRuntime({ bwliteBarReady: true }, saveSender), null, 'unchanged logins produce no offer');
+await submit({ username: '', password: 'registered', registration: true });
+const newKey = await sendRuntime({ bwliteBarReady: true }, saveSender);
+assert.equal(sessionStore.data.get(`save:${newKey}`).kind, 'add');
+await submit({ username: 'second', password: '' });
+await submit({ username: '', password: 'other-registration', registration: true });
+const separate = await sendRuntime({ bwliteBarReady: true }, saveSender);
+assert.equal(sessionStore.data.get(`save:${separate}`).username, '', 'a login step cannot supply a registration username');
+await submit({ username: '', previousPassword: 'old2', password: 'p' });
+const samePasswordAsOther = await sendRuntime({ bwliteBarReady: true }, saveSender);
+assert.equal(sessionStore.data.get(`save:${samePasswordAsOther}`).id, 'two');
+await sessionStore.set({ 'b:list': JSON.stringify([{ ...autoEntry, name: 'Mailbox', uris: ['https://mail.two.example'] }]) });
+await submit({ username: 'u', password: 'registered', registration: true });
+const registrationKey = await sendRuntime({ bwliteBarReady: true }, saveSender);
+assert.equal(sessionStore.data.get(`save:${registrationKey}`)?.kind, 'add', 'registering on a sibling origin preserves the existing account');
+{
+  const slot = 'pending:10';
+  await submit({ username: 'new-user', password: '', registration: true });
+  const step = sessionStore.data.get(slot);
+  const passwordOnly = { username: '', password: 'new-password', ambiguousPasswordStep: true };
+  for (const [prior, submission, kind, user] of [
+    [step, passwordOnly, 'add', 'new-user'],
+    [step, { username: '', password: 'new-password' }, 'update', 'u'],
+    [step, { ...passwordOnly, username: 'u' }, 'update', 'u'],
+    [step, { ...passwordOnly, previousPassword: 'p' }, 'update', 'u'],
+    [{ ...step, frameId: 2 }, passwordOnly, 'update', 'u'],
+    [{ ...step, origin: 'https://mail.two.example' }, passwordOnly, 'update', 'u'],
+    [{ ...step, at: Date.now() - 61e3 }, passwordOnly, 'update', 'u'],
+  ]) {
+    await sessionStore.set({ [slot]: prior });
+    await submit(submission);
+    const key = await sendRuntime({ bwliteBarReady: true }, saveSender);
+    const offer = sessionStore.data.get(`save:${key}`);
+    assert.deepEqual([offer?.kind, offer?.username], [kind, user], 'only a scoped ambiguous continuation may inherit a registration');
+    await sendRuntime({ bwliteBarDismiss: key }, saveSender);
+  }
+}
+await submit({ username: 'u', password: 'p', registration: true });
+assert.ok(await sendRuntime({ bwliteBarReady: true }, saveSender), 'even identical credentials on another origin can belong to a separate registration');
+await sessionStore.set({ 'b:list': JSON.stringify([autoEntry]) });
+await submit({ username: 'u', password: 'p', registration: true });
+assert.equal(await sendRuntime({ bwliteBarReady: true }, saveSender), null, 'an identical registration on the saved origin is already stored');
+assert.ok(sentTabs.some(([, message]) => message.bwliteBarClosed === registrationKey), 'superseding a same-document save invalidates its visible review');
 console.log('background cache, write, RP, and save-scope checks ok');
 
 // Source-loaded popup harness. It evaluates the production popup code in a
 // small VM DOM/storage environment, so these checks exercise the actual event
 // handlers and start path instead of test-only helper exports.
-const popupSource = await readFile('./popup.js', 'utf8');
+const popupSource = await readSource('popup.js');
 const popupProgram = popupSource
   .replace(/^import[^\n]*\n/gm, '')
   .replace(/\nstart\(\)\.catch\([\s\S]*\);\s*$/, '\n')
@@ -477,7 +638,8 @@ function makePopup(hash, initial = {}, options = {}) {
   };
   const context = {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
-    bw: bwHarness, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts,
+    bw: bwHarness, fillTab: options.fillTab || (async () => false), loginsBySite,
+    findFillSites: async tab => [{ href: tab.url, focused: false }], withStateLock, mutateAccounts,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
     crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
@@ -579,6 +741,65 @@ assert.equal(JSON.stringify((await movePopup.local.get('accounts')).accounts.map
 const saveBase = {
   kind: 'add', username: 'user', password: 'new', origin: 'https://example.com', tabId: 9,
 };
+const protectedAccount = popupAccount('protected', 'Work');
+const protectedItem = popupList(protectedAccount.id, { name: 'Mailbox', uris: ['https://mail.example.com'], rev: '1' })[0];
+const protectedRaw = { id: protectedItem.id, type: 1, revisionDate: '1', reprompt: 1 };
+const writes = [];
+const protectPopup = ({ expires = Date.now() + 10_000, unlock = async value => value === 'correct' ? new Uint8Array(64) : null } = {}) => makePopup('#save=protected-review', {
+  local: { accounts: [protectedAccount], 'protected:profile': { privateKey: 'fixture' }, [`protected:c:${protectedItem.id}`]: protectedRaw },
+  session: { 'protected:key': popupKey, 'protected:list': JSON.stringify([protectedItem]),
+    'save:protected-review': { ...saveBase, kind: 'update', id: protectedItem.id, a: protectedAccount.id, rev: '1', expires } },
+}, { bw: {
+  decryptVault: async ({ ciphers: [raw] }) => [{ ...protectedItem, raw, reprompt: raw.reprompt === 1, rev: raw.revisionDate }],
+  unlock,
+  saveCipher: async (_s, _key, item, value) => { writes.push([item.id, value.password]); return protectedRaw; },
+} });
+const protectedReview = protectPopup();
+await protectedReview.api.start();
+await findButton(protectedReview.app, 'Update').onclick();
+assert.equal(writes.length, 0, 'the current raw cipher requires a master password even when the cached list lacks the flag');
+assert.ok(findButton(protectedReview.app, 'Continue'), 'update displays the master-password challenge');
+const verifyMaster = async (popup, value) => {
+  const form = popup.app.children[1];
+  form.children[0].children[0].value = value;
+  await form.listeners.submit({ preventDefault() {} });
+};
+await verifyMaster(protectedReview, 'wrong');
+assert.equal(writes.length, 0, 'an incorrect master password cannot update a protected entry');
+await verifyMaster(protectedReview, 'correct');
+assert.deepEqual(writes, [[protectedItem.id, 'new']]);
+const changedReview = protectPopup();
+await changedReview.api.start();
+assert.ok(textOf(changedReview.app).includes('Mailbox') && textOf(changedReview.app).includes('https://mail.example.com'),
+  'the user sees the actual vault item and its saved URL before confirming an update');
+await findButton(changedReview.app, 'Update').onclick();
+await changedReview.local.set({ [`protected:c:${protectedItem.id}`]: { ...protectedRaw, revisionDate: '2' } });
+await verifyMaster(changedReview, 'correct');
+assert.equal(writes.length, 1, 'a revision change during re-verification cancels the pending update');
+changedReview.api.closeSave();
+const lockedReview = protectPopup();
+await lockedReview.api.start();
+await findButton(lockedReview.app, 'Update').onclick();
+const lockedForm = lockedReview.app.children[1];
+await lockedReview.session.remove('protected:key');
+lockedForm.children[0].children[0].value = 'correct';
+await lockedForm.listeners.submit({ preventDefault() {} });
+assert.equal(writes.length, 1, 'locking a vault cancels an in-progress master-password check');
+const cancelReview = protectPopup();
+await cancelReview.api.start();
+await findButton(cancelReview.app, 'Update').onclick();
+await findButton(cancelReview.app, 'Cancel').onclick();
+assert.ok(cancelReview.closed && writes.length === 1, 'cancelling the challenge dismisses the offer');
+let finishUnlock;
+const unlockPending = new Promise(resolve => { finishUnlock = resolve; });
+const expiringReview = protectPopup({ expires: Date.now() + 40, unlock: () => unlockPending });
+await expiringReview.api.start();
+await findButton(expiringReview.app, 'Update').onclick();
+const expiringVerification = verifyMaster(expiringReview, 'correct');
+await new Promise(resolve => setTimeout(resolve, 60));
+finishUnlock(new Uint8Array(64));
+await expiringVerification;
+assert.ok(expiringReview.closed && writes.length === 1, 'an offer expiring during key derivation cannot be written');
 const listenerSave = makePopup('#save=listener', {
   local: { accounts: [popupAccount('save')] },
   session: { 'save:listener': { ...saveBase, expires: Date.now() + 10_000 }, 'save:key': popupKey,
@@ -664,7 +885,7 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
       response: { clientDataJSON: 'e30', authenticatorData: 'AA', signature: 'AA', userHandle: null } } } }))),
   };
   ctx.window = ctx;
-  vm.runInNewContext(await readFile('./page.js', 'utf8'), ctx);
+  vm.runInNewContext(await readSource('page.js'), ctx);
   const cred = await ctx.navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1]) } });
   assert.doesNotThrow(() => { 'use strict'; cred.toJSON = () => 'mine'; }, 'credential.toJSON is assignable');
   assert.equal(cred.toJSON(), 'mine');
@@ -673,11 +894,12 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
     'client capabilities keep the native fields and add the platform authenticator');
   console.log('page credential checks ok');
 }
-const inpageSource = await readFile('./inpage.js', 'utf8');
+const inpageSource = await readSource('inpage.js');
 assert.equal(inpageSource.includes('popup.html#save='), false, 'the page bar cannot frame the extension popup');
 assert.equal(inpageSource.includes('attachShadow({ mode: \'closed\' })'), true, 'the save token stays in a closed extension bar');
 assert.match(inpageSource, /addEventListener\('click', async \(e\) => \{[^}]*elementFromPoint/, 'a menu click fills only when it hit the visible menu');
 
+await import('./test-capture.mjs');
 if (!process.argv.includes('--integration')) process.exit(0);
 
 // Registration is not part of the extension; done here with the same primitives.
@@ -729,6 +951,7 @@ vault = await bw.decryptVault(sync, r.userKey);
 assert.equal(vault[0].password, 'pw2');
 assert.deepEqual(vault[0].uris, ['https://example.com', 'https://login.example.org']);
 const c = sync.ciphers[0];
+assert.deepEqual(vault[0].fields, [{ type: 0, name: 'pin', value: '1234' }]);
 assert.equal(c.fields.length, 1, 'custom field kept');
 assert.equal(new TextDecoder().decode(await bw.decrypt(c.passwordHistory[0].password, r.userKey)), 'pw1');
 assert.equal(new TextDecoder().decode(await bw.decrypt(c.login.uris[1].uriChecksum, r.userKey)),
@@ -800,3 +1023,10 @@ const email2 = `argon-${run}@example.com`;
 const reg2 = await register(email2, { kdf: 1, kdfIterations: 3, kdfMemory: 64, kdfParallelism: 4 });
 assert.deepEqual((await bw.login(SERVER, email2, PASSWORD, deviceId)).userKey, reg2.userKey);
 console.log('argon2id login ok');
+if (process.argv.includes('--browser')) {
+  const { browserChecks } = await import('./test-browser.mjs');
+  await browserChecks({ server: SERVER, email, masterPassword: PASSWORD,
+    requireReprompt: item => bw.api(s, `/ciphers/${item.id}`, 'PUT', { ...item.raw, reprompt: 1, encryptedFor: me }),
+    readVault: async () => bw.decryptVault(await bw.api(s, '/sync'), r.userKey) });
+  await import('./test-forms-browser.mjs');
+}

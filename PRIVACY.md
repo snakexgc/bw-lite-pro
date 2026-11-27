@@ -6,6 +6,6 @@ Your vault key and the decrypted list are kept in the browser's memory-only sess
 
 The developer receives nothing: there is no analytics, tracking, advertising or telemetry, and no data is sold or shared with anyone.
 
-The extension reads the page you're on only to find login fields, fill them when you ask, offer to save a login you just submitted, and answer passkey requests from that site.
+The extension checks the current page for login fields. On a saved HTTPS origin it can automatically fill one matching login from an unlocked vault. You can disable automatic filling in Vaults or pick a login manually. Submitting a login, registration or password change can produce a save offer. The extension also handles passkey requests from that site.
 
 Questions: https://github.com/yowmamasita/bw-lite/issues

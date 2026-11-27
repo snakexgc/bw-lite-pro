@@ -1,5 +1,5 @@
 import * as bw from './bw.js';
-import { fillTab } from './autofill.js';
+import { fillTab, findFillSites, loginsBySite } from './autofill.js';
 import { withStateLock, mutateAccounts } from './coord.js';
 
 const app = document.getElementById('app');
@@ -16,7 +16,7 @@ let st, accounts = [], keys = Object.create(null), lists = Object.create(null), 
 // Opened by background.js for a page: #pk=<key> a passkey request or #save=<key>
 // an extension-owned save confirmation window. pk / sv are hand-offs from session storage.
 const [mode, modeKey] = location.hash.slice(1).split('=');
-let pk, sv;
+let pk, sv, tabSites = [];
 let saveCancelled = false;
 let saveTimer;
 
@@ -137,7 +137,7 @@ async function run(btn, err, fn) {
 async function start() {
   let s;
   [st, s, [tab]] = await Promise.all([
-    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   if (mode === 'pk') {
     if (!(pk = s[`pk:${modeKey}`])) return window.close();
@@ -166,6 +166,7 @@ async function start() {
   } else if (window !== top) return; // a web page framing the full popup gets nothing
   pageUrl = /^https?:\/\//i.test(tab?.url) ? tab.url : null;
   host = pageUrl && new URL(pageUrl).hostname;
+  if (!mode && pageUrl) tabSites = await findFillSites(tab);
   if (!st.accounts && st.protectedKey) s = await migrate();
   const rawAccounts = st.accounts;
   accounts = normalizedAccounts(rawAccounts);
@@ -442,9 +443,12 @@ function accountsView() {
         h('button', { title: 'Lower autofill priority', disabled: i === accounts.length - 1, onclick: () => move(i, 1) }, '↓'),
         remove));
   });
+  const autoFill = h('input', { type: 'checkbox', checked: st?.autoFill !== false,
+    onchange: async () => local.set({ autoFill: (st.autoFill = autoFill.checked) }) });
   app.replaceChildren(title('Vaults'),
     h('p', { className: 'muted' }, 'Order is the autofill priority: the first vault with a login for the site fills, unless you last used another one there.'),
     h('div', { className: 'list' }, rows),
+    h('label', { className: 'check' }, autoFill, 'Automatically fill a single matching login on HTTPS pages'),
     h('div', { className: 'inline' },
       h('button', { className: 'primary', onclick: loginView }, 'Add vault'),
       h('button', { onclick: () => (unlocked().length ? vaultView() : unlockView()) }, 'Done')));
@@ -544,14 +548,14 @@ function repromptView(i, next) {
   const form = h('form', {
     onsubmit: (e) => {
       e.preventDefault();
-      run(btn, err, async () => {
+      return run(btn, err, async () => {
         const k = a && keys[a.id] && await bw.unlock(pw.value, a.email, a.kdf, a.protectedKey);
         if (!k || !keys[a.id] || bw.b64(k) !== bw.b64(keys[a.id])) throw new Error('Wrong master password');
-        vaultView();
+        if (mode !== 'save') vaultView();
         await next();
       });
     },
-  }, field(`Master password for ${i.name || 'this login'}`, pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: vaultView }, 'Cancel')), err);
+  }, field(`Master password for ${i.name || 'this login'}`, pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: mode === 'save' ? closeSave : vaultView }, 'Cancel')), err);
   app.replaceChildren(title('BW Lite'), form);
   pw.focus();
 }
@@ -595,7 +599,7 @@ async function saveItem(a, item, value, authorize = async () => true) {
   if (!await authorize()) return saved;
   let raw;
   try {
-    raw = await bw.saveCipher(sess(a), keys[a.id], item, value); // outside the lock, like syncAccount
+    raw = await bw.saveCipher(sess(a), keys[a.id], item, value, authorize); // outside the lock, like syncAccount
   } catch (e) {
     if (/\(409\)/.test(e?.message || '')) throw new Error('Login changed elsewhere; sync and try again');
     throw e;
@@ -623,17 +627,17 @@ async function copy(btn, text) {
   setTimeout(() => (btn.textContent = old), 1000);
 }
 
-async function fill(item, confirmed) {
+async function fill(item, confirmed, site) {
   const key = keys[item.a];
   if (!key) return status('Vault locked; unlock it before filling');
-  if (item.reprompt && !confirmed) return repromptView(item, () => fill(item, true));
+  if (item.reprompt && !confirmed) return repromptView(item, () => fill(item, true, site));
   let code = null;
   if (item.totp) code = (await bw.totp(item.totp).catch(() => null))?.code;
   const guard = async () => {
     const current = await session.get(`${item.a}:key`);
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
   };
-  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard).catch((e) => status(e.message));
+  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, site).catch((e) => status(e.message));
   if (!ok) return ok === false && status('No login form for this login on the page');
   if (!await guard()) return status('Vault locked before filling finished');
   await markUsed(item); // before the clipboard, which can throw and leave the fill unrecorded
@@ -657,11 +661,14 @@ function vaultView() {
   if (pk) return passkeyView();
   if (sv) return saveView();
   const multi = accounts.length > 1;
-  let top, here = []; // top: the login autofill uses (first of the site's logins); Enter fills it
+  const siteFor = loginsBySite(vault, tabSites, i => equiv.get(i.a), rank, st.used);
+  const here = [...siteFor.keys()];
+  const fillHere = item => fill(item, false, siteFor.get(item));
+  let top;
   const q = h('input', {
     id: 'search', type: 'search', placeholder: 'Search all logins', value: query,
     oninput: () => ((query = q.value), draw()),
-    onkeydown: (e) => e.key === 'Enter' && top && fill(top),
+    onkeydown: (e) => e.key === 'Enter' && top && fillHere(top),
   });
   const context = h('p', { className: 'context' });
   const list = h('div', { className: 'list' });
@@ -669,17 +676,18 @@ function vaultView() {
   const row = (i) => h('div', { className: 'row' },
     h('div', { className: 'info' },
       h('b', { title: i.username }, i.username || '(no username)'),
+      siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(pageUrl).origin
+        && h('small', {}, new URL(siteFor.get(i).href).host),
       (i.totp || i.passkeys || i.note) && h('small', {}, i.totp && totpButton(i), i.passkeys && h('span', {}, 'passkey'),
         i.note && h('button', { className: 'quiet tag', title: 'Has a note: open it', onclick: () => openEdit(i).catch((e) => status(e.message)) }, 'note'))),
     h('div', { className: 'actions' },
-      here.includes(i) && h('button', { className: i === top ? 'primary' : '', title: i === top ? 'Fill (Enter)' : 'Fill', onclick: () => fill(i) }, 'Fill'),
+      siteFor.has(i) && h('button', { className: i === top ? 'primary' : '', title: i === top ? 'Fill (Enter)' : 'Fill', onclick: () => fillHere(i) }, 'Fill'),
       i.username && quiet('user', 'Copy username', (e) => copy(e.target, i.username)),
       i.password && i.viewPassword !== false && quiet('pass', 'Copy password',
         (e) => (i.reprompt ? repromptView(i, () => copy(e.target, i.password).then(() => status('Password copied'))) : copy(e.target, i.password))),
       quiet('edit', 'Edit', () => openEdit(i).catch((e) => status(e.message)))));
   const draw = () => {
     const s = q.value.trim().toLowerCase();
-    here = pageUrl ? bw.forSite(vault, pageUrl, (i) => equiv.get(i.a), rank, st.used) : [];
     const scoped = here.length > 0 && !wide; // a site with logins: search those first, the whole vault on request
     q.placeholder = scoped ? `Search logins for ${host}` : 'Search all logins';
     const items = s
@@ -922,25 +930,43 @@ function passkeyView() {
 // The "save this login?" bar. sv: { kind: 'add' | 'update', username, password, origin, a?, id? } from background.js.
 function saveView() {
   if (mode !== 'save' || !sv) return closeSave();
-  const { kind, username, password, origin } = sv;
-  const expires = sv.expires;
+  const offer = sv;
+  const { kind, username, password, origin, expires } = offer;
+  const entry = kind === 'update' && vault.find(i => i.a === offer.a && i.id === offer.id);
+  if (kind === 'update' && (!entry || entry.rev !== offer.rev)) return closeSave();
   const err = h('p', { className: 'err' });
   const close = closeSave;
-  const valid = () => sv && sv.expires === expires && Number.isFinite(expires) && expires > Date.now();
+  const valid = () => !saveCancelled && sv === offer && expires > Date.now();
+  clearTimeout(saveTimer);
   saveTimer = setTimeout(() => sv?.expires === expires && close(), Math.max(0, expires - Date.now()));
   const target = kind === 'add' && unlocked().length > 1 && h('select', {}, unlocked().map((a) => h('option', { value: a.id }, a.label)));
   const save = h('button', {
     className: 'primary',
     onclick: () => run(save, err, async () => {
-      if (saveCancelled || !valid()) return close();
-      const a = acct(sv.a || (target ? target.value : unlocked()[0].id));
-      if (!a || !keys[a.id]) return close();
-      const item = kind === 'update' ? await loadItem(sv) : null;
       if (!valid()) return close();
-      const saved = await saveItem(a, item, item ? { ...item, password }
-        : { name: new URL(origin).hostname, username, password, totp: '', notes: '', uris: [origin] }, valid);
-      if (!saved) return close();
-      close();
+      const a = acct(offer.a || (target ? target.value : unlocked()[0]?.id));
+      if (!a || !keys[a.id]) return close();
+      const item = entry ? await loadItem(offer) : null;
+      if (!valid()) return close();
+      if (item && (item.id !== entry.id || item.rev !== offer.rev)) throw new Error('Login changed elsewhere; sync and try again');
+      const authorize = async () => {
+        const key = `${a.id}:key`, handoff = `save:${modeKey}`;
+        const state = await session.get([key, handoff]);
+        if (!valid() || !keys[a.id] || state[key] !== bw.b64(keys[a.id]) || state[handoff]?.expires !== expires) return false;
+        if (item) {
+          const rawKey = `${a.id}:c:${item.id}`;
+          const raw = (await local.get(rawKey))[rawKey];
+          if (!raw || raw.deletedDate || raw.edit === false || raw.revisionDate !== item.rev || raw.reprompt !== item.raw.reprompt) return false;
+        }
+        return valid();
+      };
+      const write = async () => {
+        await saveItem(a, item, item ? { ...item, password }
+          : { name: new URL(origin).hostname, username, password, totp: '', notes: '', uris: [origin] }, authorize);
+        close();
+      };
+      if (item?.reprompt) return repromptView(item, write);
+      await write();
     }),
   }, kind === 'add' ? 'Save' : 'Update');
   const never = kind === 'add' && h('button', {
@@ -955,8 +981,12 @@ function saveView() {
   }, 'Never');
   app.replaceChildren(
     h('div', { className: 'bar' }, h('span', { className: 'brand' }, 'BW Lite')),
-    h('p', {}, kind === 'add' ? `Save the login${username ? ` for ${username}` : ''}?` : `Update the password for ${username || 'this login'}?`),
+    h('p', {}, kind === 'add' ? `Save the login${username ? ` for ${username}` : ''} on ${new URL(origin).host}?`
+      : `Update the password for ${username || 'this login'} on ${new URL(origin).host}?`),
+    ...(entry ? [h('div', { className: 'row' }, h('div', { className: 'info' },
+      h('b', { title: entry.name }, entry.name), entry.uris.map(uri => h('small', { title: uri }, uri))), vaultTag(entry.a))] : []),
     h('div', { className: 'inline' }, target, save, never, h('button', { onclick: close }, 'Not now')), err);
+  fitWindow();
 }
 
 document.addEventListener('keydown', (e) => {

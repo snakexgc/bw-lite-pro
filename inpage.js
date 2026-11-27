@@ -1,50 +1,111 @@
-// Content script in every frame: fills logins, shows the login menu under login fields, notices submitted logins and
-// shows the "save this login?" bar (popup.html in a frame). fillTab (autofill.js) also injects it into tabs opened
-// before the extension was loaded, hence the guard.
-if (!globalThis.bwliteFill) {
-  // off-screen, invisible or untabbable fields are honeypots, not the username. Not opacity: sites animate it.
-  const visible = (i) => {
-    if (i.disabled || i.readOnly || i.tabIndex === -1) return false;
-    const r = i.getBoundingClientRect();
-    return r.width > 0 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && getComputedStyle(i).visibility !== 'hidden'; // page, not viewport: scrolled-off fields are real
-  };
-  // Only the focused field's form, so a search box elsewhere on the page is never taken for the username.
-  // loose: with no password field, fall back to the only text field (the username step of a two-step login).
-  // ponytail: fields inside shadow DOM aren't seen.
-  const loginFields = (loose) => {
-    const root = document.activeElement?.closest('form') || document;
-    const all = [...root.querySelectorAll('input')].filter(visible), pw = all.find((i) => i.type === 'password');
-    const texts = (pw ? all.slice(0, all.indexOf(pw)) : all).filter((i) => ['text', 'email', 'tel'].includes(i.type));
-    const user = pw ? texts.at(-1) : texts.find((i) => i.type === 'email' || /user|email|login/i.test(i.autocomplete + i.name + i.id)) || (loose && texts.length === 1 && texts[0]);
-    return { all, user, pw };
+// Isolated-world login writer, field menu and save bar. fillTab can also inject this into an existing tab.
+(() => {
+  if (globalThis.bwliteFill) return;
+  const forms = globalThis.bwliteForms;
+  const edited = new WeakSet();
+  document.addEventListener('input', e => {
+    if (e.isTrusted) edited.add(e.composedPath()[0]);
+  }, true);
+  const eligible = (group, automatic) => group && (automatic ? group.autoFillable
+    : ['login', 'username', 'change', 'otp'].includes(group.kind));
+  globalThis.bwliteSafeAction = group => {
+    const form = group.pw?.form || group.user?.form;
+    if (!form) return true;
+    try {
+      // A control named "action" or "elements" shadows the corresponding property on its form.
+      const native = HTMLFormElement.prototype;
+      const action = Object.getOwnPropertyDescriptor(native, 'action').get.call(form);
+      const controls = Object.getOwnPropertyDescriptor(native, 'elements').get.call(form);
+      const safe = url => {
+        const destination = new URL(url, document.baseURI);
+        return destination.protocol === location.protocol && destination.origin === location.origin;
+      };
+      if (!safe(action) || !Array.from(controls).every(el => !el.hasAttribute('formaction') || safe(el.formAction))) return false;
+      // Image submit buttons are excluded from HTMLFormControlsCollection, even when associated via form=.
+      return Array.from(Node.prototype.getRootNode.call(form).querySelectorAll('input[type="image"][formaction]'))
+        .every(el => el.form !== form || safe(el.formAction));
+    } catch { return false; }
   };
 
-  let filling = false; // the fill focuses the fields; that must not reopen the menu under them
-  globalThis.bwliteFill = (username, password, code) => {
-    const { user, pw } = loginFields(true);
+  // Keep a DOM anchor in the isolated world. A second request supersedes it, and another document
+  // cannot inherit it, including on browsers which only accept a frameId as an injection target.
+  let prepared;
+  globalThis.bwliteProbeFill = (user, pass, otp, custom) => {
+    prepared = null;
+    if (globalThis.origin === 'null') return null;
+    const compatibility = g => Number(!!g.user && user) + Number(!!g.pw && pass) + Number(!!g.otp && otp);
+    const accept = g => eligible(g, false) && (compatibility(g) > 0 || (custom && g.kind === 'login'));
+    const group = forms.analyze(null, { loose: true, accept });
+    if (!group) return null;
+    const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    prepared = { token, anchor: new WeakRef(group.pw || group.user || group.otp), root: new WeakRef(group.root) };
+    return { token, href: location.href, score: group.score + compatibility(group), focused: group.focused };
+  };
+  globalThis.bwliteFillPrepared = (token, username, password, code, fields) => {
+    if (!prepared || token !== prepared.token) return false;
+    const anchor = prepared.anchor.deref(), root = prepared.root.deref();
+    prepared = null;
+    return !!anchor && !!root && globalThis.bwliteFill(username, password, code, anchor, { fields, root });
+  };
+
+  function assignments(group, username, password, code, fields) {
+    const values = new Map();
+    if (group.user && username) values.set(group.user, username);
+    if (group.pw && password) values.set(group.pw, password);
+    if (group.otp && code) values.set(group.otp, code);
+    if (fields?.length) {
+      for (const { element, value } of forms.customMatches(group, fields)) {
+        if (!values.has(element)) values.set(element, value);
+      }
+    }
+    return values;
+  }
+  function writeField(el, value) {
+    const proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype
+      : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLTextAreaElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+  }
+
+  globalThis.bwliteFill = (username, password, code, target, { automatic = false, fields = [], root } = {}) => {
+    if (globalThis.origin === 'null' || (target && !target.isConnected)) return false;
+    const href = location.href;
+    const group = forms.analyze(target, { loose: !automatic });
+    if (!eligible(group, automatic) || (root && root !== group.root)) return false;
+    const anchor = target || group.pw || group.user || group.otp;
+    const conflicted = g => automatic && (g.fixedUsers.some(el => el.value !== username)
+      || (g.user && (edited.has(g.user) || (g.user.value && g.user.value !== username)))
+      || (g.pw && (edited.has(g.pw) || (g.pw.value && g.pw.value !== password))));
+    if (conflicted(group)) return false;
+    if (automatic) { code = null; fields = []; }
+    const writes = assignments(group, username, password, code, fields);
     let filled = false;
-    const set = (el, v) => {
-      filling = true;
-      el.focus();
-      filling = false;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const [el, value] of writes) {
+      if (href !== location.href || !anchor?.isConnected || !el.isConnected) break;
+      // An input handler can synchronously reparent or reclassify the next control.
+      if (filled) {
+        const current = forms.analyze(anchor, { loose: !automatic });
+        if (!eligible(current, automatic) || current.root !== group.root || conflicted(current)) break;
+        if (assignments(current, username, password, code, fields).get(el) !== value) continue;
+      }
+      if (automatic && !globalThis.bwliteSafeAction(group)) break;
+      if (automatic && (edited.has(el) || el.value)) continue;
+      writeField(el, value);
       filled = true;
-    };
-    if (user && username) set(user, username);
-    if (pw && password) set(pw, password);
-    if (code) navigator.clipboard.writeText(code).catch(() => {});
+    }
+    if (filled && !automatic && code && href === location.href) navigator.clipboard?.writeText(code).catch(() => {});
     return filled;
   };
 
   // --- menu under a login field: logins for this frame's site, from background.js. A closed shadow root keeps the
   // usernames out of the page's reach; only a real click fills.
   let menu, menuFor;
-  const closeMenu = () => (menu?.remove(), (menu = menuFor = null));
+  let menuRequest = 0;
+  const closeMenu = () => { menuRequest++; menu?.remove(); menu = menuFor = null; };
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-  function showMenu(field, logins) {
-    const r = field.getBoundingClientRect();
+  function showMenu(field, logins, expectedRoot) {
+    const r = field.getBoundingClientRect(), href = location.href;
     menuFor = field;
     menu = document.createElement('bwlite-menu');
     menu.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${r.left}px; top: ${r.bottom + 2}px;`;
@@ -68,44 +129,42 @@ if (!globalThis.bwliteFill) {
         if (cs.opacity !== '1' || cs.visibility !== 'visible' || document.elementFromPoint(e.clientX, e.clientY) !== menu) return closeMenu();
         closeMenu();
         const c = await chrome.runtime.sendMessage({ bwliteFillKey: l.k }).catch(() => null);
-        if (c) bwliteFill(c.username, c.password, c.code);
+        if (c && href === location.href && field.isConnected) {
+          bwliteFill(c.username, c.password, c.code, field, { fields: c.fields, root: expectedRoot });
+        }
       });
     }
     root.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field so the click lands
     document.documentElement.append(menu);
   }
   async function maybeShow(f) {
-    if (filling || f === menuFor) return;
+    if (f === menuFor) return;
     closeMenu();
-    const { user, pw } = loginFields(false);
-    if ((f !== user && f !== pw) || f.autocomplete === 'new-password') return;
+    if (globalThis.origin === 'null' || !(f instanceof HTMLInputElement)) return;
+    const group = forms.analyze(f);
+    if (!eligible(group, false) || (f !== group.user && f !== group.pw && f !== group.otp)) return;
+    const request = menuRequest, href = location.href;
     const logins = await chrome.runtime.sendMessage({ bwliteMenu: true }).catch(() => null);
-    if (logins?.length && document.activeElement === f && !menu) showMenu(f, logins);
+    if (logins?.length && href === location.href && f.isConnected && f.getRootNode().activeElement === f
+      && request === menuRequest) showMenu(f, logins, group.root);
   }
-  // click too: a field the page focused before this script ran (autofocus) gets no focusin when clicked
-  document.addEventListener('focusin', (e) => maybeShow(e.target), true);
-  document.addEventListener('click', (e) => e.isTrusted && e.target === document.activeElement && maybeShow(e.target), true);
-  if (document.activeElement instanceof HTMLInputElement) maybeShow(document.activeElement);
-  document.addEventListener('focusout', (e) => e.target === menuFor && closeMenu(), true);
+  // A field with autofocus may already be focused when the content script starts.
+  document.addEventListener('focusin', e => maybeShow(e.composedPath()[0]), true);
+  document.addEventListener('click', e => {
+    const f = e.composedPath()[0];
+    if (e.isTrusted && f === f.getRootNode().activeElement) maybeShow(f);
+  }, true);
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  if (focused) maybeShow(focused);
+  document.addEventListener('focusout', closeMenu, true);
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
   addEventListener('scroll', closeMenu, true);
   addEventListener('resize', closeMenu);
 
-  // --- logins being submitted: background.js offers to save them after the page navigates
-  function capture() {
-    const { all, user } = loginFields(true);
-    const pws = all.filter((i) => i.type === 'password' && i.value);
-    const username = user?.value.trim() || '';
-    // no password yet: the username step of a two-step login, remembered for the password step
-    if (pws.length || username) chrome.runtime.sendMessage({ bwliteSubmit: { username, password: pws.at(-1)?.value || '' } }).catch(() => {});
-  }
-  document.addEventListener('submit', capture, true);
-  document.addEventListener('keydown', (e) => e.key === 'Enter' && e.target instanceof HTMLInputElement && capture(), true);
-  document.addEventListener('click', (e) => e.isTrusted && e.target.closest?.('button, input[type=submit], [role=button]') && capture(), true);
-
   // --- the save bar, top frame only
-  let bar;
-  const removeBar = () => { bar?.remove(); bar = null; };
+  let bar, barKey, barTimer;
+  const removeBar = () => { clearTimeout(barTimer); bar?.remove(); bar = barKey = null; };
   const button = (root, text, onclick) => {
     const b = document.createElement('button');
     b.textContent = text;
@@ -114,7 +173,14 @@ if (!globalThis.bwliteFill) {
     return b;
   };
   const showSave = (key) => {
+    if (typeof key !== 'string' || !/^[0-9a-f-]{20,100}$/.test(key) || window !== top || (key === barKey && bar?.isConnected)) return;
     removeBar();
+    barKey = key;
+    const dismiss = () => {
+      removeBar();
+      chrome.runtime.sendMessage({ bwliteBarDismiss: key }).catch(() => {});
+    };
+    barTimer = setTimeout(dismiss, 60e3);
     bar = document.createElement('bwlite-save');
     bar.style.cssText = 'all: initial; position: fixed; top: 12px; right: 12px; z-index: 2147483647;';
     const root = bar.attachShadow({ mode: 'closed' });
@@ -134,15 +200,16 @@ if (!globalThis.bwliteFill) {
       if (!e.isTrusted) return;
       review.disabled = true;
       const result = await chrome.runtime.sendMessage({ bwliteSaveOpen: key }).catch(() => null);
-      if (result?.opened) removeBar();
+      if (result?.opened && barKey === key) removeBar();
       else review.disabled = false;
     });
-    button(box, '×', (e) => e.isTrusted && removeBar()).title = 'Dismiss';
+    button(box, '×', (e) => e.isTrusted && dismiss()).title = 'Dismiss';
     root.append(box);
     document.documentElement.append(bar);
   };
   chrome.runtime.onMessage.addListener((m) => {
-    if (typeof m?.bwliteBar !== 'string' || !/^[0-9a-f-]{20,100}$/.test(m.bwliteBar) || window !== top) return;
-    showSave(m.bwliteBar);
+    if (m?.bwliteBar) showSave(m.bwliteBar);
+    if (m?.bwliteBarClosed && m.bwliteBarClosed === barKey) removeBar();
   });
-}
+  if (window === top) chrome.runtime.sendMessage({ bwliteBarReady: true }).then(showSave).catch(() => {});
+})();

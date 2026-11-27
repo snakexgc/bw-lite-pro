@@ -32,8 +32,12 @@ jobs:
           node-version: 24
       - name: Wait for Vaultwarden
         run: timeout 60 sh -c 'until curl -sf localhost:8099/alive; do sleep 1; done'
-      - name: Offline and integration tests
-        run: node test.mjs --integration
+      - name: Install browser test dependencies
+        run: |
+          npm install --no-save --no-package-lock playwright@1.65.1
+          npx playwright install --with-deps chromium
+      - name: Offline, integration and browser tests
+        run: node test/test.mjs --integration --browser
       - name: Build
         run: ./pack.sh
       - name: Lint for Firefox

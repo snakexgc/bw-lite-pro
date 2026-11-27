@@ -2,7 +2,7 @@
 // "save this login?" offer. It reads the vaults the popup has opened (session storage); writing stays in the
 // extension-owned save confirmation and passkey windows.
 import * as bw from './bw.js';
-import { fillTab } from './autofill.js';
+import { fillTab, findFillSites, loginsBySite } from './autofill.js';
 import { withStateLock } from './coord.js';
 
 const local = chrome.storage.local, session = chrome.storage.session, td = new TextDecoder();
@@ -20,7 +20,7 @@ async function vault() {
 }
 async function build() {
   const version = stateVersion;
-  const stored = await local.get(['accounts', 'used', 'neverSave']);
+  const stored = await local.get(['accounts', 'used', 'neverSave', 'autoFill']);
   const seen = new Set();
   const accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
   const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
@@ -91,7 +91,7 @@ async function build() {
   const rank = (id) => accounts.findIndex((a) => a.id === id);
   if (version !== stateVersion) return build();
   const equiv = new Map(accounts.map((a) => [a.id, bw.equivalents(eq[`${a.id}:eq`])]))
-  return (state = { accounts, used, neverSave, items, open, equiv, rank });
+  return (state = { accounts, used, neverSave, autoFill: stored.autoFill !== false, items, open, equiv, rank });
 }
 const forSite = (v, url) => bw.forSite(v.items, url, (i) => v.equiv.get(i.a), v.rank, v.used);
 const markUsed = (i, version = null) => {
@@ -124,7 +124,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   state = null;
   stateVersion++;
   clearTimeout(redraw);
-  redraw = setTimeout(async () => (await chrome.tabs.query({})).forEach((t) => badge(t.id, t.url)), 300);
+  redraw = setTimeout(async () => (await chrome.tabs.query({})).forEach((t) => {
+    badge(t.id, t.url);
+    if (https(t.url)) chrome.tabs.sendMessage(t.id, { bwliteRecheck: true }, { frameId: 0 }).catch(() => {});
+  }), 300);
 });
 chrome.action.setBadgeBackgroundColor({ color: '#555' });
 
@@ -134,59 +137,131 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'autofill' || !http(tab?.url)) return;
   const v = await vault();
   const version = stateVersion;
-  const [item] = forSite(v, tab.url).filter((i) => !i.reprompt); // re-prompt logins need the master password, in the popup
-  if (!item) return chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
+  const sites = await findFillSites(tab);
+  const found = loginsBySite(v.items.filter(i => !i.reprompt), sites, i => v.equiv.get(i.a), v.rank, v.used);
+  const first = found.entries().next().value;
+  if (!first) return chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
+  const [item, site] = first;
+  const origin = new URL(site.href).origin;
+  if (!site.focused && origin !== new URL(tab.url).origin && [...found.values()].some(s => new URL(s.href).origin !== origin)) {
+    return chrome.action.openPopup().catch(() => {}); // let the user choose between different providers
+  }
   if (version !== stateVersion) return;
   const code = item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null;
-  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion) && version === stateVersion) await markUsed(item, version);
+  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, site) && version === stateVersion) await markUsed(item, version);
 });
 
-// --- save offers: remembered per tab when a login is submitted, offered once the page has moved on -----------
-
-// session storage pending:<tabId> -> { at, username, url, origin, offer? }: the service worker is stopped when idle,
-// often between the two steps of a two-step login
-async function submitted(tabId, url, credentials) {
-  if (!credentials || typeof credentials !== 'object') return;
-  let { username, password } = credentials;
-  if (!Number.isInteger(tabId) || !http(url) || typeof username !== 'string' || typeof password !== 'string') return;
-  let page;
-  try { page = new URL(url); } catch { return; }
-  const now = Date.now(), origin = page.origin, key = `pending:${tabId}`;
-  const { [key]: old } = await session.get(key);
-  const prev = old && now - old.at <= 60e3 && old.origin === origin ? old : null;
-  if (!password) return session.set({ [key]: { at: now, username, url, origin } }); // username step of a two-step login
-  username ||= prev?.username || '';
-  const version = stateVersion;
-  const v = await vault();
-  if (version !== stateVersion || !v.open || v.neverSave.includes(new URL(url).hostname)) return session.remove(key);
-  const logins = forSite(v, url);
-  const lower = username.toLowerCase();
-  const same = username ? logins.filter((i) => i.username.toLowerCase() === lower) : logins.length === 1 ? logins : [];
-  if (logins.some((i) => i.password === password && (!username || i.username.toLowerCase() === lower)) || (!username && !same.length && logins.length)) {
-    return session.remove(key);
-  }
-  const offer = same.length ? { kind: 'update', a: same[0].a, id: same[0].id, username: same[0].username } : { kind: 'add', username };
-  // domain: sign-in often lands on another subdomain (login.example.com -> app.example.com)
-  await session.set({ [key]: { at: now, username, url, origin, offer: { ...offer, password, origin, domain: bw.baseDomain(page.hostname) } } });
+function hasSavedOrigin(item, url) {
+  const origin = new URL(url).origin;
+  return item.uris.some((uri, n) => {
+    try {
+      const saved = new URL(/^[a-z][\w+.-]*:\/\//i.test(uri) ? uri : `https://${uri}`);
+      return saved.origin === origin && bw.matches({ uris: [uri], m: [item.m?.[n]] }, url);
+    } catch { return false; }
+  });
 }
-chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
-  if (info.url || info.status === 'complete') badge(tabId, tab.url);
-  // loaded, or a single-page app moved to another URL
-  if (!(info.status === 'complete' || (info.url && tab.status === 'complete'))) return;
-  const { [`pending:${tabId}`]: p } = await session.get(`pending:${tabId}`);
-  if (!p?.offer) return;
-  await session.remove(`pending:${tabId}`); // offered once, or dropped
-  if (Date.now() - p.at > 60e3) return;
-  let current;
-  try { current = new URL(tab.url); } catch { return; }
-  if (!http(tab.url) || bw.baseDomain(current.hostname) !== p.offer.domain) return;
+
+// Unattended fill is limited to the top document on an explicitly saved HTTPS origin.
+// Broader Bitwarden URI/equivalent-domain matches remain available in the picker.
+async function autoLogin(sender, request) {
+  if (sender.frameId !== 0 || !https(sender.url) || sender.url !== request.href
+    || !['login', 'username'].includes(request.kind)) return null;
+  const v = await vault(), version = stateVersion;
+  if (!v.autoFill) return null;
+  const candidates = forSite(v, sender.url);
+  if (candidates.length !== 1 || candidates[0].reprompt) return null;
+  const item = candidates[0];
+  if (!hasSavedOrigin(item, sender.url)) return null;
+  const tab = await chrome.tabs.get(sender.tab.id).catch(() => null);
+  const key = `${item.a}:key`, slot = `pending:${sender.tab.id}`;
+  const passwordStep = request.kind === 'login' && request.passwordOnly === true;
+  const stored = await session.get(passwordStep ? [key, slot] : key);
+  if (!stored[key] || version !== stateVersion || tab?.url !== sender.url) return null;
+  const step = stored[slot];
+  if (passwordStep && step && !step.key && step.frameId === sender.frameId && step.origin === new URL(sender.url).origin
+    && typeof step.username === 'string' && step.username && step.at <= Date.now() && Date.now() - step.at < 60e3
+    && (step.registration || step.username !== item.username)) return null;
+  return { username: item.username, password: request.kind === 'login' ? item.password : '' };
+}
+
+// Keep the username step and the latest save offer across worker suspension and navigation.
+// Messages from successive steps in one tab must see each other's completed storage writes.
+const tabJobs = new Map();
+function inTab(tabId, fn) {
+  const job = (tabJobs.get(tabId) || Promise.resolve()).then(fn);
+  const tail = job.catch(() => {});
+  tabJobs.set(tabId, tail);
+  tail.then(() => { if (tabJobs.get(tabId) === tail) tabJobs.delete(tabId); });
+  return job;
+}
+async function discardPending(tabId, pending) {
+  await session.remove(pending?.key ? [`pending:${tabId}`, `save:${pending.key}`] : `pending:${tabId}`);
+}
+async function submitted(sender, credentials) {
+  let { username, password, previousPassword } = credentials;
+  const tabId = sender.tab.id, page = new URL(sender.url), origin = page.origin;
+  if (typeof username !== 'string' || typeof password !== 'string' || (!password && !username)) return;
+  const domain = bw.baseDomain(page.hostname);
+  if (sender.frameId > 0 && (!http(sender.tab.url) || domain !== bw.baseDomain(new URL(sender.tab.url).hostname))) return;
+  const slot = `pending:${tabId}`, now = Date.now();
+  const { [slot]: old } = await session.get(slot);
+  const previousStep = password && !username && !previousPassword && old && !old.key && old.origin === origin
+    && old.frameId === sender.frameId && old.at <= now && now - old.at < 60e3 ? old : null;
+  const registration = credentials.registration === true ||
+    (credentials.ambiguousPasswordStep === true && previousStep?.registration === true);
+  if (previousStep && !!previousStep.registration === registration) username = previousStep.username || '';
+  if (old) {
+    await discardPending(tabId, old);
+    if (old.key) await chrome.tabs.sendMessage(tabId, { bwliteBarClosed: old.key }, { frameId: 0 }).catch(() => {});
+  }
+  const v = await vault(), version = stateVersion;
+  if (!v.open || v.neverSave.includes(page.hostname)) return;
+  if (!password) return session.set({ [slot]: { at: now, username, origin, frameId: sender.frameId, registration } });
+
+  const logins = forSite(v, sender.url);
+  const sameUser = (i) => !username || i.username?.toLowerCase() === username.toLowerCase();
+  if (registration && logins.some(i => (i.username || '') === username && i.password === password && hasSavedOrigin(i, sender.url))) return;
+  const same = registration ? [] : logins.filter(sameUser).filter((i) => !previousPassword || previousPassword === i.password);
+  // Several matching accounts, or an unrecognized old password, cannot identify a change target.
+  if (same.some((i) => i.password === password) || same.length > 1 || (previousPassword && same.length !== 1)) return;
+  const target = same[0];
+  const offer = target ? { kind: 'update', a: target.a, id: target.id, rev: target.rev, username: target.username } : { kind: 'add', username };
   const key = crypto.randomUUID();
-  const version = stateVersion;
-  await session.set({ [`save:${key}`]: { ...p.offer, tabId, expires: Date.now() + 60e3 } });
-  if (version !== stateVersion) return session.remove(`save:${key}`);
-  chrome.tabs.sendMessage(tabId, { bwliteBar: key }, { frameId: 0 }).catch(() => session.remove(`save:${key}`));
+  const pending = { at: now, domain, key };
+  await withStateLock(async () => {
+    if (version !== stateVersion) return;
+    await session.set({ [slot]: pending, [`save:${key}`]: { ...offer, password, origin, domain, tabId, expires: now + 60e3 } });
+  });
+  if (version !== stateVersion) return;
+  const current = await chrome.tabs.get(tabId).catch(() => null);
+  if (http(current?.url) && bw.baseDomain(new URL(current.url).hostname) === domain) {
+    await chrome.tabs.sendMessage(tabId, { bwliteBar: key }, { frameId: 0 }).catch(() => {});
+  }
+}
+
+// A newly loaded document asks for its bar as soon as its listener is installed, including
+// after a redirect. A same-document app receives the same token directly at submission.
+async function pendingBar(sender, dismissed) {
+  const tabId = sender.tab.id, slot = `pending:${tabId}`;
+  const { [slot]: pending } = await session.get(slot);
+  if (!pending?.key) return null;
+  const { [`save:${pending.key}`]: offer } = await session.get(`save:${pending.key}`);
+  if (!offer || offer.expires <= Date.now() || dismissed === pending.key
+    || (!dismissed && pending.domain !== bw.baseDomain(new URL(sender.url).hostname))) {
+    await discardPending(tabId, pending);
+    return null;
+  }
+  if (dismissed || offer.opened) return null;
+  return pending.key;
+}
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.url || info.status === 'complete') badge(tabId, tab.url);
+  if (https(info.url)) chrome.tabs.sendMessage(tabId, { bwliteRecheck: true }, { frameId: 0 }).catch(() => {});
 });
-chrome.tabs.onRemoved.addListener((tabId) => session.remove(`pending:${tabId}`));
+chrome.tabs.onRemoved.addListener((tabId) => inTab(tabId, async () => {
+  const slot = `pending:${tabId}`;
+  await discardPending(tabId, (await session.get(slot))[slot]);
+}));
 
 // The page bar only asks for review. The offer itself stays in session storage
 // and is opened in an extension window after Chrome authenticates the sender's
@@ -253,14 +328,18 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (!sender?.tab || !Number.isInteger(sender.tab.id) || typeof sender.origin !== 'string' || typeof sender.url !== 'string') return false;
     try { return new URL(sender.url).origin === sender.origin; } catch { return false; }
   })();
+  const webSender = Number.isInteger(sender?.tab?.id) && http(sender.url) && (sender.origin === undefined || senderOrigin);
   const job = m?.bwliteReq
     ? requestId(m.bwliteReq) && (m.kind === 'create' || m.kind === 'get') && validPasskeyOptions(m.kind, m.options)
       && senderOrigin
       ? passkey(m, sender).catch(() => ({ bwliteRes: m.bwliteReq, fallback: true }))
       : Promise.resolve({ bwliteRes: m.bwliteReq, fallback: true })
-    : m?.bwliteMenu === true && sender.tab && http(sender.url) ? menu(sender)
-    : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender)
-    : m?.bwliteSubmit && sender.tab ? submitted(sender.tab.id, sender.url, m.bwliteSubmit).then(() => null)
+    : m?.bwliteAuto && webSender ? inTab(sender.tab.id, () => autoLogin(sender, m.bwliteAuto))
+    : m?.bwliteMenu === true && webSender ? menu(sender)
+    : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && webSender ? fillFromMenu(m.bwliteFillKey, sender)
+    : m?.bwliteSubmit && webSender ? inTab(sender.tab.id, () => submitted(sender, m.bwliteSubmit)).then(() => null)
+    : (m?.bwliteBarReady || typeof m?.bwliteBarDismiss === 'string') && webSender && sender.frameId === 0
+      ? inTab(sender.tab.id, () => pendingBar(sender, m.bwliteBarDismiss))
     : typeof m?.bwliteSaveOpen === 'string' ? openSave(m.bwliteSaveOpen, sender)
     : m?.bwliteUsed && typeof m.bwliteUsed.a === 'string' && m.bwliteUsed.a.length < 65
       && typeof m.bwliteUsed.id === 'string' && m.bwliteUsed.id.length < 200 ? markUsed(m.bwliteUsed)
@@ -290,8 +369,8 @@ async function fillFromMenu(k, sender) {
   if (!beforeCode[`${item.a}:key`]) return null;
   const code = item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null;
   const afterCode = await session.get(`${item.a}:key`);
-  if (afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
-  return { username: item.username, password: item.password, code };
+  if (version !== stateVersion || afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
+  return { username: item.username, password: item.password, code, fields: item.fields };
 }
 
 // --- passkeys: check the request and open a BW Lite window for it; that window (popup.js passkeyView) answers the

@@ -155,8 +155,9 @@ export async function refresh(server, refreshToken) {
 }
 
 // s: {server, tokens, onTokens(tokens)}; refreshes the access token when it is about to expire.
-export async function api(s, path, method = 'GET', body) {
+export async function api(s, path, method = 'GET', body, authorize) {
   if (Date.now() > s.tokens.expires - 60e3) await s.onTokens?.((s.tokens = await refresh(s.server, s.tokens.refresh)));
+  if (authorize && !await authorize()) throw new Error('Vault locked or removed before the save finished');
   const r = await fetch(urls(s.server).api + path, {
     method, body: body && JSON.stringify(body),
     headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && { 'Content-Type': 'application/json' }) },
@@ -176,7 +177,8 @@ export async function decryptVault(sync, userKey, prev) {
   const orgKeys = {};
   for (const o of sync.profile.organizations || []) if (o.key) orgKeys[o.id] = await rsaDecrypt(o.key, priv);
   const out = await Promise.all(sync.ciphers.filter((c) => c.type === 1 && !c.deletedDate).map(async (c) => {
-    if (prev?.get(c.id)?.rev === c.revisionDate) return prev.get(c.id);
+    const cached = prev?.get(c.id);
+    if (cached && cached.rev === c.revisionDate && (!c.fields?.length || Array.isArray(cached.fields))) return cached;
     try {
       const key = c.key ? await decrypt(c.key, orgKeys[c.organizationId] || userKey) : orgKeys[c.organizationId] || userKey;
       const l = c.login || {};
@@ -185,7 +187,10 @@ export async function decryptVault(sync, userKey, prev) {
       const passkeys = l.fido2Credentials?.length ? await Promise.all(l.fido2Credentials.map(async (f) =>
         Object.fromEntries(await Promise.all(PASSKEY_FIELDS.map(async (k) => [k, await decStr(f[k], key)]))))) : undefined;
       const m = l.uris?.some((u) => u.match != null) ? l.uris.map((u) => u.match) : undefined; // per-URI match type, when any is set
-      return { id: c.id, rev: c.revisionDate, raw: c, key, name, notes, username, password, totp, uris, m, passkeys,
+      // Only named text and hidden custom fields participate in an explicitly requested fill.
+      const fields = c.fields?.length ? await Promise.all(c.fields.filter((f) => f && (f.type === 0 || f.type === 1))
+        .map(async (f) => ({ type: f.type, name: await decStr(f.name, key), value: await decStr(f.value, key) }))) : undefined;
+      return { id: c.id, rev: c.revisionDate, raw: c, key, name, notes, username, password, totp, uris, m, passkeys, fields,
         reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined }; // undefined keeps the cached JSON small
     } catch (e) {
       console.warn('Skipping undecryptable item', c.id, e);
@@ -196,7 +201,7 @@ export async function decryptVault(sync, userKey, prev) {
 
 // item: a decryptVault() entry to edit, or null to create. Starts from the synced (still encrypted) cipher so
 // fields this client doesn't show (custom fields, passkeys, attachments, history) are sent back untouched.
-export async function saveCipher(s, userKey, item, v) {
+export async function saveCipher(s, userKey, item, v, authorize) {
   if (item?.raw?.edit === false) throw new Error('This login is read-only');
   if (item && (!item.raw || typeof item.raw !== 'object' || !item.id)) throw new Error('Login data is incomplete; sync and try again');
   if (!v || !Array.isArray(v.uris)) throw new Error('Login URLs are invalid');
@@ -227,9 +232,9 @@ export async function saveCipher(s, userKey, item, v) {
   if (c.attachments) c.attachments2 = Object.fromEntries(c.attachments.map((a) => [a.id, { fileName: a.fileName, key: a.key }]));
   delete c.attachments;
   c.encryptedFor = JSON.parse(atob(s.tokens.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; // user id from the JWT
-  if (!item) return api(s, '/ciphers', 'POST', c);
+  if (!item) return api(s, '/ciphers', 'POST', c, authorize);
   c.lastKnownRevisionDate = c.revisionDate;
-  return api(s, `/ciphers/${item.id}`, 'PUT', c);
+  return api(s, `/ciphers/${item.id}`, 'PUT', c, authorize);
 }
 
 // Moves an item to the trash, as the official clients' Delete does (restorable there for 30 days).
