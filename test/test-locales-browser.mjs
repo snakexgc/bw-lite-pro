@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const extension = fileURLToPath(new URL('../', import.meta.url));
+const english = { lang: 'en', login: 'Log in', save: 'Save', vaults: 'Vaults (2)',
+  summary: '2 logins matching “$1”', description: 'Minimal unofficial', command: 'Fill the top login for this site' };
+const cases = [
+  { browser: 'zh-CN', lang: 'zh-CN', login: '登录', save: '保存', vaults: '密码库 (2)',
+    summary: '匹配“$1”：2 项', description: '轻量级非官方', command: '填充此网站的首选登录项' },
+  { browser: 'en-US', ...english },
+  { browser: 'fr', ...english },
+];
+
+async function checkWidth(page) {
+  const dimensions = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    content: document.documentElement.scrollWidth,
+    overflowingButtons: [...document.querySelectorAll('button')].filter(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left < 0 || rect.right > document.documentElement.clientWidth;
+    }).map(button => button.textContent),
+  }));
+  assert.deepEqual(dimensions, { viewport: 380, content: 380, overflowingButtons: [] });
+}
+
+for (const locale of cases) {
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium', headless: true, locale: locale.browser, viewport: { width: 380, height: 580 },
+    env: { ...process.env, LANGUAGE: locale.browser.replace('-', '_') }, // Chromium's UI locale on Linux
+    args: [`--lang=${locale.browser}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+  });
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+    const page = await context.newPage();
+    const url = new URL('popup.html', worker.url()).href;
+    await page.goto(url);
+    await page.getByRole('button', { name: locale.login, exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => chrome.i18n.getUILanguage()), locale.browser);
+    assert.equal(await page.locator('html').getAttribute('lang'), locale.lang);
+    const manifest = await page.evaluate(() => chrome.runtime.getManifest());
+    assert.ok(manifest.description.startsWith(locale.description));
+    assert.equal(manifest.commands.autofill.description, locale.command);
+
+    await page.evaluate(async () => {
+      const accounts = ['one', 'two'].map(id => ({
+        id, server: 'https://example.invalid', email: `${id}@example.invalid`,
+        label: `Example long vault label ${id}`, lastSync: Date.now(),
+      }));
+      const key = btoa(String.fromCharCode(...new Uint8Array(64)));
+      const session = {};
+      for (const account of accounts) {
+        session[`${account.id}:key`] = key;
+        session[`${account.id}:list`] = JSON.stringify([{
+          a: account.id, id: 'example', name: 'Account $1', username: 'example', password: 'fixture', uris: [],
+        }]);
+      }
+      const tab = await chrome.tabs.getCurrent();
+      session['save:layout'] = { kind: 'add', username: 'example', password: 'fixture', origin: 'https://example.invalid',
+        tabId: tab.id, expires: Date.now() + 60_000 };
+      await chrome.storage.local.set({ accounts });
+      await chrome.storage.session.set(session);
+    });
+    await page.reload();
+    await page.getByRole('button', { name: locale.vaults, exact: true }).waitFor();
+    await page.locator('#search').fill('$1');
+    assert.equal(await page.locator('.context').textContent(), locale.summary);
+    await checkWidth(page);
+
+    const save = await context.newPage();
+    await save.goto(`${url}#save=layout`);
+    await save.getByRole('button', { name: locale.save, exact: true }).waitFor();
+    assert.equal(await save.locator('select option').count(), 2);
+    await checkWidth(save);
+  } finally {
+    await context.close();
+  }
+}
+console.log('Chromium Chinese, English and fallback locale checks ok');

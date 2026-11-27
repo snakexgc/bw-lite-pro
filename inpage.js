@@ -1,6 +1,7 @@
 // Isolated-world login writer, field menu and save bar. fillTab can also inject this into an existing tab.
 (() => {
   if (globalThis.bwliteFill) return;
+  const t = key => chrome.i18n.getMessage(key);
   const forms = globalThis.bwliteForms;
   const edited = new WeakSet();
   document.addEventListener('input', e => {
@@ -108,6 +109,7 @@
     const r = field.getBoundingClientRect(), href = location.href;
     menuFor = field;
     menu = document.createElement('bwlite-menu');
+    menu.lang = t('interfaceLanguage');
     menu.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${r.left}px; top: ${r.bottom + 2}px;`;
     const root = menu.attachShadow({ mode: 'closed' });
     root.append(el('style', `
@@ -121,7 +123,7 @@
     const box = root.appendChild(document.createElement('div'));
     for (const l of logins) {
       const b = box.appendChild(document.createElement('button'));
-      b.append(el('b', l.username || '(no username)'), el('small', l.name));
+      b.append(el('b', l.username || t('noUsername')), el('small', l.name));
       b.addEventListener('click', async (e) => {
         if (!e.isTrusted) return;
         // the page can focus the field itself, hide this menu and draw a decoy under it: fill only a click on the visible menu
@@ -182,6 +184,7 @@
     };
     barTimer = setTimeout(dismiss, 60e3);
     bar = document.createElement('bwlite-save');
+    bar.lang = t('interfaceLanguage');
     bar.style.cssText = 'all: initial; position: fixed; top: 12px; right: 12px; z-index: 2147483647;';
     const root = bar.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
@@ -194,16 +197,16 @@
     root.append(style);
     const box = document.createElement('div');
     const message = document.createElement('p');
-    message.textContent = 'BW Lite found a login to save.';
+    message.textContent = t('saveBar');
     box.append(message);
-    const review = button(box, 'Review save', async (e) => {
+    const review = button(box, t('reviewSave'), async (e) => {
       if (!e.isTrusted) return;
       review.disabled = true;
       const result = await chrome.runtime.sendMessage({ bwliteSaveOpen: key }).catch(() => null);
       if (result?.opened && barKey === key) removeBar();
       else review.disabled = false;
     });
-    button(box, '×', (e) => e.isTrusted && dismiss()).title = 'Dismiss';
+    button(box, '×', (e) => e.isTrusted && dismiss()).title = t('dismiss');
     root.append(box);
     document.documentElement.append(bar);
   };

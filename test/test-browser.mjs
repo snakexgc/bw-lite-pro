@@ -38,8 +38,8 @@ async function checkEmbeddedLogin(context, worker, loginOrigin, loginForm) {
 export async function browserChecks({ server, email, masterPassword, readVault, requireReprompt }) {
   const extension = fileURLToPath(new URL('../', import.meta.url));
   const context = await chromium.launchPersistentContext('', {
-    channel: 'chromium', headless: true,
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+    channel: 'chromium', headless: true, locale: 'en-US',
+    args: ['--lang=en-US', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
   try {
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');

@@ -1,0 +1,631 @@
+{
+  "interfaceLanguage": {
+    "message": "en"
+  },
+  "extensionDescription": {
+    "message": "Minimal unofficial Bitwarden/Vaultwarden client: search, copy, autofill, TOTP, passkeys, save prompts, add and edit logins."
+  },
+  "autofillCommand": {
+    "message": "Fill the top login for this site"
+  },
+  "vault": {
+    "message": "Vault"
+  },
+  "vaults": {
+    "message": "Vaults"
+  },
+  "addVault": {
+    "message": "Add vault"
+  },
+  "server": {
+    "message": "Server"
+  },
+  "email": {
+    "message": "Email"
+  },
+  "masterPassword": {
+    "message": "Master password"
+  },
+  "vaultLabel": {
+    "message": "Label"
+  },
+  "defaultLabel": {
+    "message": "Defaults to the email"
+  },
+  "logIn": {
+    "message": "Log in"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "unlock": {
+    "message": "Unlock"
+  },
+  "skip": {
+    "message": "Skip"
+  },
+  "done": {
+    "message": "Done"
+  },
+  "continueButton": {
+    "message": "Continue"
+  },
+  "remove": {
+    "message": "Remove"
+  },
+  "confirmAction": {
+    "message": "Sure?"
+  },
+  "night": {
+    "message": "night"
+  },
+  "day": {
+    "message": "day"
+  },
+  "toggleTheme": {
+    "message": "Toggle day/night"
+  },
+  "masterPasswordAll": {
+    "message": "Master password (tried on every locked vault)"
+  },
+  "lockedVaults": {
+    "message": "Locked: $VAULTS$",
+    "placeholders": {
+      "vaults": {
+        "content": "$1"
+      }
+    }
+  },
+  "vaultLabelHint": {
+    "message": "Label shown on this vault's items"
+  },
+  "removeVaultHint": {
+    "message": "Log out and remove this vault from BW Lite"
+  },
+  "locked": {
+    "message": "locked"
+  },
+  "raisePriority": {
+    "message": "Higher autofill priority"
+  },
+  "lowerPriority": {
+    "message": "Lower autofill priority"
+  },
+  "vaultOrderHint": {
+    "message": "Order is the autofill priority: the first vault with a login for the site fills, unless you last used another one there."
+  },
+  "autoFillHttps": {
+    "message": "Automatically fill a single matching login on HTTPS pages"
+  },
+  "masterPasswordFor": {
+    "message": "Master password for $LOGIN$",
+    "placeholders": {
+      "login": {
+        "content": "$1"
+      }
+    }
+  },
+  "thisLogin": {
+    "message": "this login"
+  },
+  "copied": {
+    "message": "Copied"
+  },
+  "vaultLockedForFill": {
+    "message": "Vault locked; unlock it before filling"
+  },
+  "noLoginForm": {
+    "message": "No login form for this login on the page"
+  },
+  "vaultLockedDuringFill": {
+    "message": "Vault locked before filling finished"
+  },
+  "copyTotp": {
+    "message": "Copy TOTP code"
+  },
+  "badTotp": {
+    "message": "bad TOTP"
+  },
+  "totpRemaining": {
+    "message": "$CODE$ · $SECONDS$s",
+    "placeholders": {
+      "code": {
+        "content": "$1"
+      },
+      "seconds": {
+        "content": "$2"
+      }
+    }
+  },
+  "searchAllLogins": {
+    "message": "Search all logins"
+  },
+  "searchSiteLogins": {
+    "message": "Search logins for $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "noUsername": {
+    "message": "(no username)"
+  },
+  "noName": {
+    "message": "(no name)"
+  },
+  "passkey": {
+    "message": "passkey"
+  },
+  "note": {
+    "message": "note"
+  },
+  "openNote": {
+    "message": "Has a note: open it"
+  },
+  "fill": {
+    "message": "Fill"
+  },
+  "fillEnter": {
+    "message": "Fill (Enter)"
+  },
+  "userButton": {
+    "message": "user"
+  },
+  "copyUsername": {
+    "message": "Copy username"
+  },
+  "passwordButton": {
+    "message": "pass"
+  },
+  "copyPassword": {
+    "message": "Copy password"
+  },
+  "passwordCopied": {
+    "message": "Password copied"
+  },
+  "editButton": {
+    "message": "edit"
+  },
+  "edit": {
+    "message": "Edit"
+  },
+  "loginCountOne": {
+    "message": "$COUNT$ login",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "loginCountOther": {
+    "message": "$COUNT$ logins",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "noLogins": {
+    "message": "No logins"
+  },
+  "siteResults": {
+    "message": "$COUNT$ for $HOST$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      }
+    }
+  },
+  "noSiteResults": {
+    "message": "No logins for $HOST$. Type to search.",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "matchingResults": {
+    "message": "$COUNT$ matching “$QUERY$”",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "query": {
+        "content": "$2"
+      }
+    }
+  },
+  "siteMatchingResults": {
+    "message": "$COUNT$ for $HOST$ matching “$QUERY$”",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      },
+      "query": {
+        "content": "$3"
+      }
+    }
+  },
+  "firstResults": {
+    "message": "$SUMMARY$, first 50 shown",
+    "placeholders": {
+      "summary": {
+        "content": "$1"
+      }
+    }
+  },
+  "searchWholeVault": {
+    "message": "search whole vault"
+  },
+  "searchWholeVaultHint": {
+    "message": "Search all logins, not just this site's"
+  },
+  "syncNow": {
+    "message": "Sync now (Ctrl+S)"
+  },
+  "syncNowWithTime": {
+    "message": "Sync now (Ctrl+S) · last synced $TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "justNow": {
+    "message": "just now"
+  },
+  "minutesAgo": {
+    "message": "$COUNT$ min ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "hoursAgo": {
+    "message": "$COUNT$ h ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "syncing": {
+    "message": "syncing…"
+  },
+  "sync": {
+    "message": "sync"
+  },
+  "newButton": {
+    "message": "new"
+  },
+  "addLogin": {
+    "message": "Add login"
+  },
+  "lockButton": {
+    "message": "lock"
+  },
+  "lockAllVaults": {
+    "message": "Lock all vaults"
+  },
+  "neverLock": {
+    "message": "Never lock"
+  },
+  "neverLockHint": {
+    "message": "Keeps the vault keys on this computer so the vaults stay open after a browser restart. Anyone with access to this browser profile can then open them."
+  },
+  "lockedCount": {
+    "message": "$COUNT$ locked",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "vaultCount": {
+    "message": "Vaults ($COUNT$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgHidden": {
+    "message": "Hidden by your organization"
+  },
+  "totpPlaceholder": {
+    "message": "Secret or otpauth:// URI"
+  },
+  "oneUrlPerLine": {
+    "message": "One URL per line"
+  },
+  "readOnly": {
+    "message": "Read-only"
+  },
+  "save": {
+    "message": "Save"
+  },
+  "deleteButton": {
+    "message": "Delete"
+  },
+  "deleteHint": {
+    "message": "Move to the trash (restore it from the Bitwarden web vault)"
+  },
+  "nameLabel": {
+    "message": "Name"
+  },
+  "username": {
+    "message": "Username"
+  },
+  "password": {
+    "message": "Password"
+  },
+  "show": {
+    "message": "Show"
+  },
+  "generate": {
+    "message": "Gen"
+  },
+  "totpLabel": {
+    "message": "TOTP"
+  },
+  "urls": {
+    "message": "URLs"
+  },
+  "notes": {
+    "message": "Notes"
+  },
+  "editLogin": {
+    "message": "Edit login"
+  },
+  "deviceOrKey": {
+    "message": "Use device or security key"
+  },
+  "use": {
+    "message": "Use"
+  },
+  "signInWithPasskey": {
+    "message": "Sign in with passkey"
+  },
+  "passkeysFor": {
+    "message": "Passkeys for $SITE$:",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "noPasskeys": {
+    "message": "No passkey for $SITE$ in BW Lite.",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "savePasskey": {
+    "message": "Save passkey"
+  },
+  "passkeyExists": {
+    "message": "This site's passkey is already in BW Lite."
+  },
+  "saveHere": {
+    "message": "Save here"
+  },
+  "saveAsNew": {
+    "message": "Save as new login"
+  },
+  "thisAccount": {
+    "message": "this account"
+  },
+  "askSavePasskey": {
+    "message": "Save a passkey for $ACCOUNT$ on $SITE$?",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "choosePasskeyLogin": {
+    "message": "Save a passkey for $ACCOUNT$ on $SITE$, in a new login or an existing one:",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "update": {
+    "message": "Update"
+  },
+  "neverSaveHint": {
+    "message": "Never offer to save logins for $HOST$",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "neverSave": {
+    "message": "Never"
+  },
+  "notNow": {
+    "message": "Not now"
+  },
+  "askSaveLogin": {
+    "message": "Save the login on $HOST$?",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "askSaveUserLogin": {
+    "message": "Save the login for $USER$ on $HOST$?",
+    "placeholders": {
+      "user": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      }
+    }
+  },
+  "askUpdatePassword": {
+    "message": "Update the password for $USER$ on $HOST$?",
+    "placeholders": {
+      "user": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      }
+    }
+  },
+  "askUpdateLogin": {
+    "message": "Update the password for this login on $HOST$?",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveBar": {
+    "message": "BW Lite found a login to save."
+  },
+  "reviewSave": {
+    "message": "Review save"
+  },
+  "dismiss": {
+    "message": "Dismiss"
+  },
+  "invalidVaultCache": {
+    "message": "Vault cache is invalid"
+  },
+  "loginUnavailable": {
+    "message": "Login is no longer available; sync and try again"
+  },
+  "profileMissing": {
+    "message": "Login profile is missing; sync and try again"
+  },
+  "decryptLoginFailed": {
+    "message": "Could not decrypt this login; sync and try again"
+  },
+  "wrongMasterPassword": {
+    "message": "Wrong master password"
+  },
+  "readOnlyLogin": {
+    "message": "This login is read-only"
+  },
+  "loginChanged": {
+    "message": "Login changed elsewhere; sync and try again"
+  },
+  "vaultClosedDuringSave": {
+    "message": "Vault locked or removed before the save finished"
+  },
+  "authenticatorCode": {
+    "message": "Authenticator code"
+  },
+  "deviceCode": {
+    "message": "Code emailed to you"
+  },
+  "unsupportedKdf": {
+    "message": "Unsupported KDF $TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "unsupportedEncryption": {
+    "message": "Unsupported EncString type $TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "macMismatch": {
+    "message": "MAC mismatch"
+  },
+  "unsupportedOrgKey": {
+    "message": "Unsupported org key type $TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "preloginFailed": {
+    "message": "Could not reach the server (prelogin failed)"
+  },
+  "unsupportedTwoFactor": {
+    "message": "Only authenticator-app 2FA is supported"
+  },
+  "loginFailed": {
+    "message": "Login failed ($STATUS$)",
+    "placeholders": {
+      "status": {
+        "content": "$1"
+      }
+    }
+  },
+  "sessionExpired": {
+    "message": "Session expired; log in again with Add vault using the same server and email"
+  },
+  "refreshFailed": {
+    "message": "Token refresh failed ($STATUS$)",
+    "placeholders": {
+      "status": {
+        "content": "$1"
+      }
+    }
+  },
+  "apiFailed": {
+    "message": "$METHOD$ $PATH$ failed ($STATUS$): $DETAIL$",
+    "placeholders": {
+      "method": {
+        "content": "$1"
+      },
+      "path": {
+        "content": "$2"
+      },
+      "status": {
+        "content": "$3"
+      },
+      "detail": {
+        "content": "$4"
+      }
+    }
+  },
+  "loginIncomplete": {
+    "message": "Login data is incomplete; sync and try again"
+  },
+  "invalidLoginUrls": {
+    "message": "Login URLs are invalid"
+  },
+  "invalidTotpSecret": {
+    "message": "Bad TOTP secret"
+  },
+  "unsupportedTotpAlgorithm": {
+    "message": "Unsupported TOTP algorithm"
+  },
+  "unsupportedTotpDigits": {
+    "message": "Unsupported TOTP digits"
+  },
+  "invalidTotpPeriod": {
+    "message": "Bad TOTP period"
+  }
+}

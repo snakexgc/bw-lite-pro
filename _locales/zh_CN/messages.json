@@ -1,0 +1,631 @@
+{
+  "interfaceLanguage": {
+    "message": "zh-CN"
+  },
+  "extensionDescription": {
+    "message": "轻量级非官方 Bitwarden / Vaultwarden 客户端，支持搜索、复制、自动填充、动态验证码、通行密钥，以及保存和编辑登录项。"
+  },
+  "autofillCommand": {
+    "message": "填充此网站的首选登录项"
+  },
+  "vault": {
+    "message": "密码库"
+  },
+  "vaults": {
+    "message": "密码库"
+  },
+  "addVault": {
+    "message": "添加密码库"
+  },
+  "server": {
+    "message": "服务器"
+  },
+  "email": {
+    "message": "邮箱"
+  },
+  "masterPassword": {
+    "message": "主密码"
+  },
+  "vaultLabel": {
+    "message": "别名"
+  },
+  "defaultLabel": {
+    "message": "默认用邮箱"
+  },
+  "logIn": {
+    "message": "登录"
+  },
+  "cancel": {
+    "message": "取消"
+  },
+  "unlock": {
+    "message": "解锁"
+  },
+  "skip": {
+    "message": "跳过"
+  },
+  "done": {
+    "message": "完成"
+  },
+  "continueButton": {
+    "message": "继续"
+  },
+  "remove": {
+    "message": "移除"
+  },
+  "confirmAction": {
+    "message": "确认"
+  },
+  "night": {
+    "message": "深色"
+  },
+  "day": {
+    "message": "浅色"
+  },
+  "toggleTheme": {
+    "message": "切换深浅主题"
+  },
+  "masterPasswordAll": {
+    "message": "主密码（将尝试解锁所有已锁定的密码库）"
+  },
+  "lockedVaults": {
+    "message": "已锁定：$VAULTS$",
+    "placeholders": {
+      "vaults": {
+        "content": "$1"
+      }
+    }
+  },
+  "vaultLabelHint": {
+    "message": "此密码库中的登录项会显示这个名称"
+  },
+  "removeVaultHint": {
+    "message": "退出登录并从 BW Lite 移除此密码库"
+  },
+  "locked": {
+    "message": "已锁定"
+  },
+  "raisePriority": {
+    "message": "提高自动填充优先级"
+  },
+  "lowerPriority": {
+    "message": "降低自动填充优先级"
+  },
+  "vaultOrderHint": {
+    "message": "自动填充优先使用排在前面的密码库。如果上次在此网站用过其他登录项，则优先使用上次的登录项。"
+  },
+  "autoFillHttps": {
+    "message": "在 HTTPS 页面上仅有一个匹配登录项时自动填充"
+  },
+  "masterPasswordFor": {
+    "message": "请输入主密码以访问「$LOGIN$」",
+    "placeholders": {
+      "login": {
+        "content": "$1"
+      }
+    }
+  },
+  "thisLogin": {
+    "message": "此登录项"
+  },
+  "copied": {
+    "message": "已复制"
+  },
+  "vaultLockedForFill": {
+    "message": "密码库已锁定，请先解锁再填充"
+  },
+  "noLoginForm": {
+    "message": "当前页面没有适合此登录项的表单"
+  },
+  "vaultLockedDuringFill": {
+    "message": "填充完成前密码库已锁定"
+  },
+  "copyTotp": {
+    "message": "复制动态验证码"
+  },
+  "badTotp": {
+    "message": "TOTP无效"
+  },
+  "totpRemaining": {
+    "message": "$CODE$ · $SECONDS$s",
+    "placeholders": {
+      "code": {
+        "content": "$1"
+      },
+      "seconds": {
+        "content": "$2"
+      }
+    }
+  },
+  "searchAllLogins": {
+    "message": "搜索所有登录项"
+  },
+  "searchSiteLogins": {
+    "message": "搜索 $HOST$ 的登录项",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "noUsername": {
+    "message": "（无用户名）"
+  },
+  "noName": {
+    "message": "未命名"
+  },
+  "passkey": {
+    "message": "通行密钥"
+  },
+  "note": {
+    "message": "备注"
+  },
+  "openNote": {
+    "message": "查看此登录项的备注"
+  },
+  "fill": {
+    "message": "填充"
+  },
+  "fillEnter": {
+    "message": "填充（回车）"
+  },
+  "userButton": {
+    "message": "账号"
+  },
+  "copyUsername": {
+    "message": "复制用户名"
+  },
+  "passwordButton": {
+    "message": "密码"
+  },
+  "copyPassword": {
+    "message": "复制密码"
+  },
+  "passwordCopied": {
+    "message": "密码已复制"
+  },
+  "editButton": {
+    "message": "编辑"
+  },
+  "edit": {
+    "message": "编辑"
+  },
+  "loginCountOne": {
+    "message": "$COUNT$ 项",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "loginCountOther": {
+    "message": "$COUNT$ 项",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "noLogins": {
+    "message": "无登录项"
+  },
+  "siteResults": {
+    "message": "$HOST$：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      }
+    }
+  },
+  "noSiteResults": {
+    "message": "$HOST$ 无登录项，输入关键词可搜索。",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "matchingResults": {
+    "message": "匹配“$QUERY$”：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "query": {
+        "content": "$2"
+      }
+    }
+  },
+  "siteMatchingResults": {
+    "message": "在 $HOST$ 中搜索“$QUERY$”：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      },
+      "query": {
+        "content": "$3"
+      }
+    }
+  },
+  "firstResults": {
+    "message": "$SUMMARY$（仅列前 50 项）",
+    "placeholders": {
+      "summary": {
+        "content": "$1"
+      }
+    }
+  },
+  "searchWholeVault": {
+    "message": "搜索整个密码库"
+  },
+  "searchWholeVaultHint": {
+    "message": "搜索所有网站的登录项"
+  },
+  "syncNow": {
+    "message": "立即同步（Ctrl+S）"
+  },
+  "syncNowWithTime": {
+    "message": "立即同步（Ctrl+S）· 上次同步：$TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "justNow": {
+    "message": "刚刚"
+  },
+  "minutesAgo": {
+    "message": "$COUNT$分钟前",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "hoursAgo": {
+    "message": "$COUNT$小时前",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "syncing": {
+    "message": "同步中…"
+  },
+  "sync": {
+    "message": "同步"
+  },
+  "newButton": {
+    "message": "新增"
+  },
+  "addLogin": {
+    "message": "添加登录项"
+  },
+  "lockButton": {
+    "message": "锁定"
+  },
+  "lockAllVaults": {
+    "message": "锁定所有密码库"
+  },
+  "neverLock": {
+    "message": "永不锁定"
+  },
+  "neverLockHint": {
+    "message": "将密码库密钥保存在此设备上，重启浏览器后仍然保持解锁。能访问此浏览器配置的人也可以打开这些密码库。"
+  },
+  "lockedCount": {
+    "message": "已锁：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "vaultCount": {
+    "message": "密码库 ($COUNT$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "orgHidden": {
+    "message": "已按组织策略隐藏"
+  },
+  "totpPlaceholder": {
+    "message": "密钥或 otpauth:// URI"
+  },
+  "oneUrlPerLine": {
+    "message": "每行一个网址"
+  },
+  "readOnly": {
+    "message": "只读"
+  },
+  "save": {
+    "message": "保存"
+  },
+  "deleteButton": {
+    "message": "删除"
+  },
+  "deleteHint": {
+    "message": "移至回收站（可在 Bitwarden 网页密码库中恢复）"
+  },
+  "nameLabel": {
+    "message": "名称"
+  },
+  "username": {
+    "message": "用户名"
+  },
+  "password": {
+    "message": "密码"
+  },
+  "show": {
+    "message": "显示"
+  },
+  "generate": {
+    "message": "生成"
+  },
+  "totpLabel": {
+    "message": "TOTP"
+  },
+  "urls": {
+    "message": "网址"
+  },
+  "notes": {
+    "message": "备注"
+  },
+  "editLogin": {
+    "message": "编辑登录项"
+  },
+  "deviceOrKey": {
+    "message": "使用设备或安全密钥"
+  },
+  "use": {
+    "message": "使用"
+  },
+  "signInWithPasskey": {
+    "message": "使用通行密钥登录"
+  },
+  "passkeysFor": {
+    "message": "$SITE$ 的通行密钥",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "noPasskeys": {
+    "message": "BW Lite 中无 $SITE$ 的通行密钥。",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "savePasskey": {
+    "message": "保存通行密钥"
+  },
+  "passkeyExists": {
+    "message": "此网站的通行密钥已保存在 BW Lite 中。"
+  },
+  "saveHere": {
+    "message": "存入此项"
+  },
+  "saveAsNew": {
+    "message": "另存为新登录项"
+  },
+  "thisAccount": {
+    "message": "此账号"
+  },
+  "askSavePasskey": {
+    "message": "为 $ACCOUNT$ 保存 $SITE$ 的通行密钥？",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "choosePasskeyLogin": {
+    "message": "为 $ACCOUNT$ 保存 $SITE$ 的通行密钥。请选择已有登录项或创建新登录项。",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "update": {
+    "message": "更新"
+  },
+  "neverSaveHint": {
+    "message": "以后不再提示保存 $HOST$ 的登录项",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "neverSave": {
+    "message": "永不"
+  },
+  "notNow": {
+    "message": "暂不"
+  },
+  "askSaveLogin": {
+    "message": "保存 $HOST$ 的登录项？",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "askSaveUserLogin": {
+    "message": "保存 $USER$ 在 $HOST$ 的登录项？",
+    "placeholders": {
+      "user": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      }
+    }
+  },
+  "askUpdatePassword": {
+    "message": "更新 $USER$ 在 $HOST$ 的密码？",
+    "placeholders": {
+      "user": {
+        "content": "$1"
+      },
+      "host": {
+        "content": "$2"
+      }
+    }
+  },
+  "askUpdateLogin": {
+    "message": "更新 $HOST$ 此登录项的密码？",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "saveBar": {
+    "message": "BW Lite 发现可保存的登录项。"
+  },
+  "reviewSave": {
+    "message": "查看详情"
+  },
+  "dismiss": {
+    "message": "关闭"
+  },
+  "invalidVaultCache": {
+    "message": "密码库缓存无效"
+  },
+  "loginUnavailable": {
+    "message": "此登录项已不可用，请同步后重试"
+  },
+  "profileMissing": {
+    "message": "缺少账号资料，请同步后重试"
+  },
+  "decryptLoginFailed": {
+    "message": "无法解密此登录项，请同步后重试"
+  },
+  "wrongMasterPassword": {
+    "message": "主密码错误"
+  },
+  "readOnlyLogin": {
+    "message": "此登录项为只读"
+  },
+  "loginChanged": {
+    "message": "此登录项已在其他地方修改，请同步后重试"
+  },
+  "vaultClosedDuringSave": {
+    "message": "保存完成前密码库已锁定或被移除"
+  },
+  "authenticatorCode": {
+    "message": "身份验证器验证码"
+  },
+  "deviceCode": {
+    "message": "发送到你邮箱的验证码"
+  },
+  "unsupportedKdf": {
+    "message": "不支持的 KDF：$TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "unsupportedEncryption": {
+    "message": "不支持的加密字符串类型：$TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "macMismatch": {
+    "message": "MAC 校验失败"
+  },
+  "unsupportedOrgKey": {
+    "message": "不支持的组织密钥类型：$TYPE$",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "preloginFailed": {
+    "message": "无法连接服务器（预登录失败）"
+  },
+  "unsupportedTwoFactor": {
+    "message": "仅支持使用身份验证器应用进行两步登录"
+  },
+  "loginFailed": {
+    "message": "登录失败（$STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1"
+      }
+    }
+  },
+  "sessionExpired": {
+    "message": "会话已过期。请通过“添加密码库”使用相同的服务器和邮箱重新登录。"
+  },
+  "refreshFailed": {
+    "message": "刷新令牌失败（$STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1"
+      }
+    }
+  },
+  "apiFailed": {
+    "message": "$METHOD$ $PATH$ 失败（$STATUS$）：$DETAIL$",
+    "placeholders": {
+      "method": {
+        "content": "$1"
+      },
+      "path": {
+        "content": "$2"
+      },
+      "status": {
+        "content": "$3"
+      },
+      "detail": {
+        "content": "$4"
+      }
+    }
+  },
+  "loginIncomplete": {
+    "message": "登录项数据不完整，请同步后重试"
+  },
+  "invalidLoginUrls": {
+    "message": "登录项的网址无效"
+  },
+  "invalidTotpSecret": {
+    "message": "TOTP 密钥无效"
+  },
+  "unsupportedTotpAlgorithm": {
+    "message": "不支持的动态验证码算法"
+  },
+  "unsupportedTotpDigits": {
+    "message": "不支持的动态验证码位数"
+  },
+  "invalidTotpPeriod": {
+    "message": "TOTP 周期无效"
+  }
+}

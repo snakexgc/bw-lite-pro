@@ -4,6 +4,8 @@
 
 A Chrome and Firefox extension for Bitwarden and Vaultwarden, written in plain JavaScript with no build step.
 
+BW Lite follows the browser’s display language. It supports English and Simplified Chinese (zh-CN), with English as the fallback for other languages.
+
 <p>
   <img src="screenshots/popup.png" width="300" alt="Popup with logins for github.com from two vaults">
   <img src="screenshots/menu.png" width="300" alt="Login menu under the username field on github.com">
@@ -41,6 +43,8 @@ Secure notes, cards and identities aren't supported and stay hidden. Two-step lo
 
 ## Development
 
+Keep translated controls close to the rendered width of their English labels. Check narrow button rows in the 380 px popup and use familiar abbreviations where space is tight.
+
 ```sh
 node test/test.mjs
 docker run -d --name bwlite-vw -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true \
@@ -51,7 +55,7 @@ node test/test.mjs --integration
 
 `node test/test.mjs` runs the offline checks. Add `--integration` to test against the disposable local Vaultwarden above. CI also runs the browser suite on pushes to `main` and on pull requests, then builds and lints the extension for Firefox.
 
-To exercise the unpacked extension in Chromium against that same disposable server, run `npm install --no-save --no-package-lock playwright@1.65.1`, `npx playwright install chromium`, then `node test/test.mjs --integration --browser`. This checks embedded logins, split registration, protected updates and the resulting credentials in Vaultwarden. It also runs the form recognition regression suite. You can run it independently with `node test/test-forms-browser.mjs`.
+To exercise the unpacked extension in Chromium against that same disposable server, run `npm install --no-save --no-package-lock playwright@1.65.1`, `npx playwright install chromium`, then `node test/test.mjs --integration --browser`. This checks embedded logins, split registration, protected updates and the resulting credentials in Vaultwarden. It also runs the form recognition and language regression suites. You can run those independently with `node test/test-forms-browser.mjs` and `node test/test-locales-browser.mjs`.
 
 To publish a [GitHub Release](https://github.com/snakexgc/bw-lite/releases), set the version in `manifest.json`, commit it and push a matching annotated tag (for example, `v0.4.2` for version `0.4.2`). The Release workflow runs CI and publishes the three extension ZIPs and a source archive. The tag message supplies the release notes. Store submission requires manually running the separate Stores workflow.
 

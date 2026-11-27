@@ -39,7 +39,7 @@ const submittedBody = savedBody;
 await assert.rejects(bw.saveCipher({ server: 'https://vault.example', tokens: { access: jwt, expires: Date.now() + 60e3 } }, k,
   { id: 'raw', raw: rawUnknown, key: k, password: 'old', uris: [] },
   { name: 'Name', username: 'u', password: 'new', totp: '', notes: '', uris: [] }, async () => false),
-  { name: 'Error', message: 'Vault locked or removed before the save finished' }, 'a save revoked during preparation must stop before submitting the cipher');
+  e => e.messageId === 'vaultClosedDuringSave', 'a save revoked during preparation must stop before submitting the cipher');
 assert.equal(savedBody, submittedBody, 'revoking the confirmation leaves the network untouched');
 globalThis.fetch = oldFetch;
 assert.deepEqual(savedBody.data, { opaque: 'keep' }, 'unknown cipher fields survive an edit');
@@ -527,8 +527,31 @@ console.log('background cache, write, RP, and save-scope checks ok');
 // Source-loaded popup harness. It evaluates the production popup code in a
 // small VM DOM/storage environment, so these checks exercise the actual event
 // handlers and start path instead of test-only helper exports.
+const english = JSON.parse(await readSource('_locales/en/messages.json'));
+const chinese = JSON.parse(await readSource('_locales/zh_CN/messages.json'));
+assert.equal(manifest.default_locale, 'en');
+assert.deepEqual(Object.keys(chinese).sort(), Object.keys(english).sort());
+for (const [key, entry] of Object.entries(english)) {
+  assert.deepEqual(chinese[key].placeholders, entry.placeholders, key);
+  for (const translation of [entry, chinese[key]]) {
+    const names = [...translation.message.matchAll(/\$(\w+)\$/g)].map(m => m[1].toLowerCase());
+    assert.deepEqual([...new Set(names)].sort(), Object.keys(entry.placeholders || {}).sort(), key);
+  }
+}
+function mockI18n(catalog) {
+  return { getMessage(key, values = []) {
+    const entry = catalog[key];
+    assert.ok(entry, `missing translation: ${key}`);
+    return entry.message.replace(/\$(\w+)\$/g, (_, name) => {
+      const index = entry.placeholders[name.toLowerCase()].content.slice(1);
+      return values[Number(index) - 1];
+    });
+  } };
+}
+
+const i18nSource = await readSource('i18n/messages.js');
 const popupSource = await readSource('popup.js');
-const popupProgram = popupSource
+const popupProgram = i18nSource.replace(/^export /gm, '') + '\n' + popupSource
   .replace(/^import[^\n]*\n/gm, '')
   .replace(/\nstart\(\)\.catch\([\s\S]*\);\s*$/, '\n')
   + `\nthis.__popup = { start, move, adoptAccounts, closeSave, loginView, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
@@ -622,6 +645,7 @@ function makePopup(hash, initial = {}, options = {}) {
   window.parent = window;
   const bwHarness = { ...bw, ...(options.bw || {}) };
   const chrome = {
+    i18n: mockI18n(options.catalog || english),
     storage: { local, session, onChanged: { addListener: (fn) => listeners.push(fn) } },
     tabs: {
       query: async () => options.tabs || [{ id: 9, url: 'https://example.com/login' }],
@@ -676,6 +700,29 @@ const findButton = (node, text) => {
   for (const child of node?.children || []) { const found = findButton(child, text); if (found) return found; }
   return null;
 };
+const chinesePopup = makePopup('', {}, { catalog: chinese });
+await chinesePopup.api.start();
+assert.equal(chinesePopup.context.document.documentElement.lang, 'zh-CN');
+assert.ok(findButton(chinesePopup.app, '登录'));
+assert.equal(chinesePopup.context.t('siteMatchingResults', chinesePopup.context.t('loginCountOther', 2), 'example.com', '$1'),
+  '在 example.com 中搜索“$1”：2 项');
+await assert.rejects(bw.totp(''), e => chinesePopup.context.errorText(e) === 'TOTP 密钥无效');
+assert.equal(chinesePopup.context.errorText(new Error('Server detail')), 'Server detail');
+
+let searchFills = 0;
+const imePopup = makePopup('', {
+  local: { accounts: [{ ...popupAccount('acct'), lastSync: Date.now() }] },
+  session: { 'acct:key': popupKey, 'acct:list': JSON.stringify(popupList('acct', { name: '邮箱' })) },
+}, { catalog: chinese, fillTab: async () => { searchFills++; return false; } });
+await imePopup.api.start();
+const imeSearch = imePopup.context.document.getElementById('search');
+imeSearch.value = '邮箱';
+imeSearch.listeners.input();
+await imeSearch.listeners.keydown({ key: 'Enter', isComposing: true });
+assert.equal(searchFills, 0, 'confirming an IME candidate keeps the popup open without filling');
+await imeSearch.listeners.keydown({ key: 'Enter', isComposing: false });
+assert.equal(searchFills, 1, 'Enter after composition fills the selected match');
+
 const useButton = findButton(passkeyPopup.app, 'Use');
 assert.ok(useButton?.onclick, 'passkey view renders the real Use handler');
 await useButton.onclick({ isTrusted: true });
@@ -1028,5 +1075,6 @@ if (process.argv.includes('--browser')) {
   await browserChecks({ server: SERVER, email, masterPassword: PASSWORD,
     requireReprompt: item => bw.api(s, `/ciphers/${item.id}`, 'PUT', { ...item.raw, reprompt: 1, encryptedFor: me }),
     readVault: async () => bw.decryptVault(await bw.api(s, '/sync'), r.userKey) });
+  await import('./test-locales-browser.mjs');
   await import('./test-forms-browser.mjs');
 }

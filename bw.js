@@ -3,6 +3,10 @@ import { PUBLIC_SUFFIX_LIST } from './vendor/public_suffix_list.js';
 const subtle = crypto.subtle, te = new TextEncoder(), td = new TextDecoder();
 const CLIENT = { 'Device-Type': '2', 'Bitwarden-Client-Name': 'browser', 'Bitwarden-Client-Version': '2025.10.0' };
 
+function protocolError(messageId, message, ...messageArgs) {
+  return Object.assign(new Error(message), { messageId, messageArgs });
+}
+
 export const b64 = (buf) => {
   const a = new Uint8Array(buf);
   if (a.toBase64) return a.toBase64();
@@ -45,7 +49,7 @@ export async function makeMasterKey(password, email, kdf) {
       parallelism: kdf.kdfParallelism, hashLength: 32, outputType: 'binary',
     });
   }
-  throw new Error(`Unsupported KDF ${kdf.kdf}`);
+  throw protocolError('unsupportedKdf', `Unsupported KDF ${kdf.kdf}`, kdf.kdf);
 }
 
 export async function passwordHash(masterKey, password) {
@@ -70,10 +74,10 @@ function cryptoKeys(key) {
 
 export async function decrypt(s, key) {
   const [type, rest] = [s.slice(0, s.indexOf('.')), s.slice(s.indexOf('.') + 1)];
-  if (type !== '2') throw new Error(`Unsupported EncString type ${type}`);
+  if (type !== '2') throw protocolError('unsupportedEncryption', `Unsupported EncString type ${type}`, type);
   const [iv, ct, mac] = rest.split('|').map(unb64);
   const [aes, hmacKey] = await cryptoKeys(key);
-  if (!(await subtle.verify('HMAC', hmacKey, mac, concat(iv, ct)))) throw new Error('MAC mismatch');
+  if (!(await subtle.verify('HMAC', hmacKey, mac, concat(iv, ct)))) throw protocolError('macMismatch', 'MAC mismatch');
   return new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv }, aes, ct));
 }
 const decStr = async (s, key) => (s ? td.decode(await decrypt(s, key)) : '');
@@ -87,7 +91,7 @@ export async function encrypt(data, key) {
 }
 
 async function rsaDecrypt(s, pkcs8) {
-  if (!s.startsWith('4.')) throw new Error(`Unsupported org key type ${s[0]}`);
+  if (!s.startsWith('4.')) throw protocolError('unsupportedOrgKey', `Unsupported org key type ${s[0]}`, s[0]);
   const k = await subtle.importKey('pkcs8', pkcs8, { name: 'RSA-OAEP', hash: 'SHA-1' }, false, ['decrypt']);
   return new Uint8Array(await subtle.decrypt({ name: 'RSA-OAEP' }, k, unb64(s.slice(2))));
 }
@@ -105,7 +109,7 @@ export async function prelogin(server, email) {
     const r = await post(`${base}/accounts/prelogin`, JSON.stringify({ email }), { 'Content-Type': 'application/json' });
     if (r.ok) return { kdf: r.json.kdf, kdfIterations: r.json.kdfIterations, kdfMemory: r.json.kdfMemory, kdfParallelism: r.json.kdfParallelism };
   }
-  throw new Error('Could not reach the server (prelogin failed)');
+  throw protocolError('preloginFailed', 'Could not reach the server (prelogin failed)');
 }
 
 const tokens = (j) => ({ access: j.access_token, refresh: j.refresh_token, expires: Date.now() + j.expires_in * 1000 });
@@ -128,11 +132,13 @@ export async function login(server, email, password, deviceId, code, remember) {
   if (!r.ok) {
     const providers = j.TwoFactorProviders2 || j.twoFactorProviders2;
     if (providers) {
-      if (!('0' in providers)) throw new Error('Only authenticator-app 2FA is supported');
-      throw Object.assign(new Error('Authenticator code'), { need: '2fa' });
+      if (!('0' in providers)) throw protocolError('unsupportedTwoFactor', 'Only authenticator-app 2FA is supported');
+      throw Object.assign(protocolError('authenticatorCode', 'Authenticator code'), { need: '2fa' });
     }
-    if (/new device/i.test(JSON.stringify(j))) throw Object.assign(new Error('Code emailed to you'), { need: 'device' });
-    throw new Error(j.ErrorModel?.Message || j.errorModel?.message || j.message || j.error_description || `Login failed (${r.status})`);
+    if (/new device/i.test(JSON.stringify(j))) throw Object.assign(protocolError('deviceCode', 'Code emailed to you'), { need: 'device' });
+    const detail = j.ErrorModel?.Message || j.errorModel?.message || j.message || j.error_description;
+    if (detail) throw new Error(detail);
+    throw protocolError('loginFailed', `Login failed (${r.status})`, r.status);
   }
   const protectedKey = j.Key || j.key;
   return { kdf, protectedKey, userKey: await decrypt(protectedKey, await stretch(mk)), tokens: tokens(j), twoFactorToken: j.TwoFactorToken || j.twoFactorToken };
@@ -142,7 +148,7 @@ export async function unlock(password, email, kdf, protectedKey) {
   try {
     return await decrypt(protectedKey, await stretch(await makeMasterKey(password, email, kdf)));
   } catch (e) {
-    if (e.message === 'MAC mismatch') throw new Error('Wrong master password');
+    if (e.messageId === 'macMismatch') throw protocolError('wrongMasterPassword', 'Wrong master password');
     throw e;
   }
 }
@@ -150,19 +156,25 @@ export async function unlock(password, email, kdf, protectedKey) {
 export async function refresh(server, refreshToken) {
   const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: 'browser', refresh_token: refreshToken });
   const r = await post(`${urls(server).identity}/connect/token`, body, { 'Content-Type': 'application/x-www-form-urlencoded' });
-  if (!r.ok) throw new Error(r.status === 400 || r.status === 401 ? 'Session expired; log in again with Add vault using the same server and email' : `Token refresh failed (${r.status})`);
+  if (!r.ok) {
+    if (r.status === 400 || r.status === 401) throw protocolError('sessionExpired', 'Session expired; log in again with Add vault using the same server and email');
+    throw protocolError('refreshFailed', `Token refresh failed (${r.status})`, r.status);
+  }
   return { ...tokens(r.json), refresh: r.json.refresh_token || refreshToken };
 }
 
 // s: {server, tokens, onTokens(tokens)}; refreshes the access token when it is about to expire.
 export async function api(s, path, method = 'GET', body, authorize) {
   if (Date.now() > s.tokens.expires - 60e3) await s.onTokens?.((s.tokens = await refresh(s.server, s.tokens.refresh)));
-  if (authorize && !await authorize()) throw new Error('Vault locked or removed before the save finished');
+  if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
   const r = await fetch(urls(s.server).api + path, {
     method, body: body && JSON.stringify(body),
     headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && { 'Content-Type': 'application/json' }) },
   });
-  if (!r.ok) throw new Error(`${method} ${path} failed (${r.status}): ${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) {
+    const detail = (await r.text()).slice(0, 200);
+    throw protocolError('apiFailed', `${method} ${path} failed (${r.status}): ${detail}`, method, path, r.status, detail);
+  }
   const text = await r.text(); // some calls (delete) answer with an empty body
   return text && JSON.parse(text);
 }
@@ -202,9 +214,9 @@ export async function decryptVault(sync, userKey, prev) {
 // item: a decryptVault() entry to edit, or null to create. Starts from the synced (still encrypted) cipher so
 // fields this client doesn't show (custom fields, passkeys, attachments, history) are sent back untouched.
 export async function saveCipher(s, userKey, item, v, authorize) {
-  if (item?.raw?.edit === false) throw new Error('This login is read-only');
-  if (item && (!item.raw || typeof item.raw !== 'object' || !item.id)) throw new Error('Login data is incomplete; sync and try again');
-  if (!v || !Array.isArray(v.uris)) throw new Error('Login URLs are invalid');
+  if (item?.raw?.edit === false) throw protocolError('readOnlyLogin', 'This login is read-only');
+  if (item && (!item.raw || typeof item.raw !== 'object' || !item.id)) throw protocolError('loginIncomplete', 'Login data is incomplete; sync and try again');
+  if (!v || !Array.isArray(v.uris)) throw protocolError('invalidLoginUrls', 'Login URLs are invalid');
   const key = item?.key || userKey;
   const e = (x) => (x ? encrypt(x, key) : null);
   const c = item ? structuredClone(item.raw) : { type: 1, organizationId: null, folderId: null, favorite: false, reprompt: 0, login: {} };
@@ -447,28 +459,28 @@ function base32(s) {
   let bits = '';
   for (const ch of s.toUpperCase().replace(/[\s=-]/g, '')) {
     const v = A.indexOf(ch);
-    if (v < 0) throw new Error('Bad TOTP secret');
+    if (v < 0) throw protocolError('invalidTotpSecret', 'Bad TOTP secret');
     bits += v.toString(2).padStart(5, '0');
   }
   return Uint8Array.from(bits.match(/.{8}/g) || [], (b) => parseInt(b, 2));
 }
 
 export async function totp(secret, now = Date.now()) {
-  if (typeof secret !== 'string' || !secret.trim()) throw new Error('Bad TOTP secret');
+  if (typeof secret !== 'string' || !secret.trim()) throw protocolError('invalidTotpSecret', 'Bad TOTP secret');
   let algo = 'SHA-1', digits = 6, period = 30;
   if (/^otpauth:/i.test(secret)) {
     const q = new URL(secret).searchParams;
     secret = q.get('secret') || '';
     const algorithm = q.get('algorithm')?.toUpperCase() || 'SHA1';
     algo = { SHA1: 'SHA-1', 'SHA-1': 'SHA-1', SHA256: 'SHA-256', 'SHA-256': 'SHA-256', SHA512: 'SHA-512', 'SHA-512': 'SHA-512' }[algorithm];
-    if (!algo) throw new Error('Unsupported TOTP algorithm');
+    if (!algo) throw protocolError('unsupportedTotpAlgorithm', 'Unsupported TOTP algorithm');
     digits = q.has('digits') ? Number(q.get('digits')) : 6;
     period = q.has('period') ? Number(q.get('period')) : 30;
   }
-  if (![6, 8].includes(digits)) throw new Error('Unsupported TOTP digits');
-  if (!Number.isSafeInteger(period) || period <= 0 || period > 86400) throw new Error('Bad TOTP period');
+  if (![6, 8].includes(digits)) throw protocolError('unsupportedTotpDigits', 'Unsupported TOTP digits');
+  if (!Number.isSafeInteger(period) || period <= 0 || period > 86400) throw protocolError('invalidTotpPeriod', 'Bad TOTP period');
   const key = base32(secret);
-  if (!key.length) throw new Error('Bad TOTP secret');
+  if (!key.length) throw protocolError('invalidTotpSecret', 'Bad TOTP secret');
   const counter = new Uint8Array(8);
   for (let t = Math.floor(now / 1000 / period), i = 7; i >= 0; i--, t = Math.floor(t / 256)) counter[i] = t & 0xff;
   const h = await hmac(key, counter, algo);

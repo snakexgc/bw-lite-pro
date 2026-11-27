@@ -18,7 +18,7 @@ async function fixture(t, html, path = '/', automatic = false) {
   await page.evaluate(() => {
     window.captured = [];
     window.autoRequests = 0;
-    window.chrome = { runtime: {
+    window.chrome = { i18n: { getMessage: key => key }, runtime: {
       onMessage: { addListener() {} },
       async sendMessage(m) {
         if (m.bwliteSubmit) captured.push(m.bwliteSubmit);
