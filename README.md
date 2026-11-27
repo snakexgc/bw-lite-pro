@@ -29,7 +29,7 @@ Opening or unlocking the popup syncs any vault last synced more than 5 minutes a
 
 To install a release in Chrome, Edge or Brave, use the unpacked extension ZIP.
 
-1. Open [Releases](https://github.com/snakexgc/bw-lite-pro/releases). Releases through v0.4.2 use `bw-lite-<version>.zip`. Future builds use `bw-lite-pro-<version>.zip`.
+1. Open [Releases](https://github.com/snakexgc/bw-lite-pro/releases) and download `bw-lite-pro-<version>.zip`.
 2. Unzip the file somewhere permanent, then open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
 
@@ -57,7 +57,7 @@ node test/test.mjs --integration
 
 To exercise the unpacked extension in Chromium against that same disposable server, run `npm install --no-save --no-package-lock playwright@1.65.1`, `npx playwright install chromium`, then `node test/test.mjs --integration --browser`. This checks embedded logins, split registration, protected updates and the resulting credentials in Vaultwarden. It also runs the form recognition and language regression suites. You can run those independently with `node test/test-forms-browser.mjs` and `node test/test-locales-browser.mjs`.
 
-To publish a [GitHub Release](https://github.com/snakexgc/bw-lite-pro/releases), set the version in `manifest.json`, commit it and push a matching annotated tag (for example, `v0.4.2` for version `0.4.2`). The Release workflow runs CI and publishes the three extension ZIPs and a source archive. The tag message supplies the release notes. Store submission requires manually running the separate Stores workflow.
+To publish a [GitHub Release](https://github.com/snakexgc/bw-lite-pro/releases), set the version in `manifest.json`, commit it and push a matching annotated tag (for example, `v0.0.1` for version `0.0.1`). The Release workflow runs CI and publishes the three extension ZIPs and a source archive. The tag message supplies the release notes. Store submission requires manually running the separate Stores workflow.
 
 bw lite+ is a fork of Ben Adrian Sarmiento’s [BW Lite](https://github.com/yowmamasita/bw-lite), distributed under the [MIT License](LICENSE). The project is independent of Bitwarden, Inc.
 
