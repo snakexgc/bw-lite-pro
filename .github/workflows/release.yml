@@ -2,6 +2,7 @@ name: Release
 
 # Push an annotated tag like v0.3.2 that matches manifest.json; its message becomes the release notes and the
 # tested build is published as a GitHub release. Store submission is a separate, manual step: see store.yml.
+# Rebuilding an existing tag replaces the ZIPs on its release page.
 on:
   push:
     tags: ['v*']
@@ -34,4 +35,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" # checkout drops the tag's annotation
-          gh release create "$GITHUB_REF_NAME" dist/*.zip --title "bw lite+ ${GITHUB_REF_NAME#v}" --notes-from-tag --verify-tag
+          test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$(git rev-parse HEAD)"
+          if gh release view "$GITHUB_REF_NAME" --json tagName >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.zip --title "bw lite+ ${GITHUB_REF_NAME#v}" --notes-from-tag --verify-tag
+          fi
