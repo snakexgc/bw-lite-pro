@@ -121,7 +121,7 @@ export async function login(server, email, password, deviceId, code, remember) {
   const mk = await makeMasterKey(password, email, kdf);
   const body = new URLSearchParams({
     grant_type: 'password', username: email, password: await passwordHash(mk, password), scope: 'api offline_access',
-    client_id: 'browser', deviceType: '2', deviceIdentifier: deviceId, deviceName: 'chrome',
+    client_id: 'browser', deviceType: '2', deviceIdentifier: deviceId, deviceName: 'bw lite+',
   });
   if (code?.kind === '2fa') body.append('twoFactorToken', code.value), body.append('twoFactorProvider', '0'), body.append('twoFactorRemember', '1');
   else if (remember) body.append('twoFactorToken', remember), body.append('twoFactorProvider', '5'); // 5 = remember; a stale one gets the 2FA prompt again

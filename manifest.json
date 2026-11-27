@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "BW Lite",
+  "name": "bw lite+",
   "default_locale": "en",
   "version": "0.4.2",
   "description": "__MSG_extensionDescription__",
-  "homepage_url": "https://github.com/snakexgc/bw-lite",
+  "homepage_url": "https://github.com/snakexgc/bw-lite-pro",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp0GywNNCIZoYfioyrV51xUuxMfPZU23/diSfHxfa9O/oYSxm8N4iTxC8Eui/ucyGdXS+X7jEm1TFL0eujbNJr8lerKlC6XNzpyPbvSVUxMjEDVP0yZx6bkYdxd9tvp6gRS/e2LqwFYMWpWyD9IDBng8oNDW/XkusIDTnbwjTAD36wpKMl01bm0pzw5l5WTsmeGqrOiW/4baD6wyHswULec5gP6MMTJGZCge0/EwhuLeQ91m78MLHkdRGtcW4tueDvoV5941Z00AsLy80mVz+vlrmhP0CShDcaGCzGGipX9eTsTM09YEsv2nZfFAIYbJLpXgJkQg/pKT89WVBZQea1QIDAQAB",
   "minimum_chrome_version": "121",
   "icons": {

@@ -415,7 +415,7 @@ await sendRuntime({ bwliteReq: 'rp-real', kind: 'create', options: {
   challenge: 'c'.repeat(1670), timeout: 60000, rp: { name: 'x' }, user: { id: 'u', name: 'u' }, pubKeyCredParams: [{ alg: -7 }],
   authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, extensions: { appid: 'x' },
 } }, { origin: 'https://login.github.io', tab: { id: 2 }, url: 'https://login.github.io/' }); // tab 1 has rp-2 pending
-assert.equal(createdWindows.length, windowsBefore + 1, 'everyday options (timeout, UV, residentKey, extensions) open BW Lite');
+assert.equal(createdWindows.length, windowsBefore + 1, 'everyday options (timeout, UV, residentKey, extensions) open bw lite+');
 const securityKey = await sendRuntime({ bwliteReq: 'rp-key', kind: 'create', options: {
   challenge: 'c', rp: { name: 'x' }, user: { id: 'u', name: 'u' }, pubKeyCredParams: [{ alg: -7 }],
   authenticatorSelection: { authenticatorAttachment: 'cross-platform' },
@@ -434,7 +434,7 @@ await sendRuntime({ bwliteReq: 'rp-cable', kind: 'get', options: { challenge: 'c
   { origin: 'https://login.github.io', tab: { id: 4 }, url: 'https://login.github.io/' });
 await sendRuntime({ bwliteReq: 'rp-noparams', kind: 'create', options: create({ pubKeyCredParams: [] }) },
   { origin: 'https://login.github.io', tab: { id: 5 }, url: 'https://login.github.io/' });
-assert.equal(createdWindows.length, windowsBeforeL3 + 2, 'unknown transports and empty pubKeyCredParams open BW Lite');
+assert.equal(createdWindows.length, windowsBeforeL3 + 2, 'unknown transports and empty pubKeyCredParams open bw lite+');
 for (const k of sessionStore.data.keys()) if (k.startsWith('pk:')) sessionStore.data.delete(k);
 const before = sentTabs.length;
 await sendRuntime({ bwliteSubmit: { username: 'alice', password: '' } }, { tab: { id: 7 }, url: 'https://one.example/login' });
@@ -735,7 +735,7 @@ await new Promise((resolve) => setTimeout(resolve, 40));
 assert.equal(expiryPk.closed, true, 'a passkey window closes at its deadline');
 assert.equal(expiryPk.sent.at(-1)[1].error.name, 'NotAllowedError', 'the page hears the timeout');
 assert.equal(JSON.stringify(expiryPk.sent.at(-1)[2]), '{"frameId":0}','no documentId means no documentId option (Firefox < 153)');
-// A create excluded by a BW Lite passkey still offers the security key; a locked second vault offers unlock.
+// A create excluded by a bw lite+ passkey still offers the security key; a locked second vault offers unlock.
 const excludePk = makePopup('#pk=exclude', {
   local: { accounts: [passkeyAccount, popupAccount('locked')] },
   session: { 'acct:key': popupKey, 'acct:list': JSON.stringify(passkeyItem), 'pk:exclude': { ...pkRequest, kind: 'create',

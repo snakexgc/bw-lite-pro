@@ -1,10 +1,10 @@
-# BW Lite
+# bw-lite-pro
 
-[![CI](https://github.com/snakexgc/bw-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/snakexgc/bw-lite/actions/workflows/ci.yml)
+[![CI](https://github.com/snakexgc/bw-lite-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/snakexgc/bw-lite-pro/actions/workflows/ci.yml)
 
-A Chrome and Firefox extension for Bitwarden and Vaultwarden, written in plain JavaScript with no build step.
+bw lite+ is a Chrome and Firefox extension for Bitwarden and Vaultwarden, written in plain JavaScript with no build step.
 
-BW Lite follows the browser’s display language. It supports English and Simplified Chinese (zh-CN), with English as the fallback for other languages.
+bw lite+ follows the browser’s display language. It supports English and Simplified Chinese (zh-CN), with English as the fallback for other languages.
 
 <p>
   <img src="screenshots/popup.png" width="300" alt="Popup with logins for github.com from two vaults">
@@ -21,17 +21,17 @@ Passkeys are stored the same way Bitwarden stores them, so the official apps can
 
 Submitting a new login, registration or password change can show a **Review save** bar, including when the page stays at the same URL. Matching confirmation fields identify the new password. A username from the preceding step can be carried forward within the same tab, frame and origin for one minute. Registrations create a new login. An identical login already saved for that origin produces no prompt. For updates, the extension's confirmation window shows the target vault, entry and saved URLs. Updating a protected login requires your master password.
 
-<img src="screenshots/save.png" width="408" alt="Save prompt asking which vault to save a new login to">
+<img src="screenshots/save.png" width="380" alt="Save prompt asking which vault to save a new login to">
 
 Opening or unlocking the popup syncs any vault last synced more than 5 minutes ago, in the background, so changes from the other Bitwarden apps show up on their own. The sync button (Ctrl+S) does it right away.
 
 ## Install
 
-To install this build in Chrome, Edge or Brave:
+To install a release in Chrome, Edge or Brave, use the unpacked extension ZIP.
 
-1. Download `bw-lite-<version>.zip` from [Releases](https://github.com/snakexgc/bw-lite/releases) and unzip it somewhere permanent
-2. Open `chrome://extensions` and turn on Developer mode
-3. Click Load unpacked and pick the `bw-lite` folder
+1. Open [Releases](https://github.com/snakexgc/bw-lite-pro/releases). Releases through v0.4.2 use `bw-lite-<version>.zip`. Future builds use `bw-lite-pro-<version>.zip`.
+2. Unzip the file somewhere permanent, then open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
 
 The unpacked extension keeps the ID `edggmjogcnhnppgfidekhhdjpdjcpdmk` across releases. The Firefox ZIP is an unsigned extension for temporary loading via `about:debugging`.
 
@@ -57,6 +57,8 @@ node test/test.mjs --integration
 
 To exercise the unpacked extension in Chromium against that same disposable server, run `npm install --no-save --no-package-lock playwright@1.65.1`, `npx playwright install chromium`, then `node test/test.mjs --integration --browser`. This checks embedded logins, split registration, protected updates and the resulting credentials in Vaultwarden. It also runs the form recognition and language regression suites. You can run those independently with `node test/test-forms-browser.mjs` and `node test/test-locales-browser.mjs`.
 
-To publish a [GitHub Release](https://github.com/snakexgc/bw-lite/releases), set the version in `manifest.json`, commit it and push a matching annotated tag (for example, `v0.4.2` for version `0.4.2`). The Release workflow runs CI and publishes the three extension ZIPs and a source archive. The tag message supplies the release notes. Store submission requires manually running the separate Stores workflow.
+To publish a [GitHub Release](https://github.com/snakexgc/bw-lite-pro/releases), set the version in `manifest.json`, commit it and push a matching annotated tag (for example, `v0.4.2` for version `0.4.2`). The Release workflow runs CI and publishes the three extension ZIPs and a source archive. The tag message supplies the release notes. Store submission requires manually running the separate Stores workflow.
 
- Not affiliated with Bitwarden, Inc. MIT licensed. `vendor/argon2.umd.min.js` is [hash-wasm](https://github.com/Daninet/hash-wasm), also MIT. `vendor/public_suffix_list.dat` and the generated `vendor/public_suffix_list.js` are the [Public Suffix List](https://publicsuffix.org/list/) from 2026-10-20, licensed under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/); keep both files together when updating the list, and regenerate the .js with `vendor/psl.sh <list date>`. `vendor/argon2.umd.min.js` is `dist/argon2.umd.min.js` from hash-wasm 4.12.0, unmodified.
+bw lite+ is a fork of Ben Adrian Sarmiento’s [BW Lite](https://github.com/yowmamasita/bw-lite), distributed under the [MIT License](LICENSE). The project is independent of Bitwarden, Inc.
+
+`vendor/argon2.umd.min.js` is [hash-wasm](https://github.com/Daninet/hash-wasm), also MIT. `vendor/public_suffix_list.dat` and the generated `vendor/public_suffix_list.js` are the [Public Suffix List](https://publicsuffix.org/list/) from 2026-10-20, licensed under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). Keep both files together when updating the list, and regenerate the .js with `vendor/psl.sh <list date>`. `vendor/argon2.umd.min.js` is `dist/argon2.umd.min.js` from hash-wasm 4.12.0, unmodified.

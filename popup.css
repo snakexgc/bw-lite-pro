@@ -39,7 +39,8 @@ input[type="checkbox"]:checked { background: var(--fg); border-color: var(--fg);
 .list + .inline { margin-top: 10px; }
 .inline + .inline { margin-top: 6px; }
 .bar { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
-.brand { font-weight: 700; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.brand { text-transform: none; }
+.bar .brand { font-weight: 700; font-size: 11px; letter-spacing: .12em; }
 .bar nav { display: flex; gap: 2px; }
 button.quiet { border: 0; padding: 2px 5px; background: none; color: var(--muted); font-size: 11px; }
 button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }

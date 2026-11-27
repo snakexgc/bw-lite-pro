@@ -373,7 +373,7 @@ async function fillFromMenu(k, sender) {
   return { username: item.username, password: item.password, code, fields: item.fields };
 }
 
-// --- passkeys: check the request and open a BW Lite window for it; that window (popup.js passkeyView) answers the
+// --- passkeys: check the request and open a bw lite+ window for it; that window (popup.js passkeyView) answers the
 // page directly. The origin comes from Chrome (sender.origin), never from the page.
 
 async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentId }) {

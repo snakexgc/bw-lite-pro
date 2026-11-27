@@ -32,6 +32,7 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 const field = (label, el) => h('label', {}, label, el);
+const brand = () => h('span', { className: 'brand' }, 'bw lite+');
 const title = (text) => h('h1', {}, text, themeButton());
 const newId = () => crypto.randomUUID().slice(0, 8);
 const strip = ({ raw, key, notes, ...listFields }) => (notes ? { ...listFields, note: true } : listFields);
@@ -398,7 +399,7 @@ function loginView() {
   },
     field(t('server'), server), field(t('email'), email), field(t('masterPassword'), pw), field(t('vaultLabel'), label), codeField,
     h('div', { className: 'inline' }, btn, accounts.length && h('button', { type: 'button', onclick: accountsView }, t('cancel'))), err);
-  app.replaceChildren(title(accounts.length ? t('addVault') : 'BW Lite'), form);
+  app.replaceChildren(title(accounts.length ? t('addVault') : brand()), form);
   email.focus();
 }
 
@@ -426,7 +427,7 @@ function unlockView() {
     field(todo.length > 1 ? t('masterPasswordAll') : t('masterPassword'), pw),
     h('p', { className: 'muted' }, t('lockedVaults', new Intl.ListFormat(document.documentElement.lang).format(todo.map(a => a.label)))),
     h('div', { className: 'inline' }, btn, unlocked().length && h('button', { type: 'button', onclick: vaultView }, t('skip'))), err);
-  app.replaceChildren(title('BW Lite'), form, h('button', { className: 'link', onclick: accountsView }, t('vaults')));
+  app.replaceChildren(title(brand()), form, h('button', { className: 'link', onclick: accountsView }, t('vaults')));
   pw.focus();
 }
 
@@ -558,7 +559,7 @@ function repromptView(i, next) {
       });
     },
   }, field(t('masterPasswordFor', i.name || t('thisLogin')), pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: mode === 'save' ? closeSave : vaultView }, t('cancel'))), err);
-  app.replaceChildren(title('BW Lite'), form);
+  app.replaceChildren(title(brand()), form);
   pw.focus();
 }
 
@@ -746,7 +747,7 @@ function vaultView() {
   const theme = themeButton();
   theme.className = 'quiet';
   app.replaceChildren(
-    h('div', { className: 'bar' }, h('span', { className: 'brand' }, 'BW Lite'),
+    h('div', { className: 'bar' }, brand(),
       h('nav', {}, quiet(t('newButton'), t('addLogin'), () => editView(null)), syncBtn, quiet(t('lockButton'), t('lockAllVaults'), lockAll), theme)),
     h('header', {}, q), context, list, h('p', { id: 'status', className: 'err' }),
     h('footer', {},
@@ -989,7 +990,7 @@ function saveView() {
     },
   }, t('neverSave'));
   app.replaceChildren(
-    h('div', { className: 'bar' }, h('span', { className: 'brand' }, 'BW Lite')),
+    h('div', { className: 'bar' }, brand()),
     h('p', {}, username
       ? t(kind === 'add' ? 'askSaveUserLogin' : 'askUpdatePassword', username, new URL(origin).host)
       : t(kind === 'add' ? 'askSaveLogin' : 'askUpdateLogin', new URL(origin).host)),

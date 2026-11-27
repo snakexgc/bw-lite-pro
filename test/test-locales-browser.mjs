@@ -39,6 +39,9 @@ for (const locale of cases) {
     assert.equal(await page.evaluate(() => chrome.i18n.getUILanguage()), locale.browser);
     assert.equal(await page.locator('html').getAttribute('lang'), locale.lang);
     const manifest = await page.evaluate(() => chrome.runtime.getManifest());
+    assert.equal(manifest.name, 'bw lite+');
+    assert.equal(await page.title(), manifest.name);
+    assert.equal(await page.locator('h1 .brand').innerText(), manifest.name);
     assert.ok(manifest.description.startsWith(locale.description));
     assert.equal(manifest.commands.autofill.description, locale.command);
 
@@ -63,6 +66,7 @@ for (const locale of cases) {
     });
     await page.reload();
     await page.getByRole('button', { name: locale.vaults, exact: true }).waitFor();
+    assert.equal(await page.locator('.bar .brand').innerText(), manifest.name);
     await page.locator('#search').fill('$1');
     assert.equal(await page.locator('.context').textContent(), locale.summary);
     await checkWidth(page);
@@ -70,6 +74,7 @@ for (const locale of cases) {
     const save = await context.newPage();
     await save.goto(`${url}#save=layout`);
     await save.getByRole('button', { name: locale.save, exact: true }).waitFor();
+    assert.equal(await save.locator('.bar .brand').innerText(), manifest.name);
     assert.equal(await save.locator('select option').count(), 2);
     await checkWidth(save);
   } finally {

@@ -80,7 +80,7 @@
     "message": "Label shown on this vault's items"
   },
   "removeVaultHint": {
-    "message": "Log out and remove this vault from BW Lite"
+    "message": "Log out and remove this vault from bw lite+"
   },
   "locked": {
     "message": "locked"
@@ -403,7 +403,7 @@
     }
   },
   "noPasskeys": {
-    "message": "No passkey for $SITE$ in BW Lite.",
+    "message": "No passkey for $SITE$ in bw lite+.",
     "placeholders": {
       "site": {
         "content": "$1"
@@ -414,7 +414,7 @@
     "message": "Save passkey"
   },
   "passkeyExists": {
-    "message": "This site's passkey is already in BW Lite."
+    "message": "This site's passkey is already in bw lite+."
   },
   "saveHere": {
     "message": "Save here"
@@ -503,7 +503,7 @@
     }
   },
   "saveBar": {
-    "message": "BW Lite found a login to save."
+    "message": "bw lite+ found a login to save."
   },
   "reviewSave": {
     "message": "Review save"

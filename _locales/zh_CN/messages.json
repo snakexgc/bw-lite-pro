@@ -80,7 +80,7 @@
     "message": "此密码库中的登录项会显示这个名称"
   },
   "removeVaultHint": {
-    "message": "退出登录并从 BW Lite 移除此密码库"
+    "message": "退出登录并从 bw lite+ 移除此密码库"
   },
   "locked": {
     "message": "已锁定"
@@ -403,7 +403,7 @@
     }
   },
   "noPasskeys": {
-    "message": "BW Lite 中无 $SITE$ 的通行密钥。",
+    "message": "bw lite+ 中无 $SITE$ 的通行密钥。",
     "placeholders": {
       "site": {
         "content": "$1"
@@ -414,7 +414,7 @@
     "message": "保存通行密钥"
   },
   "passkeyExists": {
-    "message": "此网站的通行密钥已保存在 BW Lite 中。"
+    "message": "此网站的通行密钥已保存在 bw lite+ 中。"
   },
   "saveHere": {
     "message": "存入此项"
@@ -503,7 +503,7 @@
     }
   },
   "saveBar": {
-    "message": "BW Lite 发现可保存的登录项。"
+    "message": "bw lite+ 发现可保存的登录项。"
   },
   "reviewSave": {
     "message": "查看详情"

@@ -41,19 +41,28 @@ jobs:
         with:
           node-version: 24
       - name: Download the release
-        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist && ls dist
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
+          base="dist/bw-lite-pro-${TAG#v}"
+          # Older release tags use the original filenames.
+          for part in chrome firefox source; do
+            old="dist/bw-lite-${TAG#v}-$part.zip"
+            if [ ! -f "$base-$part.zip" ] && [ -f "$old" ]; then
+              mv -- "$old" "$base-$part.zip"
+            fi
+          done
+          echo "ASSET_BASE=$base" >> "$GITHUB_ENV"
       - name: Submit to Firefox Add-ons
         if: inputs.firefox
         run: |
-          v=${TAG#v}
-          mkdir -p dist/firefox && unzip -qo "dist/bw-lite-$v-firefox.zip" -d dist/firefox
+          mkdir -p dist/firefox && unzip -qo "$ASSET_BASE-firefox.zip" -d dist/firefox
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body | node -e '
             const fs = require("fs"), notes = fs.readFileSync(0, "utf8").split("\n").slice(1).join("\n").trim(); // first line is the title
             const approval_notes = "No build step: the source archive is the repository at this tag. vendor/argon2.umd.min.js is dist/argon2.umd.min.js from the hash-wasm 4.12.0 npm package, unmodified; vendor/public_suffix_list.js is generated from the included vendor/public_suffix_list.dat by vendor/psl.sh. The Development section of the included README gives the offline test command for this version.";
             fs.writeFileSync("amo.json", JSON.stringify({ version: { release_notes: { "en-US": notes }, approval_notes } }));'
           npx --yes web-ext@10.8.0 sign --channel listed --source-dir dist/firefox --artifacts-dir dist/signed \
-            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --upload-source-code "dist/bw-lite-$v-source.zip" \
+            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --upload-source-code "$ASSET_BASE-source.zip" \
             --amo-metadata amo.json --approval-timeout 0
       - name: Submit to the Chrome Web Store
         if: inputs.chrome
-        run: npx --yes chrome-webstore-upload-cli@4.0.2 --source "dist/bw-lite-${TAG#v}-chrome.zip" # no sub-command: upload, then publish
+        run: npx --yes chrome-webstore-upload-cli@4.0.2 --source "$ASSET_BASE-chrome.zip" # no sub-command: upload, then publish
