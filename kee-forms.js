@@ -16,6 +16,10 @@
   const profileWords = /\b(?:(?:first|last|full|given|family|display|real|middle)\s*name|company|organization|street|postal|coupon|captcha|promo|search|message|nickname|subject|password|passphrase)\b|姓[名氏]|昵称|暱稱/i;
   const newWords = /\b(?:new|confirm(?:ation)?|repeat|retype|verify|again)\b|新密[码碼]|确认|確認|再次/i;
   const currentWords = /\b(?:current|old|existing)\b|[旧舊原]密[码碼]/i;
+  const passwordWords = /\b(?:password|passwd|pwd|passphrase)\b|密[码碼]/i;
+  const passwordRole = /^(?:(?:(?:account|user|login|current|old|new|confirm) )?(?:password|passwd|pwd|passphrase)|(?:登[录錄]|[当當]前|[旧舊新]|[确確][认認])?密[码碼])$/i;
+  const confirmWords = /\b(?:confirm(?:ation)?|repeat|retype|again)\b|确认|確認|再次/i;
+  const otherSecretWords = /\b(?:invit(?:e|ation)|referral|trading|transaction|withdraw(?:al)?|payment|funds?|recovery|api\s*key)\b|邀[请請]|推[荐薦][码碼]|交易|支付|提[现現]|[资資][金产產]/i;
   const stepWords = /\b(?:continue|next)\b|下一步|继续|繼續/i;
   const fixedText = el => textTypes.has(el.type) && el.matches(':disabled, [readonly]');
   const words = (s) => String(s || '').slice(0, 300).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -25,6 +29,7 @@
   const actionText = (el) => words([...labels(el), el.localName === 'input' ? el.value : el.textContent,
     attr(el, 'alt'), attr(el, 'title'), el.id, el.name, attr(el, 'formaction').split(/[?#]/)[0]].join(' '));
   const nativeElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
+  const maskedPasswords = new WeakMap();
 
   function visible(el, allowNoneditable = false) {
     if (!el.isConnected || (!allowNoneditable && (el.matches(':disabled, [readonly]') || el.tabIndex < 0)) ||
@@ -46,6 +51,24 @@
     return values.filter(Boolean);
   }
 
+  function passwordEvidence(el, ac, names, hint) {
+    const owner = el.form || el.parentElement;
+    if (el.type === 'password') {
+      maskedPasswords.set(el, { owner, hint });
+      return 'confirmed';
+    }
+    if (el.type !== 'text') return null;
+    if (ac.length) return ac.length === 1 && ['current-password', 'new-password'].includes(ac[0]) ? 'confirmed' : null;
+
+    // A visibility toggle often changes only the type of the existing input.
+    const masked = maskedPasswords.get(el);
+    if (masked && masked.owner === owner && masked.hint === hint) return 'confirmed';
+    // When first seen in plain text, require matching metadata and check the form's purpose below.
+    const matchesRole = [el.name, el.id].some(s => passwordRole.test(words(s))) && names.some(label =>
+      passwordRole.test(words(label).replace(/^(?:(?:please )?enter (?:your )?|[请請]?[输輸]入(?:您的?|你的?)?)/i, '')));
+    return matchesRole ? 'inferred' : null;
+  }
+
   function fieldInfo(el) {
     const ac = norm(attr(el, 'autocomplete')).split(' ').filter((t) => t && !t.startsWith('section-') && !['on', 'off', 'webauthn', 'shipping', 'billing', 'home', 'work', 'mobile'].includes(t));
     const names = labels(el);
@@ -53,9 +76,9 @@
     const card = ac.some((token) => token.startsWith('cc-')) || cardWords.test(hint);
     const otp = !card && (ac.includes('one-time-code') || otpWords.test(hint)) && ['text', 'tel', 'number', 'password'].includes(el.type);
     const pin = !otp && pinWords.test(hint);
-    const password = el.type === 'password' && !card && !otp && !pin;
+    const password = !card && !otp && !pin && passwordEvidence(el, ac, names, hint);
     const unrelated = profileWords.test(hint) || (/\baddress\b/i.test(hint) && !/\be\s*mail\b/i.test(hint));
-    const text = textTypes.has(el.type) && !otp && !card && !pin && (ac.includes('username') || !unrelated) && !otherWords.test(hint) &&
+    const text = textTypes.has(el.type) && !password && !otp && !card && !pin && (ac.includes('username') || !unrelated) && !otherWords.test(hint) &&
       ac.every((token) => ['username', 'email', 'tel', 'tel-national'].includes(token));
     let userScore = 0;
     if (text) {
@@ -65,6 +88,18 @@
       else if (ac.includes('tel') || ac.includes('tel-national')) userScore = 25;
     }
     return { el, hint, ac, otp, card, pin, password, text, userScore };
+  }
+
+  function signupPasswordTargets(pws) {
+    const accountFields = pws.filter(f => !otherSecretWords.test(f.hint) && (
+      f.ac.includes('new-password') || passwordWords.test(f.hint) || (pws.length === 1 && !f.hint.trim())));
+    const main = accountFields.filter(f => !confirmWords.test(f.hint));
+    if (main.length === 1) {
+      const confirmation = accountFields.filter(f => confirmWords.test(f.hint));
+      return confirmation.length === 1 ? [main[0].el, confirmation[0].el] : [main[0].el];
+    }
+    // Some sites mark both inputs new-password without labelling the confirmation separately.
+    return main.length === 2 && main.every(f => f.ac.includes('new-password')) ? main.map(f => f.el) : [];
   }
 
   function describe(root, elements, active, loose) {
@@ -80,8 +115,6 @@
     }
     if (!all.length || all.length > 64) return null;
     const fields = all.map(fieldInfo);
-    const pws = fields.filter((f) => f.password);
-    const passwords = pws.map((f) => f.el);
     const otpFields = fields.filter((f) => f.otp);
     const singleOtp = otpFields.length === 1 ? otpFields[0].el : null;
     const otp = singleOtp && (singleOtp.maxLength < 0 || singleOtp.maxLength >= 4) ? singleOtp : null;
@@ -106,6 +139,9 @@
     const purpose = (submits.length && intent(actionHints)) || intent(identity) || intent(surrounding) || intent(actionHints);
     const loginPath = /(?:^|\/)(?:log[-_]?in|sign[-_]?in|log[-_]?on|authenticate)(?:[/.\-_]|$)/i.test(location.pathname);
     const registerPath = /(?:^|\/)(?:sign[-_]?up|register|registration)(?:[/.\-_]|$)/i.test(location.pathname);
+    const authContext = purpose || ((loginPath || registerPath) && (!actions.length || stepWords.test(actionHints)));
+    const pws = fields.filter(f => f.password === 'confirmed' || (f.password === 'inferred' && authContext));
+    const passwords = pws.map(f => f.el);
     const register = purpose === 'register' || (!purpose && registerPath && (passwords.length > 0 ||
       fields.some(f => f.ac.includes('username') || (f.userScore && stepWords.test(actionHints)))));
     const login = purpose === 'login';
@@ -125,7 +161,7 @@
     let newPasswords = [];
     if (multiSecretLogin) {
       // Only select a positively identified account password among the remaining masked controls.
-      const primary = pws.filter(f => /\b(?:password|passwd|pwd|passphrase)\b|密[码碼]/i.test(f.hint));
+      const primary = pws.filter(f => passwordWords.test(f.hint));
       if (!pw && primary.length === 1) pw = primary[0].el;
     } else if (pws.length && (pws.length > 1 || markedNew.length || register || change)) {
       if (!pw && pws.length === 3 && !markedNew.includes(pws[0]) && !register) pw = passwords[0];
@@ -147,12 +183,24 @@
     const authPath = loginPath || registerPath;
     const pathWords = words(location.pathname);
     const changePath = changeWords.test(pathWords) || /\bpassword (?:change|reset|update|set)\b/i.test(pathWords);
+    let fillTargets = { user, passwords: pw ? [pw] : [], otp };
+    if (kind === 'register') {
+      // Capture also calls ambiguous new-password groups registrations. Writing a saved
+      // password needs a positive signup signal and identifiable account fields.
+      fillTargets = null;
+      if (register && !changePath && !current) {
+        const signupUser = ranked[0]?.el;
+        const signupPasswords = signupPasswordTargets(pws);
+        if (signupUser || signupPasswords.length) fillTargets = { user: signupUser, passwords: signupPasswords, otp: null };
+      }
+    }
     // A lone password on a neutral page can finish the preceding login or registration.
     const ambiguousPasswordStep = kind === 'login' && all.length === 1 && !fixedUsers.length && !purpose && !current && !authPath && !changePath;
-    const autoFillable = kind === 'login' ? Boolean(pw && (user || current || login || (all.length === 1 && loginPath))) : kind === 'username' && (explicitUser || login);
+    // Filling a visible password is an explicit choice in the popup, shortcut or field menu.
+    const autoFillable = kind === 'login' ? Boolean(pw?.type === 'password' && (user || current || login || (all.length === 1 && loginPath))) : kind === 'username' && (explicitUser || login);
     const base = { login: 100, change: 65, username: 55, otp: 40, register: 10 }[kind];
     const score = base + (user && pw ? 15 : 0) + (login ? 8 : 0) + (explicitUser ? 6 : 0) + (current ? 5 : 0);
-    return { root, all, actions, fixedUsers, user, pw, passwords, newPasswords, otp, kind, changePair, ambiguousPasswords, ambiguousPasswordStep, autoFillable, authPath, score,
+    return { root, all, actions, fixedUsers, user, pw, passwords, newPasswords, otp, kind, fillTargets, changePair, ambiguousPasswords, ambiguousPasswordStep, autoFillable, authPath, score,
       focused: all.includes(active) || actions.includes(active) };
   }
 
@@ -173,6 +221,7 @@
     const groups = [];
     for (const [scope, elements] of scopes) {
       const parents = new Map();
+      const passwordInputs = new Set(elements.filter(el => el.type === 'password' || (el.type === 'text' && fieldInfo(el).password)));
       for (const el of elements) {
         let node = el.parentElement || scope;
         const action = isAction(el);
@@ -181,8 +230,8 @@
           const stats = parents.get(node);
           if (!action) {
             stats.count++;
-            stats.text ||= textTypes.has(el.type);
-            if (el.type === 'password') stats.passwords++;
+            stats.text ||= textTypes.has(el.type) && !passwordInputs.has(el);
+            if (passwordInputs.has(el)) stats.passwords++;
           }
           if (node === scope) break;
           node = node.parentElement || scope;
@@ -205,7 +254,8 @@
       const anchored = (el) => nearest(el, (_, node) => anchors.has(node));
       const hasAnchor = (el) => anchors.has(anchored(el));
       const fallback = new Set();
-      for (const el of elements.filter((e) => e.type === 'password' && !hasAnchor(e))) {
+      for (const el of passwordInputs) {
+        if (hasAnchor(el)) continue;
         const root = nearest(el, (s) => s.passwords && s.text);
         if (parents.get(root).text && ![...anchors].some((a) => root.contains(a))) fallback.add(root);
         else {

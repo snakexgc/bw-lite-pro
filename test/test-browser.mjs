@@ -22,7 +22,7 @@ async function checkEmbeddedLogin(context, worker, loginOrigin, loginForm) {
       const popup = await opened;
       try {
         await Promise.all([popup.waitForEvent('close', { timeout: 10000 }),
-          popup.getByRole('button', { name: 'Fill', exact: true }).click()]);
+          popup.getByRole('region', { name: 'Autofill suggestions', exact: true }).getByRole('button', { name: 'Fill', exact: true }).click()]);
         assert.equal(await frame.locator('#pass').inputValue(), 'fixture-first');
         assert.equal(await frame.locator('#user').inputValue(), fixtureUser);
         assert.equal(await page.locator('#outer').inputValue(), '');

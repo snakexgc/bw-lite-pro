@@ -47,7 +47,13 @@ input[type="checkbox"]:checked { background: var(--fg); border-color: var(--fg);
 .bar nav { display: flex; gap: 2px; }
 button.quiet { border: 0; padding: 2px 5px; background: none; color: var(--muted); font-size: 11px; }
 button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }
-.context { color: var(--muted); font-size: 11px; margin: 0 0 4px; }
+.vault-section + .vault-section { margin-top: 16px; }
+.section-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 5px; font-size: 12px; font-weight: 600; }
+.section-count, .section-empty, .fill-destination dt { color: var(--muted); font-size: 11px; font-weight: 400; }
+.section-empty { margin: 0; }
+.fill-destination { margin: 0 0 12px; }
+.fill-destination dt { margin-top: 8px; }
+.fill-destination dd { margin: 0; overflow-wrap: anywhere; }
 .login-card { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; content-visibility: auto; contain-intrinsic-block-size: auto 54px; }
 .login-card + .login-card { margin-top: 6px; }
 .login-card > .vault { float: inline-end; max-width: 35%; margin-inline-start: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }

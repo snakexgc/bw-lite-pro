@@ -198,19 +198,19 @@ globalThis.chrome = { scripting: { executeScript: async ({ target, files, func }
     { frameId: 0, result: { href: 'https://example.com/login', score: 20, focused: false, token: 'top' } },
     { frameId: 1, documentId: 'winner', result: { href: 'https://example.com/login', score: 30, focused: true, token: 'frame' } },
   ];
-  return [{ result: true }];
+  return [{ result: 'login' }];
 } } };
 let authorized = false;
 assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => authorized), false);
 assert.equal(fillCalls, 0, 'fill does not inject before the authorization guard');
 authorized = true;
-assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => authorized), true);
+assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => authorized), 'login');
 assert.deepEqual(fillTargets, [{ tabId: 1, allFrames: true }, { tabId: 1, allFrames: true }, { tabId: 1, documentIds: ['winner'] }],
   'fill checks every frame and gives the selected matching document the credentials');
 const manifest = JSON.parse(await readSource('manifest.json'));
 assert.deepEqual(requestedFiles, manifest.content_scripts.find(s => s.all_frames).js);
 assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => true,
-  { frameId: 0, href: 'https://example.com/login' }), true);
+  { frameId: 0, href: 'https://example.com/login' }), 'login');
 assert.deepEqual(fillTargets.at(-1), { tabId: 1, frameIds: [0] },
   'manual fill stays in the chosen document even if another matching frame now has focus');
 globalThis.chrome.scripting.executeScript = async ({ files }) => files ? [] : [{ frameId: 0, documentId: 'top-document', result: null }];
@@ -710,6 +710,7 @@ function makePopup(hash, initial = {}, options = {}) {
   const context = {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
     bw: bwHarness, fillTab: options.fillTab || (async () => false), loginsBySite,
+    prepareManualFill: async () => null, fillManualSelection: async () => false,
     findFillSites: async tab => [{ href: tab.url, focused: false }], withStateLock, mutateAccounts,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
     crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
@@ -751,8 +752,7 @@ const chinesePopup = makePopup('', {}, { catalog: chinese });
 await chinesePopup.api.start();
 assert.equal(chinesePopup.context.document.documentElement.lang, 'zh-CN');
 assert.ok(findButton(chinesePopup.app, '登录'));
-assert.equal(chinesePopup.context.t('siteMatchingResults', chinesePopup.context.t('loginCountOther', 2), 'example.com', '$1'),
-  '在 example.com 中搜索“$1”：2 项');
+assert.equal(chinesePopup.context.t('openWebsite', 'https://example.com/$1'), '在新标签页打开 https://example.com/$1');
 await assert.rejects(bw.totp(''), e => chinesePopup.context.errorText(e) === 'TOTP 密钥无效');
 assert.equal(chinesePopup.context.errorText(new Error('Server detail')), 'Server detail');
 
@@ -954,8 +954,12 @@ const rpPopup = makePopup('', { local: { accounts: [{ ...popupAccount('rp'), las
 await rpPopup.api.start();
 const copied = [];
 rpPopup.context.navigator.clipboard.writeText = async (t) => { copied.push(t); };
+const rpSearch = rpPopup.context.document.getElementById('search');
+rpSearch.value = 'vuser'; rpSearch.listeners.input();
+assert.equal(buttonsOf(rpPopup.app, 'pass').length, 0, 'viewPassword: false hides the copy button');
+rpSearch.value = 'ruser'; rpSearch.listeners.input();
 const passButtons = buttonsOf(rpPopup.app, 'pass');
-assert.equal(passButtons.length, 1, 'viewPassword: false hides the copy button');
+assert.equal(passButtons.length, 1);
 passButtons[0].onclick({ target: passButtons[0] });
 const rpForm = rpPopup.app.children[1];
 for (const pw of ['wrong', 'right']) {

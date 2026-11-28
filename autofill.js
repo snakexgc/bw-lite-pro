@@ -11,10 +11,11 @@ export async function findFillSites(tab) {
     await chrome.scripting.executeScript({ target, files: ['kee-forms.js'] });
     const frames = await chrome.scripting.executeScript({ target, func: () => {
       if (globalThis.origin === 'null' || !/^https?:$/.test(location.protocol)) return null;
-      const groups = globalThis.bwliteForms.analyze(null, { loose: true, allForms: true,
-        accept: g => ['login', 'username', 'change', 'otp'].includes(g.kind) });
-      return groups.map(g => ({ href: location.href, focused: g.focused && document.hasFocus(), score: g.score,
-        fields: { username: !!g.user, password: !!g.pw, otp: !!g.otp, custom: g.kind === 'login' && !!(g.user || g.pw) } }));
+      const groups = globalThis.bwliteForms.analyze(null, { loose: true, allForms: true, accept: g => !!g.fillTargets });
+      return groups.map(({ focused, score, kind, fillTargets: { user, passwords, otp } }) => ({
+        href: location.href, focused: focused && document.hasFocus(), score,
+        fields: { username: !!user, password: passwords.length > 0, otp: !!otp, custom: kind === 'login' && !!(user || passwords.length) },
+      }));
     } });
     top.documentId = frames.find(f => f.frameId === 0)?.documentId;
     const ordered = frames.flatMap(f => (f.result || []).map(g => ({ ...g, frameId: f.frameId, documentId: f.documentId })))
@@ -41,30 +42,69 @@ export function loginsBySite(items, sites, equiv, rank, used) {
   return found;
 }
 
+// Probing sends availability flags only. Values and custom field names go to the chosen document.
+const probeFill = (target, item, hasOtp, manualSelection = false) => chrome.scripting.executeScript({
+  target,
+  args: [!!item.username, !!item.password, !!hasOtp, !!item.fields?.length, manualSelection],
+  func: (...flags) => globalThis.bwliteProbeFill(...flags),
+});
+
+function writePrepared({ tabId, frameId, documentId, href, token }, item, code) {
+  // Where document IDs aren't available, the token belongs only to this document's isolated world.
+  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, frameIds: [frameId] };
+  return chrome.scripting.executeScript({
+    target,
+    args: [href, token, item.username || '', item.password || '', code, item.fields || []],
+    func: (href, token, user, pass, otp, fields) => location.href === href
+      && globalThis.bwliteFillPrepared(token, user, pass, otp, fields),
+  }).then(results => results[0]?.result || false, () => false); // The filled form's kind, or false if it changed.
+}
+
 export async function fillTab(tabId, item, equiv, code = null, guard = async () => true, site) {
   const all = { tabId, allFrames: true };
   if (!await guard()) return false;
   // Tabs opened before the extension was loaded need the same isolated-world scripts as new tabs.
   await chrome.scripting.executeScript({ target: all, files: ['kee-forms.js', 'kee-capture.js', 'inpage.js', 'kee-auto.js'] });
   if (!await guard()) return false;
-  // Only availability flags reach the probe. Values and custom field names go to the winning document.
-  const results = await chrome.scripting.executeScript({
-    target: all,
-    args: [!!item.username, !!item.password, !!code, !!item.fields?.length],
-    func: (user, pass, otp, custom) => globalThis.bwliteProbeFill(user, pass, otp, custom),
-  });
+  const results = await probeFill(all, item, code);
   const [best] = results.filter(({ result: r, frameId, documentId }) => r && /^https?:/.test(r.href)
     && (site?.frameId == null || (frameId === site.frameId && r.href === site.href && (!site.documentId || documentId === site.documentId)))
     && matches(item, r.href, equiv))
     .sort((a, b) => Number(b.result.focused) - Number(a.result.focused) || b.result.score - a.result.score
       || a.frameId - b.frameId);
   if (!best || !await guard()) return false;
-  const target = best.documentId ? { tabId, documentIds: [best.documentId] } : { tabId, frameIds: [best.frameId] };
-  const res = await chrome.scripting.executeScript({
-    target,
-    args: [best.result.href, best.result.token, item.username || '', item.password || '', code, item.fields || []],
-    func: (href, token, user, pass, otp, fields) => location.href === href
-      && globalThis.bwliteFillPrepared(token, user, pass, otp, fields),
-  }).catch(() => []); // The selected frame may have navigated away while the vault guard ran.
-  return res.some(r => r.result === true);
+  const { frameId, documentId, result: { href, token } } = best;
+  return writePrepared({ tabId, frameId, documentId, href, token }, item, code);
+}
+
+// A popup owns its in-memory selections. Each confirmation can authorize one item and one prepared form.
+const manualSelections = new WeakSet();
+async function isActivePage(tabId, windowId, href) {
+  const current = await chrome.tabs.get(tabId).catch(() => null);
+  return current?.id === tabId && current.active && current.windowId === windowId && current.url === href && !current.pendingUrl;
+}
+
+export async function prepareManualFill(tab, site, item) {
+  if (!Number.isInteger(tab?.id) || !Number.isInteger(tab.windowId) || !/^https?:\/\//i.test(tab.url)
+    || site?.frameId !== 0 || site.href !== tab.url || !item?.a || !item.id || item.viewPassword === false) return null;
+  const { id: tabId, windowId, url: href } = tab;
+  if (!await isActivePage(tabId, windowId, href)) return null;
+  const target = { tabId, frameIds: [0] };
+  try {
+    await chrome.scripting.executeScript({ target, files: ['kee-forms.js', 'inpage.js'] });
+    const [frame] = await probeFill(target, item, item.totp, true);
+    if (frame?.frameId !== 0 || frame.result?.manualSelection !== true || frame.result.href !== href || !frame.result.token
+      || (site.documentId && frame.documentId !== site.documentId) || (tab.documentId && frame.documentId !== tab.documentId)) return null;
+    const selection = Object.freeze({ tabId, windowId, frameId: 0, href, documentId: frame.documentId, token: frame.result.token,
+      accountId: item.a, itemId: item.id });
+    manualSelections.add(selection);
+    return selection;
+  } catch { return null; } // Restricted pages and navigating tabs can reject injection.
+}
+
+export async function fillManualSelection(selection, item, code, guard) {
+  if (!manualSelections.delete(selection) || selection.accountId !== item?.a || selection.itemId !== item.id
+    || item.viewPassword === false || typeof guard !== 'function' || !await guard()) return false;
+  if (!await isActivePage(selection.tabId, selection.windowId, selection.href)) return false;
+  return writePrepared(selection, item, code);
 }

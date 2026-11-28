@@ -20,8 +20,19 @@ const items = [
   { ...login, id: 'blank', name: '  ', username: 'auditor', uris: ['audit.example.test'] },
   { ...login, a: 'team', id: 'shared', username: 'teammate' },
   { ...login, a: 'team', id: 'offline', name: 'Offline account', username: '', uris: [] },
-  { ...login, a: 'team', id: 'username-only', name: '', username: 'only-user', uris: [] },
+  { ...login, a: 'team', id: 'username-only', name: '', username: 'only-user', uris: [], viewPassword: false },
+  { ...login, a: 'team', id: 'studio', name: 'Studio dashboard', username: 'studio-member',
+    password: 'studio-fixture', uris: ['https://studio.sample.test/login'], rev: '2026-11-01T00:00:00Z' },
 ];
+
+const region = (page, name) => page.getByRole('region', { name, exact: true });
+async function openSitePopup(context, worker) {
+  const opened = context.waitForEvent('page');
+  await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL('popup.html') }));
+  const popup = await opened;
+  await popup.locator('#search').waitFor();
+  return popup;
+}
 
 async function checkLargeVault(context, worker, popupUrl) {
   await worker.evaluate(async last => {
@@ -37,9 +48,9 @@ async function checkLargeVault(context, worker, popupUrl) {
   await page.goto(popupUrl);
   const search = page.locator('#search');
   await search.waitFor();
-  assert.equal(await page.locator('.context').innerText(), '387 logins');
+  assert.equal(await region(page, 'All items').locator('.section-count').innerText(), '387');
   await search.fill('user-');
-  assert.equal(await page.locator('.context').innerText(), '386 logins matching “user-”');
+  assert.equal(await region(page, 'Search results').locator('.section-count').innerText(), '386');
   await search.evaluate((input, last) => {
     for (const value of ['user-00', '', last]) {
       input.value = value;
@@ -48,10 +59,10 @@ async function checkLargeVault(context, worker, popupUrl) {
   }, items[0].username);
   await page.getByText(items[0].username, { exact: true }).waitFor();
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-  assert.equal(await page.locator('.context').innerText(), '1 login matching “alex@example.test”');
+  assert.equal(await region(page, 'Search results').locator('.section-count').innerText(), '1');
   assert.deepEqual(await page.locator('.login-username').allTextContents(), [items[0].username]);
   await search.fill('');
-  assert.equal(await page.locator('.context').innerText(), '387 logins');
+  assert.equal(await region(page, 'All items').locator('.section-count').innerText(), '387');
 
   const lastCard = page.locator('.login-card').filter({ has: page.getByText(items[0].username, { exact: true }) });
   await lastCard.waitFor({ state: 'attached' });
@@ -62,12 +73,13 @@ async function checkLargeVault(context, worker, popupUrl) {
   const code = /^\d{6} · \d+s$/;
   await page.locator('.login-card').first().getByRole('button', { name: code }).waitFor();
   assert.equal(await lastCard.getByTitle('Copy TOTP code').textContent(), 'TOTP', 'the offscreen code has not been calculated');
-  // Offscreen cards take their measured heights as they approach the viewport.
+  // As the estimated heights settle, the tail can move below the viewport again.
   await page.waitForFunction(() => {
     const doc = document.scrollingElement;
     doc.scrollTop = doc.scrollHeight;
-    const rect = document.querySelector('.login-card:last-child').getBoundingClientRect();
-    return rect.top >= 0 && rect.bottom <= innerHeight;
+    const button = document.querySelector('.login-card:last-child .totp');
+    const rect = button.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= innerHeight && button.textContent !== 'TOTP';
   });
   await lastCard.getByRole('button', { name: code }).waitFor();
   assert.equal(await lastCard.getByRole('link').first().getAttribute('href'), longUrl);
@@ -180,8 +192,8 @@ try {
   }
 
   // Keep the destination local and exercise real browser navigation for both mouse and keyboard.
-  await context.route('https://*.example.test/**', route => route.fulfill({ contentType: 'text/html',
-    body: '<form><input autocomplete="username"><input type="password" autocomplete="current-password"><button>Sign in</button></form>' }));
+  const form = '<form><input autocomplete="username"><input type="password" autocomplete="current-password"><button>Sign in</button></form>';
+  await context.route('https://*.example.test/**', route => route.fulfill({ contentType: 'text/html', body: form }));
   for (const [index, expected] of [longUrl, otherUrl].entries()) {
     const link = workspace.getByRole('link').nth(index);
     const opened = context.waitForEvent('page');
@@ -206,17 +218,98 @@ try {
   assert.equal(await popup.getByLabel('URLs', { exact: true }).inputValue(), [longUrl, otherUrl].join('\n'));
   await popup.close();
 
+  const embedded = 'https://widget.partner.test/form';
+  await context.route(portal, route => route.fulfill({ contentType: 'text/html', body: form + `<iframe src="${embedded}"></iframe>` }));
+  await context.route(embedded, route => route.fulfill({ contentType: 'text/html', body: form }));
   const site = await context.newPage();
+  await worker.evaluate(() => chrome.storage.local.set({ autoFill: true }));
   await site.goto(portal);
-  const opened = context.waitForEvent('page');
-  await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL('popup.html') }));
-  const fillPopup = await opened;
-  await fillPopup.locator('#search').fill(items[1].username);
-  const filled = fillPopup.waitForEvent('close');
-  await fillPopup.getByRole('button', { name: 'Fill', exact: true }).click();
-  await filled;
-  assert.equal(await site.locator('[autocomplete="username"]').inputValue(), items[1].username);
-  assert.equal(await site.locator('[type="password"]').inputValue(), login.password);
+  const fillPopup = await openSitePopup(context, worker);
+  const suggestions = region(fillPopup, 'Autofill suggestions');
+  const all = region(fillPopup, 'All items');
+  assert.ok(await suggestions.isVisible(), 'an HTTPS site shows its autofill suggestions before the full vault');
+  assert.ok(await all.isVisible());
+  assert.ok((await suggestions.boundingBox()).y < (await all.boundingBox()).y);
+  assert.equal(await suggestions.locator('.section-count').innerText(), '8');
+  assert.equal(await all.locator('.section-count').innerText(), '12');
+  assert.ok(await suggestions.getByText(items[1].username, { exact: true }).isVisible());
+  assert.ok(await all.getByText(items[1].username, { exact: true }).isVisible(), 'all items includes suggested entries too');
+  assert.equal(await suggestions.getByText('studio-member', { exact: true }).count(), 0);
+  assert.ok(await all.getByText('studio-member', { exact: true }).isVisible());
+  const restricted = all.locator('.login-card').filter({ hasText: 'only-user' });
+  assert.equal(await restricted.getByRole('button', { name: 'Fill', exact: true }).count(), 0);
+  const search = fillPopup.locator('#search');
+  await search.fill('studio-member');
+  const results = region(fillPopup, 'Search results');
+  assert.equal(await results.locator('.section-count').innerText(), '1');
+  assert.equal(await suggestions.count(), 0);
+  assert.equal(await all.count(), 0);
+  assert.ok(await results.getByText('studio-member', { exact: true }).isVisible());
+  const user = site.locator('[autocomplete="username"]');
+  const password = site.locator('[type="password"]');
+  await search.press('Enter');
+  assert.ok(await results.isVisible(), 'Enter on an unrelated login leaves the selection untouched');
+  assert.equal(await user.inputValue(), '', 'unattended fill and Enter leave unrelated credentials in the vault');
+  assert.equal(await password.inputValue(), '');
+  await results.getByRole('button', { name: 'Fill', exact: true }).click();
+  const confirm = fillPopup.getByRole('button', { name: 'Fill once', exact: true });
+  await confirm.waitFor();
+  const review = await fillPopup.locator('main').innerText();
+  for (const expected of ['Studio dashboard', new URL(portal).origin, 'https://studio.sample.test/login']) assert.ok(review.includes(expected));
+  assert.equal(await password.inputValue(), '');
+  await fillPopup.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.equal(await user.inputValue(), '');
+  await search.fill('studio-member');
+  await results.getByRole('button', { name: 'Fill', exact: true }).click();
+  await Promise.all([fillPopup.waitForEvent('close'), confirm.click()]);
+  assert.equal(await user.inputValue(), 'studio-member');
+  assert.equal(await password.inputValue(), 'studio-fixture');
+  assert.equal(await site.frameLocator('iframe').locator('[type="password"]').inputValue(), '', 'manual selection fills the top-level form');
+  assert.deepEqual(await worker.evaluate(async () => JSON.parse((await chrome.storage.session.get('team:list'))['team:list'])
+    .find(i => i.id === 'studio').uris), ['https://studio.sample.test/login']);
+
+  await site.reload();
+  const matchedPopup = await openSitePopup(context, worker);
+  assert.equal(await password.inputValue(), '', 'the one-time fill does not authorize unattended filling after a reload');
+  await matchedPopup.locator('#search').fill(items[1].username);
+  await Promise.all([matchedPopup.waitForEvent('close'), matchedPopup.locator('#search').press('Enter')]);
+  assert.equal(await user.inputValue(), items[1].username);
+  assert.equal(await password.inputValue(), login.password);
+
+  await site.reload();
+  const reviewStudio = async () => {
+    const popup = await openSitePopup(context, worker);
+    await popup.locator('#search').fill('studio-member');
+    await region(popup, 'Search results').getByRole('button', { name: 'Fill', exact: true }).click();
+    await popup.getByRole('button', { name: 'Fill once', exact: true }).waitFor();
+    return popup;
+  };
+  const stalePopup = await reviewStudio();
+  await site.reload(); // The same URL now belongs to a different document.
+  await stalePopup.getByRole('button', { name: 'Fill once', exact: true }).click();
+  await stalePopup.getByText('The page or login form changed. Reopen the extension to try again.', { exact: true }).waitFor();
+  assert.equal(await user.inputValue(), '');
+  assert.equal(await password.inputValue(), '', 'a confirmation from the previous document cannot fill its replacement');
+  await stalePopup.close();
+  const changedPopup = await reviewStudio();
+  const changeStudio = patch => worker.evaluate(async fields => {
+    const key = 'team:list';
+    const cached = JSON.parse((await chrome.storage.session.get(key))[key]);
+    Object.assign(cached.find(item => item.id === 'studio'), fields);
+    await chrome.storage.session.set({ [key]: JSON.stringify(cached) });
+  }, patch);
+  await changeStudio({ rev: '2026-11-02T00:00:00Z', viewPassword: false });
+  await changedPopup.getByRole('button', { name: 'Fill once', exact: true }).click();
+  await changedPopup.locator('#status').filter({ hasText: /^Login changed elsewhere; sync and try again$/ }).waitFor();
+  assert.equal(await user.inputValue(), '');
+  assert.equal(await password.inputValue(), '', 'the reviewed login became restricted before confirmation');
+  await changedPopup.close();
+  await changeStudio({ rev: '2026-11-03T00:00:00Z', viewPassword: true, reprompt: true });
+  const protectedPopup = await reviewStudio();
+  await protectedPopup.getByRole('button', { name: 'Fill once', exact: true }).click();
+  await protectedPopup.getByLabel('Master password for Studio dashboard', { exact: true }).waitFor();
+  assert.equal(await password.inputValue(), '', 'consenting to the destination still requires the saved master-password re-prompt');
+  await protectedPopup.close();
   await checkLargeVault(context, worker, popupUrl);
 } finally {
   await context.close();

@@ -15,7 +15,11 @@ It searches your logins, fills them, shows TOTP codes, saves passkeys and signs 
 
 With the vault unlocked, opening a saved HTTPS origin automatically fills a recognized login form when exactly one login matches. Forms that appear later on the page are checked too. Automatic filling runs in the top document, respects existing input and leaves submission to you. You can turn it off under **Vaults**.
 
-When several accounts match, click a login field to choose one. Ctrl+Shift+L (Cmd+Shift+L on a Mac) fills the top matching account. The toolbar and shortcut also find login forms inside iframes using each frame's own URL. The toolbar shows the host for embedded logins. When several providers match and the intended embedded form is unclear, the shortcut opens the picker. Manual filling uses Bitwarden's URI match settings and equivalent domains. Logins that require a master-password re-prompt can be filled from the popup after verification.
+The popup shows **Autofill suggestions** for the current page above **All items**. Search by name, username or website across all unlocked vaults. To use a login saved for another site, click **Fill**, review the receiving website, then choose **Fill once** to fill the current page's top-level form.
+
+On a registration form, click **Fill** in the popup or choose a login from the email or password field. This fills the account fields and any recognized password confirmation. Registration forms wait for your selection.
+
+When several accounts match, click a login field to choose one. Ctrl+Shift+L (Cmd+Shift+L on a Mac) fills the top matching account. The toolbar and shortcut also find login forms inside iframes using each frame's own URL. The toolbar shows the host for embedded logins. When several providers match and the intended embedded form is unclear, the shortcut opens the picker. Suggestions use Bitwarden's URI match settings and equivalent domains. Logins that require a master-password re-prompt can be filled from the popup after verification.
 
 Passkeys are stored the same way Bitwarden stores them, so the official apps can use the ones you make here and the other way round. If you'd rather use your phone or a security key, one button hands the request back to the browser.
 

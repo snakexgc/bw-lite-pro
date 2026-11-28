@@ -140,13 +140,41 @@
   "searchAllLogins": {
     "message": "Search all logins"
   },
-  "searchSiteLogins": {
-    "message": "Search logins for $HOST$",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
+  "autofillSuggestions": {
+    "message": "Autofill suggestions"
+  },
+  "allItems": {
+    "message": "All items"
+  },
+  "searchResults": {
+    "message": "Search results"
+  },
+  "noSuggestions": {
+    "message": "No suggested logins for this site."
+  },
+  "noSearchMatches": {
+    "message": "No matching logins."
+  },
+  "reviewManualFill": {
+    "message": "Fill on an unlisted site?"
+  },
+  "loginItem": {
+    "message": "Login"
+  },
+  "savedWebsites": {
+    "message": "Saved websites"
+  },
+  "noSavedWebsite": {
+    "message": "No saved website"
+  },
+  "fillDestination": {
+    "message": "Fill on"
+  },
+  "fillOnce": {
+    "message": "Fill once"
+  },
+  "manualFillChanged": {
+    "message": "The page or login form changed. Reopen the extension to try again."
   },
   "noUsername": {
     "message": "(no username)"
@@ -196,74 +224,8 @@
   "edit": {
     "message": "Edit"
   },
-  "loginCountOne": {
-    "message": "$COUNT$ login",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "loginCountOther": {
-    "message": "$COUNT$ logins",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
   "noLogins": {
     "message": "No logins"
-  },
-  "siteResults": {
-    "message": "$COUNT$ for $HOST$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      }
-    }
-  },
-  "noSiteResults": {
-    "message": "No logins for $HOST$. Type to search.",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
-  },
-  "matchingResults": {
-    "message": "$COUNT$ matching “$QUERY$”",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      },
-      "query": {
-        "content": "$2"
-      }
-    }
-  },
-  "siteMatchingResults": {
-    "message": "$COUNT$ for $HOST$ matching “$QUERY$”",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      },
-      "query": {
-        "content": "$3"
-      }
-    }
-  },
-  "searchWholeVault": {
-    "message": "search whole vault"
-  },
-  "searchWholeVaultHint": {
-    "message": "Search all logins, not just this site's"
   },
   "syncNow": {
     "message": "Sync now (Ctrl+S)"

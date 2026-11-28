@@ -140,13 +140,41 @@
   "searchAllLogins": {
     "message": "搜索所有登录项"
   },
-  "searchSiteLogins": {
-    "message": "搜索 $HOST$ 的登录项",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
+  "autofillSuggestions": {
+    "message": "自动填充建议"
+  },
+  "allItems": {
+    "message": "所有项目"
+  },
+  "searchResults": {
+    "message": "搜索结果"
+  },
+  "noSuggestions": {
+    "message": "当前网站暂无自动填充建议。"
+  },
+  "noSearchMatches": {
+    "message": "没有找到匹配的登录项。"
+  },
+  "reviewManualFill": {
+    "message": "填入未匹配的网站？"
+  },
+  "loginItem": {
+    "message": "登录项"
+  },
+  "savedWebsites": {
+    "message": "已保存的网址"
+  },
+  "noSavedWebsite": {
+    "message": "无已保存的网址"
+  },
+  "fillDestination": {
+    "message": "填充至"
+  },
+  "fillOnce": {
+    "message": "填充一次"
+  },
+  "manualFillChanged": {
+    "message": "网页或登录表单已变化，请重新打开扩展后再试。"
   },
   "noUsername": {
     "message": "（无用户名）"
@@ -196,74 +224,8 @@
   "edit": {
     "message": "编辑"
   },
-  "loginCountOne": {
-    "message": "$COUNT$ 项",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "loginCountOther": {
-    "message": "$COUNT$ 项",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
   "noLogins": {
     "message": "无登录项"
-  },
-  "siteResults": {
-    "message": "$HOST$：$COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      }
-    }
-  },
-  "noSiteResults": {
-    "message": "$HOST$ 无登录项，输入关键词可搜索。",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
-  },
-  "matchingResults": {
-    "message": "匹配“$QUERY$”：$COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      },
-      "query": {
-        "content": "$2"
-      }
-    }
-  },
-  "siteMatchingResults": {
-    "message": "在 $HOST$ 中搜索“$QUERY$”：$COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      },
-      "query": {
-        "content": "$3"
-      }
-    }
-  },
-  "searchWholeVault": {
-    "message": "搜索整个密码库"
-  },
-  "searchWholeVaultHint": {
-    "message": "搜索所有网站的登录项"
   },
   "syncNow": {
     "message": "立即同步（Ctrl+S）"

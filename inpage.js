@@ -7,11 +7,11 @@
   document.addEventListener('input', e => {
     if (e.isTrusted) edited.add(e.composedPath()[0]);
   }, true);
-  const eligible = (group, automatic) => group && (automatic ? group.autoFillable
-    : ['login', 'username', 'change', 'otp'].includes(group.kind));
+  const eligible = (group, automatic) => group?.fillTargets && (!automatic || group.autoFillable);
+  const fillAnchor = ({ passwords, user, otp }) => passwords[0] || user || otp;
   globalThis.bwliteSafeAction = group => {
-    const form = group.pw?.form || group.user?.form;
-    if (!form) return true;
+    const form = group.root; // analyze() groups form-owned controls under their native form, including OTP-only forms.
+    if (!(form instanceof HTMLFormElement)) return true;
     try {
       // A control named "action" or "elements" shadows the corresponding property on its form.
       const native = HTMLFormElement.prototype;
@@ -31,29 +31,33 @@
   // Keep a DOM anchor in the isolated world. A second request supersedes it, and another document
   // cannot inherit it, including on browsers which only accept a frameId as an injection target.
   let prepared;
-  globalThis.bwliteProbeFill = (user, pass, otp, custom) => {
+  globalThis.bwliteProbeFill = (user, pass, otp, custom, manualSelection = false) => {
     prepared = null;
-    if (globalThis.origin === 'null') return null;
-    const compatibility = g => Number(!!g.user && user) + Number(!!g.pw && pass) + Number(!!g.otp && otp);
-    const accept = g => eligible(g, false) && (compatibility(g) > 0 || (custom && g.kind === 'login'));
+    if (globalThis.origin === 'null' || (manualSelection && (window !== top || document.hidden))) return null;
+    const compatibility = ({ fillTargets: f }) => Number(!!f.user && user) + Number(f.passwords.length > 0 && pass) + Number(!!f.otp && otp);
+    const accept = g => eligible(g, false) && (compatibility(g) > 0 || (custom && g.kind === 'login' && fillAnchor(g.fillTargets)))
+      && (!manualSelection || globalThis.bwliteSafeAction(g));
     const group = forms.analyze(null, { loose: true, accept });
     if (!group) return null;
     const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
-    prepared = { token, anchor: new WeakRef(group.pw || group.user || group.otp), root: new WeakRef(group.root) };
-    return { token, href: location.href, score: group.score + compatibility(group), focused: group.focused };
+    prepared = { token, anchor: new WeakRef(fillAnchor(group.fillTargets)), root: new WeakRef(group.root), kind: group.kind, manualSelection };
+    return { token, href: location.href, score: group.score + compatibility(group), focused: group.focused, manualSelection };
   };
   globalThis.bwliteFillPrepared = (token, username, password, code, fields) => {
     if (!prepared || token !== prepared.token) return false;
-    const anchor = prepared.anchor.deref(), root = prepared.root.deref();
+    const { anchor, root, kind, manualSelection } = prepared;
     prepared = null;
-    return !!anchor && !!root && globalThis.bwliteFill(username, password, code, anchor, { fields, root });
+    const target = anchor.deref(), formRoot = root.deref();
+    if (!target || !formRoot) return false;
+    return globalThis.bwliteFill(username, password, code, target, { fields, root: formRoot, kind, manualSelection }) ? kind : false;
   };
 
   function assignments(group, username, password, code, fields) {
     const values = new Map();
-    if (group.user && username) values.set(group.user, username);
-    if (group.pw && password) values.set(group.pw, password);
-    if (group.otp && code) values.set(group.otp, code);
+    const { user, passwords, otp } = group.fillTargets;
+    if (user && username) values.set(user, username);
+    if (password) for (const el of passwords) values.set(el, password);
+    if (otp && code) values.set(otp, code);
     if (fields?.length) {
       for (const { element, value } of forms.customMatches(group, fields)) {
         if (!values.has(element)) values.set(element, value);
@@ -69,17 +73,17 @@
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
   }
 
-  globalThis.bwliteFill = (username, password, code, target, { automatic = false, fields = [], root } = {}) => {
+  globalThis.bwliteFill = (username, password, code, target, { automatic = false, fields = [], root, kind, manualSelection = false } = {}) => {
     if (globalThis.origin === 'null' || (target && !target.isConnected)) return false;
     const href = location.href;
     const group = forms.analyze(target, { loose: !automatic });
-    if (!eligible(group, automatic) || (root && root !== group.root)) return false;
-    const anchor = target || group.pw || group.user || group.otp;
+    if (!eligible(group, automatic) || (root && root !== group.root) || (kind && kind !== group.kind)) return false;
+    const anchor = target || fillAnchor(group.fillTargets);
     const conflicted = g => automatic && (g.fixedUsers.some(el => el.value !== username)
       || (g.user && (edited.has(g.user) || (g.user.value && g.user.value !== username)))
       || (g.pw && (edited.has(g.pw) || (g.pw.value && g.pw.value !== password))));
     if (conflicted(group)) return false;
-    if (automatic) { code = null; fields = []; }
+    if (automatic || group.kind === 'register') { code = null; fields = []; }
     const writes = assignments(group, username, password, code, fields);
     let filled = false;
     for (const [el, value] of writes) {
@@ -87,10 +91,11 @@
       // An input handler can synchronously reparent or reclassify the next control.
       if (filled) {
         const current = forms.analyze(anchor, { loose: !automatic });
-        if (!eligible(current, automatic) || current.root !== group.root || conflicted(current)) break;
+        if (!eligible(current, automatic) || current.root !== group.root || current.kind !== group.kind || conflicted(current)) break;
         if (assignments(current, username, password, code, fields).get(el) !== value) continue;
       }
-      if (automatic && !globalThis.bwliteSafeAction(group)) break;
+      if (manualSelection && (window !== top || document.hidden)) break;
+      if ((automatic || manualSelection) && !globalThis.bwliteSafeAction(group)) break;
       if (automatic && (edited.has(el) || el.value)) continue;
       writeField(el, value);
       filled = true;
@@ -105,7 +110,7 @@
   let menuRequest = 0;
   const closeMenu = () => { menuRequest++; menu?.remove(); menu = menuFor = null; };
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-  function showMenu(field, logins, expectedRoot) {
+  function showMenu(field, logins, expectedRoot, kind) {
     const r = field.getBoundingClientRect(), href = location.href;
     menuFor = field;
     menu = document.createElement('bwlite-menu');
@@ -132,7 +137,7 @@
         closeMenu();
         const c = await chrome.runtime.sendMessage({ bwliteFillKey: l.k }).catch(() => null);
         if (c && href === location.href && field.isConnected) {
-          bwliteFill(c.username, c.password, c.code, field, { fields: c.fields, root: expectedRoot });
+          bwliteFill(c.username, c.password, c.code, field, { fields: c.fields, root: expectedRoot, kind });
         }
       });
     }
@@ -144,11 +149,12 @@
     closeMenu();
     if (globalThis.origin === 'null' || !(f instanceof HTMLInputElement)) return;
     const group = forms.analyze(f);
-    if (!eligible(group, false) || (f !== group.user && f !== group.pw && f !== group.otp)) return;
+    const targets = group?.fillTargets;
+    if (!targets || (f !== targets.user && !targets.passwords.includes(f) && f !== targets.otp)) return;
     const request = menuRequest, href = location.href;
     const logins = await chrome.runtime.sendMessage({ bwliteMenu: true }).catch(() => null);
     if (logins?.length && href === location.href && f.isConnected && f.getRootNode().activeElement === f
-      && request === menuRequest) showMenu(f, logins, group.root);
+      && request === menuRequest) showMenu(f, logins, group.root, group.kind);
   }
   // A field with autofocus may already be focused when the content script starts.
   document.addEventListener('focusin', e => maybeShow(e.composedPath()[0]), true);

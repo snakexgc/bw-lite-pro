@@ -1,5 +1,5 @@
 import * as bw from './bw.js';
-import { fillTab, findFillSites, loginsBySite } from './autofill.js';
+import { fillTab, findFillSites, loginsBySite, prepareManualFill, fillManualSelection } from './autofill.js';
 import { withStateLock, mutateAccounts } from './coord.js';
 import { t, errorText } from './i18n/messages.js';
 
@@ -14,7 +14,7 @@ const collator = new Intl.Collator();
 // Per account in local storage: `${id}:index4` (encrypted list; entries carry passkeys, match types, note flag), `${id}:ids`,
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Per account in session storage: `${id}:key` and `${id}:list` (decrypted list, so an open is a read + JSON.parse).
-let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '', wide = false;
+let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '';
 // Opened by background.js for a page: #pk=<key> a passkey request or #save=<key>
 // an extension-owned save confirmation window. pk / sv are hand-offs from session storage.
 const [mode, modeKey] = location.hash.slice(1).split('=');
@@ -689,21 +689,21 @@ async function copy(btn, text) {
   setTimeout(() => (btn.textContent = old), 1000);
 }
 
-async function fill(item, confirmed, site) {
+async function fill(item, write, failureMessage = 'noLoginForm', verified = false) {
   const key = keys[item.a];
   if (!key) return status(t('vaultLockedForFill'));
-  if (item.reprompt && !confirmed) return repromptView(item, () => fill(item, true, site));
+  if (item.reprompt && !verified) return repromptView(item, () => fill(item, write, failureMessage, true));
   let code = null;
   if (item.totp) code = (await bw.totp(item.totp).catch(() => null))?.code;
   const guard = async () => {
     const current = await session.get(`${item.a}:key`);
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
   };
-  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, site).catch((e) => status(errorText(e)));
-  if (!ok) return ok === false && status(t('noLoginForm'));
+  const kind = await write(code, guard).catch((e) => status(errorText(e)));
+  if (!kind) return kind === false && status(t(failureMessage));
   if (!await guard()) return status(t('vaultLockedDuringFill'));
   await markUsed(item); // before the clipboard, which can throw and leave the fill unrecorded
-  if (code) await navigator.clipboard.writeText(code);
+  if (code && kind !== 'register') await navigator.clipboard.writeText(code);
   window.close();
 }
 
@@ -775,6 +775,63 @@ function loginCard(item, sites, mixed) {
     ...lines);
 }
 
+async function reviewManualFill(item, site, button) {
+  button.disabled = true;
+  let selection;
+  try {
+    selection = await prepareManualFill(tab, site, item);
+  } finally {
+    button.disabled = false;
+  }
+  if (!button.isConnected) return;
+  if (!selection) {
+    status(t('noLoginForm'));
+    document.getElementById('status')?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const cancel = h('button', { type: 'button', onclick: vaultView }, t('cancel'));
+  const write = async (code, guard) => {
+    const account = acct(item.a);
+    if (!account || !await guard()) return false;
+    // Sync or another popup may have changed the entry during review or master-password verification.
+    const current = (await latestList(account)).find(i => i.a === item.a && i.id === item.id);
+    if (!current) throw new Error(t('loginUnavailable'));
+    if (current.rev !== item.rev || current.viewPassword === false || !!current.reprompt !== !!item.reprompt
+      || (!current.rev && JSON.stringify(current) !== JSON.stringify(item))) throw new Error(t('loginChanged'));
+    return fillManualSelection(selection, current, code, guard);
+  };
+  const once = h('button', { type: 'button', className: 'primary', onclick: () => {
+    vaultView();
+    return fill(item, write, 'manualFillChanged');
+  } }, t('fillOnce'));
+  const sites = loginSites(item);
+  showView(title(t('reviewManualFill')),
+    h('dl', { className: 'fill-destination' },
+      h('dt', {}, t('loginItem')), h('dd', {}, item.name || t('noName')),
+      item.username && h('dd', {}, item.username),
+      h('dt', {}, t('savedWebsites')), sites.length ? sites.map(([uri]) => h('dd', {}, uri)) : h('dd', {}, t('noSavedWebsite')),
+      h('dt', {}, t('fillDestination')), h('dd', {}, h('strong', {}, new URL(selection.href).origin))),
+    h('div', { className: 'inline' }, once, cancel));
+  cancel.focus();
+}
+
+function* appendLoginCards(list, items, row) {
+  const mixed = items.some(i => i.a !== items[0].a);
+  const cards = new Map();
+  for (const item of items) {
+    const sites = loginSites(item);
+    const key = JSON.stringify([item.a, item.name, [...sites].sort()]);
+    let card = cards.get(key);
+    if (!card) {
+      card = loginCard(item, sites, mixed);
+      cards.set(key, card);
+      list.append(card);
+    }
+    card.append(row(item));
+    yield;
+  }
+}
+
 function vaultView() {
   if (mode === 'save' && !sv) return closeSave();
   if (pk) return passkeyView();
@@ -782,17 +839,17 @@ function vaultView() {
   const multi = accounts.length > 1;
   const siteFor = loginsBySite(vault, tabSites, i => equiv.get(i.a), rank, st.used);
   const here = [...siteFor.keys()];
-  const fillHere = item => fill(item, false, siteFor.get(item));
+  const topSite = tabSites.find(site => site.frameId === 0 && site.href === pageUrl);
+  const fillHere = item => fill(item, (code, guard) => fillTab(tab.id, item, equiv.get(item.a), code, guard, siteFor.get(item)));
   let top;
   const q = h('input', {
     id: 'search', type: 'search', placeholder: t('searchAllLogins'), value: query,
     oninput: () => ((query = q.value), draw()),
     onkeydown: (e) => e.key === 'Enter' && !e.isComposing && top && fillHere(top),
   });
-  const context = h('p', { className: 'context' });
-  const list = h('div', { className: 'list' });
+  const sections = h('div', { className: 'vault-sections' });
   const quiet = (text, title, onclick) => h('button', { className: 'quiet', title, onclick }, text);
-  const row = (i) => h('div', { className: 'row' },
+  const row = (i, primary) => h('div', { className: 'row' },
     h('div', { className: 'info' },
       h('span', { className: 'login-username', title: i.username }, i.username || t('noUsername')),
       siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(pageUrl).origin
@@ -800,55 +857,47 @@ function vaultView() {
       (i.totp || i.passkeys || i.note) && h('small', {}, i.totp && totpButton(i), i.passkeys && h('span', {}, t('passkey')),
         i.note && h('button', { className: 'quiet tag', title: t('openNote'), onclick: () => openEdit(i).catch((e) => status(errorText(e))) }, t('note')))),
     h('div', { className: 'actions' },
-      siteFor.has(i) && h('button', { className: i === top ? 'primary' : '', title: i === top ? t('fillEnter') : t('fill'), onclick: () => fillHere(i) }, t('fill')),
+      (siteFor.has(i) || (topSite && i.viewPassword !== false)) && h('button', {
+        className: primary ? 'primary' : '', title: primary ? t('fillEnter') : t('fill'),
+        onclick: e => siteFor.has(i) ? fillHere(i) : reviewManualFill(i, topSite, e.currentTarget).catch(e => status(errorText(e))),
+      }, t('fill')),
       i.username && quiet(t('userButton'), t('copyUsername'), (e) => copy(e.target, i.username)),
       i.password && i.viewPassword !== false && quiet(t('passwordButton'), t('copyPassword'),
         (e) => (i.reprompt ? repromptView(i, () => copy(e.target, i.password).then(() => status(t('passwordCopied')))) : copy(e.target, i.password))),
       quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e))))));
   const draw = () => {
     clearListWork();
-    const s = q.value.trim().toLowerCase();
-    const scoped = here.length > 0 && !wide; // a site with logins: search those first, the whole vault on request
-    q.placeholder = scoped ? t('searchSiteLogins', host) : t('searchAllLogins');
-    const items = s
-      ? (scoped ? here : vault).filter((i) => `${i.name} ${i.username} ${i.uris.join(' ')}`.toLowerCase().includes(s))
-      : host ? here : vault;
-    top = siteFor.has(items[0]) ? items[0] : null;
-    const count = items.length === 1 ? t('loginCountOne', items.length) : t('loginCountOther', items.length);
-    let summary = count;
-    if (s) {
-      const found = items.length ? count : t('noLogins');
-      const term = q.value.trim();
-      summary = scoped ? t('siteMatchingResults', found, host, term) : t('matchingResults', found, term);
-    } else if (host) {
-      summary = items.length ? t('siteResults', count, host) : t('noSiteResults', host);
+    const pending = [];
+    const section = (label, items, primary, empty) => {
+      const list = h('div', { className: 'list' });
+      pending.push(appendLoginCards(list, items, i => row(i, i === primary)));
+      return h('section', { className: 'vault-section', ariaLabel: label },
+        h('h2', { className: 'section-heading' }, label, h('span', { className: 'section-count' }, String(items.length))),
+        items.length ? list : h('p', { className: 'section-empty' }, empty));
+    };
+    const term = q.value.trim().toLowerCase();
+    if (term) {
+      const items = vault.filter(i => `${i.name || ''} ${i.username || ''} ${i.uris.join(' ')}`.toLowerCase().includes(term));
+      top = siteFor.has(items[0]) ? items[0] : null;
+      sections.replaceChildren(section(t('searchResults'), items, top, t('noSearchMatches')));
+    } else {
+      top = here[0];
+      const groups = [];
+      if (pageUrl) groups.push(section(t('autofillSuggestions'), here, top, t('noSuggestions')));
+      groups.push(section(t('allItems'), vault, null, t('noLogins')));
+      sections.replaceChildren(...groups);
     }
-    context.replaceChildren(summary,
-      s && scoped ? quiet(t('searchWholeVault'), t('searchWholeVaultHint'), () => ((wide = true), draw(), q.focus())) : '');
-    const mixed = items.some(i => i.a !== items[0].a); // vault names only when they tell rows apart
-    const cards = new Map();
-    let next = 0;
-    // Yield between batches so the popup can paint and handle a new search while the list grows.
+    // Both sections share a rendering budget. A new query cancels the previous batch.
     const appendBatch = () => {
       const deadline = Date.now() + 6;
-      const added = [];
-      while (next < items.length) {
-        const i = items[next++];
-        const sites = loginSites(i);
-        const key = JSON.stringify([i.a, i.name, [...sites].sort()]);
-        let card = cards.get(key);
-        if (!card) {
-          card = loginCard(i, sites, mixed);
-          cards.set(key, card);
-          added.push(card);
+      while (pending.length) {
+        if (pending[0].next().done) pending.shift();
+        if (Date.now() >= deadline && pending.length) {
+          renderTimer = setTimeout(appendBatch, 0);
+          return;
         }
-        card.append(row(i));
-        if (Date.now() >= deadline) break;
       }
-      list.append(...added);
-      if (next < items.length) renderTimer = setTimeout(appendBatch, 0);
     };
-    list.replaceChildren();
     appendBatch();
   };
   const last = Math.min(...unlocked().map((a) => a.lastSync || 0));
@@ -880,7 +929,7 @@ function vaultView() {
   showView(
     h('div', { className: 'bar' }, brand(),
       h('nav', {}, quiet(t('newButton'), t('addLogin'), () => editView(null)), syncBtn, quiet(t('lockButton'), t('lockAllVaults'), lockAll), theme)),
-    h('header', {}, q), context, list, h('p', { id: 'status', className: 'err' }),
+    h('header', {}, q), h('p', { id: 'status', className: 'err', role: 'status' }), sections,
     h('footer', {},
       h('label', { className: 'check', title: t('neverLockHint') }, neverLock, t('neverLock')),
       h('span', {},

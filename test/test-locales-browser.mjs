@@ -6,12 +6,14 @@ const extension = fileURLToPath(new URL('../', import.meta.url));
 const english = { lang: 'en', login: 'Log in', save: 'Save', vaults: 'Vaults (2)',
   server: 'Server', email: 'Email', password: 'Master password', authenticatorCode: 'Authenticator code',
   emailCode: 'Email code', switchMethod: 'Switch method', resendCode: 'Resend code',
-  summary: '2 logins matching “$1”', description: 'Minimal unofficial', command: 'Fill the top login for this site' };
+  suggestions: 'Autofill suggestions', all: 'All items', results: 'Search results', fill: 'Fill', fillOnce: 'Fill once', cancel: 'Cancel',
+  description: 'Minimal unofficial', command: 'Fill the top login for this site' };
 const cases = [
   { browser: 'zh-CN', lang: 'zh-CN', login: '登录', save: '保存', vaults: '密码库 (2)',
     server: '服务器', email: '邮箱', password: '主密码', authenticatorCode: '身份验证器验证码',
     emailCode: '邮箱验证码', switchMethod: '切换方式', resendCode: '重发验证码',
-    summary: '匹配“$1”：2 项', description: '轻量级非官方', command: '填充此网站的首选登录项' },
+    suggestions: '自动填充建议', all: '所有项目', results: '搜索结果', fill: '填充', fillOnce: '填充一次', cancel: '取消',
+    description: '轻量级非官方', command: '填充此网站的首选登录项' },
   { browser: 'en-US', ...english },
   { browser: 'fr', ...english },
 ];
@@ -107,7 +109,8 @@ for (const locale of cases) {
       for (const account of accounts) {
         session[`${account.id}:key`] = key;
         session[`${account.id}:list`] = JSON.stringify([{
-          a: account.id, id: 'example', name: 'Account $1', username: 'example', password: 'fixture', uris: [],
+          a: account.id, id: 'example', name: 'Account $1', username: `example-${account.id}`, password: 'fixture',
+          uris: [`https://${account.id}.example.test/login`],
         }]);
       }
       const tab = await chrome.tabs.getCurrent();
@@ -119,9 +122,34 @@ for (const locale of cases) {
     await page.reload();
     await page.getByRole('button', { name: locale.vaults, exact: true }).waitFor();
     assert.equal(await page.locator('.bar .brand').innerText(), manifest.name);
+    assert.equal(await page.getByRole('region', { name: locale.all, exact: true }).locator('.section-count').innerText(), '2');
+    assert.equal(await page.getByRole('region', { name: locale.suggestions, exact: true }).count(), 0);
     await page.locator('#search').fill('$1');
-    assert.equal(await page.locator('.context').textContent(), locale.summary);
+    assert.equal(await page.getByRole('region', { name: locale.results, exact: true }).locator('.section-count').innerText(), '2');
     await checkWidth(page);
+
+    const origin = 'https://login.example.invalid';
+    await context.route(origin + '/**', route => route.fulfill({ contentType: 'text/html', body:
+      '<form><input autocomplete="username"><input type="password" autocomplete="current-password"><button>Sign in</button></form>' }));
+    const site = await context.newPage();
+    await site.goto(origin);
+    const opened = context.waitForEvent('page');
+    await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL('popup.html') }));
+    const sitePopup = await opened;
+    const suggestions = sitePopup.getByRole('region', { name: locale.suggestions, exact: true });
+    assert.equal(await suggestions.locator('.section-count').innerText(), '0');
+    assert.equal(await sitePopup.getByRole('region', { name: locale.all, exact: true }).locator('.section-count').innerText(), '2');
+    await sitePopup.locator('#search').fill('example-one');
+    await sitePopup.getByRole('button', { name: locale.fill, exact: true }).click();
+    await sitePopup.getByRole('button', { name: locale.fillOnce, exact: true }).waitFor();
+    const prompt = await sitePopup.locator('main').innerText();
+    for (const value of [origin, 'Account $1', 'https://one.example.test/login']) assert.ok(prompt.includes(value));
+    await checkWidth(sitePopup);
+    await sitePopup.getByRole('button', { name: locale.cancel, exact: true }).click();
+    assert.equal(await sitePopup.locator('#search').inputValue(), 'example-one');
+    assert.equal(await site.locator('[type="password"]').inputValue(), '');
+    await sitePopup.close();
+    await site.close();
 
     const save = await context.newPage();
     await save.goto(`${url}#save=layout`);
