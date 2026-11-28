@@ -48,9 +48,24 @@ input[type="checkbox"]:checked { background: var(--fg); border-color: var(--fg);
 button.quiet { border: 0; padding: 2px 5px; background: none; color: var(--muted); font-size: 11px; }
 button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }
 .context { color: var(--muted); font-size: 11px; margin: 0 0 4px; }
-.group { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px; padding-bottom: 3px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
-.group > span { overflow: hidden; text-overflow: ellipsis; }
-.group:first-child { margin-top: 4px; }
+.login-card { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; content-visibility: auto; contain-intrinsic-block-size: auto 54px; }
+.login-card + .login-card { margin-top: 6px; }
+.login-card > .vault { float: inline-end; max-width: 35%; margin-inline-start: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.login-name { display: flow-root; margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.login-name + .login-site { margin-top: 2px; }
+.login-site { display: flex; align-items: center; gap: 2px; }
+.login-uri, .login-username { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.login-uri { color: var(--fg); font-size: 13px; line-height: 18px; }
+.open-website { flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--muted); }
+.open-website::before { content: ''; width: 12px; height: 12px; background: currentColor; mask: url('icons/external-link.svg') center / contain no-repeat; }
+@media (forced-colors: active) {
+  .open-website::before { forced-color-adjust: none; background: LinkText; }
+}
+.open-website:hover, .open-website:focus-visible { color: var(--fg); }
+.open-website:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
+.login-card .row { padding: 0; }
+.login-name + .row, .login-site + .row, .login-card .row + .row { margin-top: 3px; }
+.login-username { color: var(--muted); }
 .info small { display: flex; gap: 8px; align-items: center; }
 .vault { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: normal; }
 .vault i { flex: none; width: 7px; height: 7px; }

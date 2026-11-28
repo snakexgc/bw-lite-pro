@@ -1123,5 +1123,6 @@ if (process.argv.includes('--browser')) {
     requireReprompt: item => bw.api(s, `/ciphers/${item.id}`, 'PUT', { ...item.raw, reprompt: 1, encryptedFor: me }),
     readVault: async () => bw.decryptVault(await bw.api(s, '/sync'), r.userKey) });
   await import('./test-locales-browser.mjs');
+  await import('./test-vault-browser.mjs');
   await import('./test-forms-browser.mjs');
 }

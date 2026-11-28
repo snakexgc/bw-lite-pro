@@ -154,6 +154,12 @@
   "noName": {
     "message": "(no name)"
   },
+  "openWebsite": {
+    "message": "Open $URL$ in a new tab",
+    "placeholders": {
+      "url": { "content": "$1" }
+    }
+  },
   "passkey": {
     "message": "passkey"
   },
@@ -250,14 +256,6 @@
       },
       "query": {
         "content": "$3"
-      }
-    }
-  },
-  "firstResults": {
-    "message": "$SUMMARY$, first 50 shown",
-    "placeholders": {
-      "summary": {
-        "content": "$1"
       }
     }
   },

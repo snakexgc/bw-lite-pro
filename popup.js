@@ -458,7 +458,7 @@ function loginView() {
   },
     field(t('server'), server), field(t('email'), email), field(t('masterPassword'), pw), field(t('vaultLabel'), label), codeField,
     h('div', { className: 'inline' }, btn, accounts.length && cancel), err);
-  app.replaceChildren(title(accounts.length ? t('addVault') : brand()), form);
+  showView(title(accounts.length ? t('addVault') : brand()), form);
   email.focus();
 }
 
@@ -486,7 +486,7 @@ function unlockView() {
     field(todo.length > 1 ? t('masterPasswordAll') : t('masterPassword'), pw),
     h('p', { className: 'muted' }, t('lockedVaults', new Intl.ListFormat(document.documentElement.lang).format(todo.map(a => a.label)))),
     h('div', { className: 'inline' }, btn, unlocked().length && h('button', { type: 'button', onclick: vaultView }, t('skip'))), err);
-  app.replaceChildren(title(brand()), form, h('button', { className: 'link', onclick: accountsView }, t('vaults')));
+  showView(title(brand()), form, h('button', { className: 'link', onclick: accountsView }, t('vaults')));
   pw.focus();
 }
 
@@ -507,7 +507,7 @@ function accountsView() {
   });
   const autoFill = h('input', { type: 'checkbox', checked: st?.autoFill !== false,
     onchange: async () => local.set({ autoFill: (st.autoFill = autoFill.checked) }) });
-  app.replaceChildren(title(t('vaults')),
+  showView(title(t('vaults')),
     h('p', { className: 'muted' }, t('vaultOrderHint')),
     h('div', { className: 'list' }, rows),
     h('label', { className: 'check' }, autoFill, t('autoFillHttps')),
@@ -618,7 +618,7 @@ function repromptView(i, next) {
       });
     },
   }, field(t('masterPasswordFor', i.name || t('thisLogin')), pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: mode === 'save' ? closeSave : vaultView }, t('cancel'))), err);
-  app.replaceChildren(title(brand()), form);
+  showView(title(brand()), form);
   pw.focus();
 }
 
@@ -707,17 +707,74 @@ async function fill(item, confirmed, site) {
   window.close();
 }
 
+let renderTimer, totpObserver;
+const visibleTotps = new Set();
+
+function clearListWork() {
+  clearTimeout(renderTimer);
+  totpObserver?.disconnect();
+  visibleTotps.clear();
+}
+
+function showView(...nodes) {
+  clearListWork();
+  app.replaceChildren(...nodes);
+}
+
 function totpButton(item) {
-  const b = h('button', { className: 'quiet totp', title: t('copyTotp'), onclick: async () => copy(b, (await bw.totp(item.totp)).code) });
-  const tick = () => bw.totp(item.totp).then((result) => (b.textContent = t('totpRemaining', result.code, result.remaining)), () => (b.textContent = t('badTotp')));
-  tick();
-  b._tick = tick;
+  const b = h('button', { className: 'quiet totp', title: t('copyTotp'), onclick: async () => copy(b, (await bw.totp(item.totp)).code) }, t('totpLabel'));
+  const copied = t('copied');
+  b._tick = async () => {
+    if (b.textContent === copied) return;
+    const label = await bw.totp(item.totp).then(result => t('totpRemaining', result.code, result.remaining), () => t('badTotp'));
+    if (visibleTotps.has(b) && b.textContent !== copied) b.textContent = label;
+  };
+  totpObserver ??= new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (isIntersecting && target.isConnected) {
+        visibleTotps.add(target);
+        target._tick();
+      } else visibleTotps.delete(target);
+    }
+  });
+  totpObserver.observe(b);
   return b;
 }
-setInterval(() => document.querySelectorAll('.totp').forEach((b) => b.textContent !== t('copied') && b._tick?.()), 1000);
+setInterval(() => visibleTotps.forEach(button => button._tick()), 1000);
 
-// Layout: top bar (brand + text actions), full-width search, a line saying what the list shows, then logins grouped
-// under their name with the username leading each row. Fill is the only boxed button; the autofill pick is solid.
+function websiteHref(uri) {
+  // A bare hostname may include a port. Other URI schemes and relative paths are display-only.
+  const web = /^https?:\/\//i.test(uri);
+  if (!web && !/^(?:\[[\da-f:.]+\]|[^:/?#@\s\\]+)(?::\d+)?(?:[/?#]|$)/i.test(uri)) return null;
+  try {
+    const address = new URL(web ? uri : `https://${uri}`);
+    return /^\.+$/.test(address.hostname) ? null : address.href;
+  } catch { return null; }
+}
+
+function loginSites(item) {
+  const sites = new Map();
+  item.uris.forEach((raw, n) => {
+    const uri = raw.trim();
+    if (uri && !sites.get(uri)) sites.set(uri, item.m?.[n] === 4 ? null : websiteHref(uri));
+  });
+  return [...sites];
+}
+
+function loginCard(item, sites, mixed) {
+  const name = typeof item.name === 'string' ? item.name.trim() : '';
+  const lines = sites.map(([uri, href]) => {
+    const label = href && t('openWebsite', href);
+    return h('div', { className: 'login-site' },
+      h('span', { className: 'login-uri', title: uri }, uri),
+      href && h('a', { className: 'open-website', href, target: '_blank', rel: 'noopener noreferrer', title: label, ariaLabel: label }));
+  });
+  return h('section', { className: 'login-card', ariaLabel: name || sites[0]?.[0] || item.username || t('noName') },
+    mixed && vaultTag(item.a),
+    name && h('h2', { className: 'login-name' }, name),
+    ...lines);
+}
+
 function vaultView() {
   if (mode === 'save' && !sv) return closeSave();
   if (pk) return passkeyView();
@@ -737,7 +794,7 @@ function vaultView() {
   const quiet = (text, title, onclick) => h('button', { className: 'quiet', title, onclick }, text);
   const row = (i) => h('div', { className: 'row' },
     h('div', { className: 'info' },
-      h('b', { title: i.username }, i.username || t('noUsername')),
+      h('span', { className: 'login-username', title: i.username }, i.username || t('noUsername')),
       siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(pageUrl).origin
         && h('small', {}, new URL(siteFor.get(i).href).host),
       (i.totp || i.passkeys || i.note) && h('small', {}, i.totp && totpButton(i), i.passkeys && h('span', {}, t('passkey')),
@@ -749,14 +806,14 @@ function vaultView() {
         (e) => (i.reprompt ? repromptView(i, () => copy(e.target, i.password).then(() => status(t('passwordCopied')))) : copy(e.target, i.password))),
       quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e))))));
   const draw = () => {
+    clearListWork();
     const s = q.value.trim().toLowerCase();
     const scoped = here.length > 0 && !wide; // a site with logins: search those first, the whole vault on request
     q.placeholder = scoped ? t('searchSiteLogins', host) : t('searchAllLogins');
     const items = s
       ? (scoped ? here : vault).filter((i) => `${i.name} ${i.username} ${i.uris.join(' ')}`.toLowerCase().includes(s))
       : host ? here : vault;
-    top = here.includes(items[0]) ? items[0] : null;
-    const shown = items.slice(0, 50);
+    top = siteFor.has(items[0]) ? items[0] : null;
     const count = items.length === 1 ? t('loginCountOne', items.length) : t('loginCountOther', items.length);
     let summary = count;
     if (s) {
@@ -766,18 +823,33 @@ function vaultView() {
     } else if (host) {
       summary = items.length ? t('siteResults', count, host) : t('noSiteResults', host);
     }
-    context.replaceChildren(items.length > 50 && (s || !host) ? t('firstResults', summary) : summary,
+    context.replaceChildren(summary,
       s && scoped ? quiet(t('searchWholeVault'), t('searchWholeVaultHint'), () => ((wide = true), draw(), q.focus())) : '');
-    const mixed = new Set(shown.map((i) => i.a)).size > 1; // vault names only when they tell rows apart
-    const out = [];
-    let group;
-    for (const i of shown) {
-      const g = mixed ? `${i.name}\n${i.a}` : i.name; // same name in two vaults: two groups
-      if (g !== group) out.push(h('div', { className: 'group' }, h('span', {}, i.name || t('noName')), mixed && vaultTag(i.a)));
-      group = g;
-      out.push(row(i));
-    }
-    list.replaceChildren(...out);
+    const mixed = items.some(i => i.a !== items[0].a); // vault names only when they tell rows apart
+    const cards = new Map();
+    let next = 0;
+    // Yield between batches so the popup can paint and handle a new search while the list grows.
+    const appendBatch = () => {
+      const deadline = Date.now() + 6;
+      const added = [];
+      while (next < items.length) {
+        const i = items[next++];
+        const sites = loginSites(i);
+        const key = JSON.stringify([i.a, i.name, [...sites].sort()]);
+        let card = cards.get(key);
+        if (!card) {
+          card = loginCard(i, sites, mixed);
+          cards.set(key, card);
+          added.push(card);
+        }
+        card.append(row(i));
+        if (Date.now() >= deadline) break;
+      }
+      list.append(...added);
+      if (next < items.length) renderTimer = setTimeout(appendBatch, 0);
+    };
+    list.replaceChildren();
+    appendBatch();
   };
   const last = Math.min(...unlocked().map((a) => a.lastSync || 0));
   const ago = last ? Math.round((Date.now() - last) / 60e3) : null;
@@ -805,7 +877,7 @@ function vaultView() {
   const stillLocked = locked().length;
   const theme = themeButton();
   theme.className = 'quiet';
-  app.replaceChildren(
+  showView(
     h('div', { className: 'bar' }, brand(),
       h('nav', {}, quiet(t('newButton'), t('addLogin'), () => editView(null)), syncBtn, quiet(t('lockButton'), t('lockAllVaults'), lockAll), theme)),
     h('header', {}, q), context, list, h('p', { id: 'status', className: 'err' }),
@@ -863,7 +935,7 @@ function editView(item) {
       h('button', { type: 'button', onclick: () => ((pass.value = genPassword()), (pass.type = 'text')) }, t('generate')))),
     field(t('totpLabel'), totp), field(t('urls'), uris), field(t('notes'), notes),
     h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: vaultView }, t('cancel')), item && !readOnly && del), err);
-  app.replaceChildren(title(item ? t('editLogin') : t('addLogin')), item && accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
+  showView(title(item ? t('editLogin') : t('addLogin')), item && accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
   name.focus();
 }
 
@@ -876,7 +948,7 @@ function closeSave() {
   saveCancelled = true;
   sv = null;
   if (saveTimer) clearTimeout(saveTimer), saveTimer = null;
-  app.replaceChildren();
+  showView();
   if (active) {
     session.remove(`save:${modeKey}`);
     window.close();
@@ -954,7 +1026,7 @@ function passkeyView() {
     h('button', { type: 'button', onclick: () => answer({ fallback: true }) }, t('deviceOrKey')),
     h('button', { type: 'button', onclick: () => answer(CANCEL) }, t('cancel')));
   const show = (heading, text, rows, extra = '') =>
-    (app.replaceChildren(title(heading), h('p', { className: 'muted' }, text, ' ',
+    (showView(title(heading), h('p', { className: 'muted' }, text, ' ',
       locked().length && h('button', { className: 'link', onclick: unlockView }, t('lockedCount', locked().length))),
     h('div', { className: 'list' }, rows), extra, others, err), fitWindow());
 
@@ -1048,7 +1120,7 @@ function saveView() {
       close();
     },
   }, t('neverSave'));
-  app.replaceChildren(
+  showView(
     h('div', { className: 'bar' }, brand()),
     h('p', {}, username
       ? t(kind === 'add' ? 'askSaveUserLogin' : 'askUpdatePassword', username, new URL(origin).host)
@@ -1066,4 +1138,4 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-start().catch((e) => mode === 'save' ? closeSave() : app.replaceChildren(h('p', { className: 'err' }, errorText(e))));
+start().catch((e) => mode === 'save' ? closeSave() : showView(h('p', { className: 'err' }, errorText(e))));

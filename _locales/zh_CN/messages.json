@@ -154,6 +154,12 @@
   "noName": {
     "message": "未命名"
   },
+  "openWebsite": {
+    "message": "在新标签页打开 $URL$",
+    "placeholders": {
+      "url": { "content": "$1" }
+    }
+  },
   "passkey": {
     "message": "通行密钥"
   },
@@ -250,14 +256,6 @@
       },
       "query": {
         "content": "$3"
-      }
-    }
-  },
-  "firstResults": {
-    "message": "$SUMMARY$（仅列前 50 项）",
-    "placeholders": {
-      "summary": {
-        "content": "$1"
       }
     }
   },
