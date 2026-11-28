@@ -361,44 +361,103 @@ async function syncAll() {
 
 function loginView() {
   if (mode === 'save') return closeSave();
-  const server = h('input', { value: accounts.at(-1)?.server || 'https://vault.bitwarden.com', required: true });
-  const email = h('input', { type: 'email', required: true });
-  const pw = h('input', { type: 'password', required: true });
+  const server = h('input', { value: accounts.at(-1)?.server || 'https://vault.bitwarden.com', required: true, oninput: resetVerification });
+  const email = h('input', { type: 'email', required: true, oninput: resetVerification });
+  const pw = h('input', { type: 'password', required: true, oninput: resetVerification });
   const label = h('input', { placeholder: t('defaultLabel') });
-  const code = h('input', { autocomplete: 'one-time-code' });
-  const codeField = h('label', { hidden: true }, h('span'), code);
+  const code = h('input', { id: 'login-code', autocomplete: 'one-time-code', inputMode: 'numeric' });
+  const codeLabel = h('label', { htmlFor: code.id });
+  const codeLabels = { '2fa': 'authenticatorCode', email: 'emailCode', device: 'deviceCode' };
+  const switchButton = h('button', { type: 'button', className: 'link', onclick: () => runVerification(async () => {
+    showMethod(challenge.methods.find((other) => other !== method));
+    if (method === 'email' && !emailSent) await sendEmail();
+  }) }, t('switchVerificationMethod'));
+  const emailButton = h('button', { type: 'button', className: 'link', onclick: () => runVerification(sendEmail) });
+  const codeField = h('div', { className: 'login-code', hidden: true },
+    h('div', { className: 'inline' }, codeLabel, switchButton, emailButton), code);
   const btn = h('button', { className: 'primary' }, t('logIn'));
-  const err = h('p', { className: 'err' });
-  let need;
+  const cancel = h('button', { type: 'button', onclick: accountsView }, t('cancel'));
+  const err = h('p', { className: 'err', role: 'alert' });
+  let challenge, method, emailSent = false;
+
+  function showMethod(next) {
+    if (method !== next) code.value = '';
+    method = next;
+    codeField.hidden = !method;
+    code.required = Boolean(method);
+    if (!method) return;
+    codeLabel.textContent = t(codeLabels[method]);
+    switchButton.hidden = challenge.methods.length < 2;
+    emailButton.hidden = method !== 'email';
+    emailButton.textContent = t(emailSent ? 'resendEmailCode' : 'sendEmailCode');
+  }
+
+  function resetVerification() {
+    challenge = undefined;
+    emailSent = false;
+    showMethod();
+    err.textContent = '';
+  }
+
+  async function sendEmail() {
+    await challenge.sendEmail();
+    code.value = '';
+    emailSent = true;
+    emailButton.textContent = t('resendEmailCode');
+  }
+
+  function runVerification(action) {
+    if (btn.disabled) return;
+    return run(btn, err, async () => {
+      const controls = [server, email, pw, code, switchButton, emailButton, cancel];
+      for (const control of controls) control.disabled = true;
+      try { await action(); }
+      finally {
+        for (const control of controls) control.disabled = false;
+        if (method) code.focus();
+      }
+    });
+  }
+
   const form = h('form', {
     onsubmit: (e) => {
       e.preventDefault();
-      run(btn, err, async () => {
+      const verification = method && { kind: method, value: code.value.trim() };
+      if (verification && !verification.value) return code.focus();
+      return runVerification(async () => {
         const srv = server.value.trim().replace(/\/+$/, ''), mail = email.value.trim();
         // the same vault again (after a master password or KDF change elsewhere) is logged in again in place
         const old = accounts.find((a) => a.server === srv && a.email.toLowerCase() === mail.toLowerCase());
         if (!st.deviceId) await local.set({ deviceId: (st.deviceId = crypto.randomUUID()) }); // one id per install avoids new-device emails
+        let r;
         try {
-          const r = await bw.login(srv, mail, pw.value, st.deviceId, need && { kind: need, value: code.value.trim() }, old?.twoFactorToken);
-          const fields = { kdf: r.kdf, protectedKey: r.protectedKey, tokens: r.tokens, ...(r.twoFactorToken && { twoFactorToken: r.twoFactorToken }) };
-          const a = old || { id: newId(), server: srv, email: mail, label: label.value.trim() || mail, ...fields };
-          await (old ? update(old, fields) : updateAccounts((list) => [...list, a]));
-          await setKey(a, r.userKey);
-          await syncAccount(a);
-          merge();
-          vaultView();
+          r = await bw.login(srv, mail, pw.value, st.deviceId, verification, old?.twoFactorToken);
         } catch (e) {
-          if (!e.need) throw e;
-          need = e.need;
-          codeField.hidden = false;
-          codeField.firstChild.textContent = errorText(e);
-          code.focus();
+          if (!e.methods) {
+            if (e.messageId === 'unsupportedTwoFactor') resetVerification();
+            throw e;
+          }
+          const retrying = e.methods.includes(method);
+          challenge = e;
+          if (!e.methods.includes('email')) emailSent = false;
+          showMethod(retrying ? method : e.methods[0]);
+          if (method === 'email' && !emailSent) await sendEmail();
+          if (retrying) err.textContent = t('invalidVerificationCode');
+          return;
         }
+        resetVerification();
+        const fields = { kdf: r.kdf, protectedKey: r.protectedKey, tokens: r.tokens, ...(r.twoFactorToken && { twoFactorToken: r.twoFactorToken }) };
+        const a = old || { id: newId(), server: srv, email: mail, label: label.value.trim() || mail, ...fields };
+        await (old ? update(old, fields) : updateAccounts((list) => [...list, a]));
+        await setKey(a, r.userKey);
+        await syncAccount(a);
+        merge();
+        vaultView();
       });
     },
   },
     field(t('server'), server), field(t('email'), email), field(t('masterPassword'), pw), field(t('vaultLabel'), label), codeField,
-    h('div', { className: 'inline' }, btn, accounts.length && h('button', { type: 'button', onclick: accountsView }, t('cancel'))), err);
+    h('div', { className: 'inline' }, btn, accounts.length && cancel), err);
   app.replaceChildren(title(accounts.length ? t('addVault') : brand()), form);
   email.focus();
 }

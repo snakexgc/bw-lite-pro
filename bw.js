@@ -113,29 +113,50 @@ export async function prelogin(server, email) {
 }
 
 const tokens = (j) => ({ access: j.access_token, refresh: j.refresh_token, expires: Date.now() + j.expires_in * 1000 });
+const twoFactorProviders = new Map([['2fa', '0'], ['email', '1']]);
 
-// code: {kind: '2fa' | 'device', value} on the second attempt, after login threw an error with .need set.
+async function sendLoginEmail(server, email, masterPasswordHash, deviceId) {
+  const r = await post(`${urls(server).api}/two-factor/send-email-login`,
+    JSON.stringify({ email, masterPasswordHash, deviceIdentifier: deviceId }),
+    { 'Content-Type': 'application/json', 'Device-Identifier': deviceId });
+  if (!r.ok) throw protocolError('sendEmailCodeFailed', 'Could not send the email verification code');
+}
+
+// code: {kind, value} on the second attempt, using a kind from the challenge's .methods.
 // remember: the twoFactorToken an earlier 2FA login returned, tried before asking for a code.
 export async function login(server, email, password, deviceId, code, remember) {
   const kdf = await prelogin(server, email);
   const mk = await makeMasterKey(password, email, kdf);
+  const masterPasswordHash = await passwordHash(mk, password);
   const body = new URLSearchParams({
-    grant_type: 'password', username: email, password: await passwordHash(mk, password), scope: 'api offline_access',
+    grant_type: 'password', username: email, password: masterPasswordHash, scope: 'api offline_access',
     client_id: 'browser', deviceType: '2', deviceIdentifier: deviceId, deviceName: 'bw lite+',
   });
-  if (code?.kind === '2fa') body.append('twoFactorToken', code.value), body.append('twoFactorProvider', '0'), body.append('twoFactorRemember', '1');
-  else if (remember) body.append('twoFactorToken', remember), body.append('twoFactorProvider', '5'); // 5 = remember; a stale one gets the 2FA prompt again
+  const provider = twoFactorProviders.get(code?.kind);
+  if (provider) {
+    body.set('twoFactorToken', code.value);
+    body.set('twoFactorProvider', provider);
+    body.set('twoFactorRemember', '1');
+  } else if (remember) {
+    body.set('twoFactorToken', remember);
+    body.set('twoFactorProvider', '5');
+  }
   if (code?.kind === 'device') body.append('newDeviceOtp', code.value);
   const authEmail = btoa(email).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const r = await post(`${urls(server).identity}/connect/token`, body, { 'Content-Type': 'application/x-www-form-urlencoded', 'Auth-Email': authEmail });
   const j = r.json;
   if (!r.ok) {
-    const providers = j.TwoFactorProviders2 || j.twoFactorProviders2;
-    if (providers) {
-      if (!('0' in providers)) throw protocolError('unsupportedTwoFactor', 'Only authenticator-app 2FA is supported');
-      throw Object.assign(protocolError('authenticatorCode', 'Authenticator code'), { need: '2fa' });
+    const details = j.TwoFactorProviders2 ?? j.twoFactorProviders2;
+    const providers = j.TwoFactorProviders ?? j.twoFactorProviders;
+    if (details || Array.isArray(providers)) {
+      const ids = details ? Object.keys(details) : providers.map(String);
+      const methods = [...twoFactorProviders].filter(([, id]) => ids.includes(id)).map(([method]) => method);
+      if (!methods.length) throw protocolError('unsupportedTwoFactor', 'Use an authenticator app or email for two-step login');
+      const challenge = Object.assign(new Error('Two-step login required'), { methods });
+      if (methods.includes('email')) challenge.sendEmail = () => sendLoginEmail(server, email, masterPasswordHash, deviceId);
+      throw challenge;
     }
-    if (/new device/i.test(JSON.stringify(j))) throw Object.assign(protocolError('deviceCode', 'Code emailed to you'), { need: 'device' });
+    if (/new device/i.test(JSON.stringify(j))) throw Object.assign(new Error('New device verification required'), { methods: ['device'] });
     const detail = j.ErrorModel?.Message || j.errorModel?.message || j.message || j.error_description;
     if (detail) throw new Error(detail);
     throw protocolError('loginFailed', `Login failed (${r.status})`, r.status);

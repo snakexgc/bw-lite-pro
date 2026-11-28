@@ -29,6 +29,53 @@ assert.equal(new TextDecoder().decode(await bw.decrypt(await bw.encrypt('héllo'
 await assert.rejects(bw.decrypt(await bw.encrypt('x', k), crypto.getRandomValues(new Uint8Array(64))), /MAC mismatch/);
 const jwt = `x.${Buffer.from(JSON.stringify({ sub: 'user' })).toString('base64url')}.x`;
 const oldFetch = globalThis.fetch;
+{
+  const server = 'https://vault.example';
+  const email = 'login@example.test';
+  const deviceId = 'test-device';
+  const kdf = { kdf: 0, kdfIterations: 1 };
+  const requests = [];
+  let challenge = { TwoFactorProviders2: { '0': null, '1': { Email: 'l***@example.test' }, '7': {} } };
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, ...options });
+    if (url.endsWith('/accounts/prelogin')) return Response.json(kdf);
+    if (url.endsWith('/two-factor/send-email-login')) return new Response(null, { status: 204 });
+    return Response.json(challenge, { status: 400 });
+  };
+  const login = (code, remember) => bw.login(server, email, PASSWORD, deviceId, code, remember);
+  try {
+    const required = await login(undefined, 'old-token').catch(e => e);
+    assert.deepEqual(required.methods, ['2fa', 'email'], 'only supported two-step login methods are offered');
+    assert.equal(requests.at(-1).body.get('twoFactorProvider'), '5', 'try the remembered token first');
+    assert.equal(requests.at(-1).body.get('twoFactorToken'), 'old-token');
+    assert.equal(requests.length, 2, 'opening the authenticator prompt sends no email');
+    const hash = requests.at(-1).body.get('password');
+    await required.sendEmail();
+    const sent = requests.at(-1);
+    assert.equal(sent.url, `${server}/api/two-factor/send-email-login`);
+    assert.equal(sent.headers['Device-Identifier'], deviceId);
+    assert.deepEqual(JSON.parse(sent.body), { email, masterPasswordHash: hash, deviceIdentifier: deviceId });
+
+    for (const [kind, provider] of [['2fa', '0'], ['email', '1']]) {
+      await assert.rejects(login({ kind, value: '012345' }, 'old-token'));
+      assert.equal(requests.at(-1).body.get('twoFactorProvider'), provider);
+      assert.equal(requests.at(-1).body.get('twoFactorToken'), '012345');
+    }
+    challenge = { twoFactorProviders2: { '1': {} } };
+    await assert.rejects(login(), e => e.methods?.join() === 'email', 'offer email for accounts that only have email verification');
+    challenge = { TwoFactorProviders: [0, '1', 7] };
+    await assert.rejects(login(), e => e.methods?.join() === '2fa,email', 'accept a provider list from older servers');
+    challenge = { TwoFactorProviders2: { '7': {} } };
+    await assert.rejects(login(), e => e.messageId === 'unsupportedTwoFactor', 'passkey-only accounts have no supported method');
+    challenge = { error_description: 'New device verification required' };
+    await assert.rejects(login(), e => e.methods?.join() === 'device' && !e.sendEmail);
+    await assert.rejects(login({ kind: 'device', value: '012345' }));
+    assert.equal(requests.at(-1).body.get('newDeviceOtp'), '012345');
+    assert.equal(requests.at(-1).body.has('twoFactorProvider'), false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+}
 let savedBody;
 globalThis.fetch = async (_url, options) => (savedBody = JSON.parse(options.body), { ok: true, text: async () => JSON.stringify({ id: 'saved' }) });
 const rawUnknown = { id: 'raw', revisionDate: '1', type: 1, data: { opaque: 'keep' }, login: {} };

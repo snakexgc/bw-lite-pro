@@ -39,7 +39,7 @@ The unpacked extension keeps the ID `edggmjogcnhnppgfidekhhdjpdjcpdmk` across re
 
 Your master password never leaves the popup. The vault key and the decrypted list live in the browser's memory-only session storage and are gone when you lock or quit the browser. Never lock keeps the key on disk instead, exactly like Bitwarden's own Never timeout. Cached vault contents on disk are encrypted. Account metadata and login tokens are stored in the browser profile. Unattended filling requires an explicitly saved HTTPS origin, a same-origin form destination and an entry eligible for filling without a master-password re-prompt. This code hasn't had an independent security review. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-Secure notes, cards and identities aren't supported and stay hidden. Two-step login works with authenticator apps and Bitwarden's emailed new device codes.
+Secure notes, cards and identities aren't supported and stay hidden. Vault login supports authenticator apps and email codes for two-step login. You can switch methods when your account has both enabled. Bitwarden's emailed new device codes are also supported.
 
 ## Development
 

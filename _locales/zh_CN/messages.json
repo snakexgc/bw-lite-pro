@@ -538,6 +538,24 @@
   "authenticatorCode": {
     "message": "身份验证器验证码"
   },
+  "emailCode": {
+    "message": "邮箱验证码"
+  },
+  "switchVerificationMethod": {
+    "message": "切换方式"
+  },
+  "sendEmailCode": {
+    "message": "发送验证码"
+  },
+  "resendEmailCode": {
+    "message": "重发验证码"
+  },
+  "sendEmailCodeFailed": {
+    "message": "验证码发送失败，请重试"
+  },
+  "invalidVerificationCode": {
+    "message": "验证码不正确"
+  },
   "deviceCode": {
     "message": "发送到你邮箱的验证码"
   },
@@ -572,7 +590,7 @@
     "message": "无法连接服务器（预登录失败）"
   },
   "unsupportedTwoFactor": {
-    "message": "仅支持使用身份验证器应用进行两步登录"
+    "message": "请使用身份验证器或邮箱完成两步登录"
   },
   "loginFailed": {
     "message": "登录失败（$STATUS$）",

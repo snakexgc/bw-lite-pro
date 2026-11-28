@@ -4,9 +4,13 @@ import { chromium } from 'playwright';
 
 const extension = fileURLToPath(new URL('../', import.meta.url));
 const english = { lang: 'en', login: 'Log in', save: 'Save', vaults: 'Vaults (2)',
+  server: 'Server', email: 'Email', password: 'Master password', authenticatorCode: 'Authenticator code',
+  emailCode: 'Email code', switchMethod: 'Switch method', resendCode: 'Resend code',
   summary: '2 logins matching “$1”', description: 'Minimal unofficial', command: 'Fill the top login for this site' };
 const cases = [
   { browser: 'zh-CN', lang: 'zh-CN', login: '登录', save: '保存', vaults: '密码库 (2)',
+    server: '服务器', email: '邮箱', password: '主密码', authenticatorCode: '身份验证器验证码',
+    emailCode: '邮箱验证码', switchMethod: '切换方式', resendCode: '重发验证码',
     summary: '匹配“$1”：2 项', description: '轻量级非官方', command: '填充此网站的首选登录项' },
   { browser: 'en-US', ...english },
   { browser: 'fr', ...english },
@@ -22,6 +26,53 @@ async function checkWidth(page) {
     }).map(button => button.textContent),
   }));
   assert.deepEqual(dimensions, { viewport: 380, content: 380, overflowingButtons: [] });
+}
+
+async function checkVerification(page, locale) {
+  const server = 'https://vault.example.test';
+  let logins = 0, emails = 0;
+  await page.route(`${server}/identity/accounts/prelogin`, route => route.fulfill({ json: { kdf: 0, kdfIterations: 1 } }));
+  await page.route(`${server}/identity/connect/token`, route => {
+    logins++;
+    return route.fulfill({ status: 400, json: { TwoFactorProviders2: { '0': null, '1': {}, '7': {} } } });
+  });
+  await page.route(`${server}/api/two-factor/send-email-login`, route => {
+    emails++;
+    return route.fulfill({ status: 204 });
+  });
+  await page.getByLabel(locale.server, { exact: true }).fill(server);
+  await page.getByLabel(locale.email, { exact: true }).fill('test@example.test');
+  await page.getByLabel(locale.password, { exact: true }).fill('test password');
+  await page.getByRole('button', { name: locale.login, exact: true }).click();
+  const switchMethod = page.getByRole('button', { name: locale.switchMethod, exact: true });
+  const resend = page.getByRole('button', { name: locale.resendCode, exact: true });
+  const authenticator = page.getByLabel(locale.authenticatorCode, { exact: true });
+  const emailCode = page.getByLabel(locale.emailCode, { exact: true });
+  const checkButtonPosition = async () => {
+    const label = await page.locator('label[for="login-code"]').boundingBox();
+    const button = await switchMethod.boundingBox();
+    assert.ok(button.x >= label.x + label.width && button.x - label.x - label.width <= 12);
+    return button.x;
+  };
+  await authenticator.fill('012345');
+  const authenticatorPosition = await checkButtonPosition();
+  assert.equal(emails, 0);
+  await switchMethod.click();
+  await resend.waitFor();
+  assert.equal(await emailCode.inputValue(), '', 'switching methods clears the previous code');
+  assert.ok(await checkButtonPosition() < authenticatorPosition, 'the button follows the width of the current label');
+  await checkWidth(page);
+  assert.equal(emails, 1);
+  await switchMethod.click();
+  await authenticator.waitFor();
+  await switchMethod.click();
+  await resend.waitFor();
+  assert.equal(emails, 1, 'the sent code remains valid when switching back');
+  assert.equal(logins, 1, 'the switch never submits the form');
+  await page.getByLabel(locale.email, { exact: true }).fill('different@example.test');
+  await switchMethod.waitFor({ state: 'hidden' });
+  await emailCode.waitFor({ state: 'hidden' });
+  assert.equal(await emailCode.inputValue(), '', 'changing credentials clears the previous challenge');
 }
 
 for (const locale of cases) {
@@ -44,6 +95,7 @@ for (const locale of cases) {
     assert.equal(await page.locator('h1 .brand').innerText(), manifest.name);
     assert.ok(manifest.description.startsWith(locale.description));
     assert.equal(manifest.commands.autofill.description, locale.command);
+    await checkVerification(page, locale);
 
     await page.evaluate(async () => {
       const accounts = ['one', 'two'].map(id => ({

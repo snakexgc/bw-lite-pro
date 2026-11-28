@@ -17,6 +17,9 @@ button:disabled { opacity: .4; cursor: default; }
 button.link { border: 0; padding: 8px 0; background: none; color: var(--muted); text-decoration: underline; }
 button.link:hover { background: none; color: var(--fg); }
 header, .inline { display: flex; gap: 6px; align-items: center; }
+.login-code { display: grid; gap: 4px; font-size: 11px; }
+.login-code .inline { flex-wrap: wrap; }
+.login-code button { padding-block: 2px; }
 header { margin-bottom: 8px; align-items: stretch; }
 header input { flex: 1; }
 .row { display: flex; gap: 8px; align-items: center; padding: 5px 0; }

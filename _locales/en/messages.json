@@ -538,6 +538,24 @@
   "authenticatorCode": {
     "message": "Authenticator code"
   },
+  "emailCode": {
+    "message": "Email code"
+  },
+  "switchVerificationMethod": {
+    "message": "Switch method"
+  },
+  "sendEmailCode": {
+    "message": "Send code"
+  },
+  "resendEmailCode": {
+    "message": "Resend code"
+  },
+  "sendEmailCodeFailed": {
+    "message": "Could not send the verification code. Try again."
+  },
+  "invalidVerificationCode": {
+    "message": "Invalid verification code"
+  },
   "deviceCode": {
     "message": "Code emailed to you"
   },
@@ -572,7 +590,7 @@
     "message": "Could not reach the server (prelogin failed)"
   },
   "unsupportedTwoFactor": {
-    "message": "Only authenticator-app 2FA is supported"
+    "message": "Use an authenticator app or email for two-step login"
   },
   "loginFailed": {
     "message": "Login failed ($STATUS$)",
