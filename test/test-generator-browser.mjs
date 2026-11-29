@@ -310,8 +310,8 @@ try {
       window.lastCopied = value;
     };
   });
-  assert.deepEqual(await nav(popup).getByRole('button').allTextContents(), ['Vault', 'Generator'],
-    'the bottom navigation has one destination for the vault and one for the generator');
+  assert.deepEqual(await nav(popup).getByRole('button').allTextContents(), ['Vault', 'Generator', 'Send'],
+    'the bottom navigation exposes the vault, generator and Send');
   assert.equal(await button(nav(popup), 'Vault').getAttribute('aria-current'), 'page');
   const cardBox = await popup.getByText('fixture-member', { exact: true }).boundingBox();
   const navBox = await nav(popup).boundingBox();

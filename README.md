@@ -13,6 +13,8 @@ Open **Vault** to see suggestions for the site you’re on. If the account you w
 
 Open **Generator** to create a password, passphrase or username. Its history keeps the last 50 generated values and shows each result’s copy status.
 
+Open **Send** to share encrypted text or a file, copy its link, and manage access. [Using Send](docs/send.md)
+
 [Vaults, passkeys and one-time codes](docs/vaults.md) · [Filling and saving logins](docs/autofill.md) · [Generator options and history](docs/generator.md)
 
 ## Install

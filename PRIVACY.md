@@ -8,6 +8,8 @@ Your vault key and the decrypted list are kept in the browser's memory-only sess
 
 The generator runs locally. This browser profile stores the last 50 generated passwords, passphrases and usernames, including email aliases. The extension records each result’s copy status as copied, not copied or unknown. The history is encrypted with the key of the first unlocked vault in your priority order. Clearing the history or removing that vault deletes its local history. The email address, domain and website you enter as generator settings stay in popup memory. Generated aliases can include those details.
 
+Send encrypts the share name, text, file name, file contents and private notes in the extension. Your selected vault server receives encrypted data, a vault-encrypted copy of the Send key, and the access settings needed to enforce the link's restrictions. The server may direct file uploads to its storage provider. The recipient's decryption key is in the link fragment. Copying the link places that key on your clipboard.
+
 The extension has no analytics, tracking, advertising, or telemetry. The developer does not collect, sell, or share user data from the extension.
 
 The extension checks the current page for login fields. On a saved HTTPS origin it can automatically fill one matching login from an unlocked vault. You can disable automatic filling in Vaults or pick a login manually. Submitting a login, registration or password change can produce a save offer. The extension also handles passkey requests from that site.

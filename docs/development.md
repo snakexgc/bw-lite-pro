@@ -28,7 +28,7 @@ npx playwright install chromium
 node test/test.mjs --integration --browser
 ```
 
-This exercises embedded login forms, split registration, protected updates and the credentials saved in Vaultwarden. The form, language, vault list and generator browser suites also run independently with the same Playwright installation.
+This exercises embedded login forms, split registration, protected updates and the credentials saved in Vaultwarden. Send tests cover creation and editing, the file picker window, switching vaults, and a recipient decrypting the shared text or file from its link. The form, language, vault list and generator browser suites also run independently with the same Playwright installation.
 
 ```sh
 node test/test-forms-browser.mjs

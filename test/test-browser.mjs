@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { sendBrowserChecks } from './test-send-browser.mjs';
 
 const fixtureUser = 'fixture-user@example.test';
 
@@ -35,7 +36,7 @@ async function checkEmbeddedLogin(context, worker, loginOrigin, loginForm) {
   }
 }
 
-export async function browserChecks({ server, email, masterPassword, readVault, requireReprompt }) {
+export async function browserChecks({ server, email, secondEmail, masterPassword, readVault, requireReprompt }) {
   const extension = fileURLToPath(new URL('../', import.meta.url));
   const context = await chromium.launchPersistentContext('', {
     channel: 'chromium', headless: true, locale: 'en-US',
@@ -172,6 +173,10 @@ export async function browserChecks({ server, email, masterPassword, readVault, 
     assert.equal((await saved())[0].password, 'verified-password');
     assert.equal((await readVault()).find(i => i.id === forumEntry.id).password, 'forum-password');
     console.log('unpacked extension: registration, sibling-site isolation, change and protected update verified against Vaultwarden');
+    const sendPopup = await context.newPage();
+    await sendPopup.goto(new URL('popup.html', worker.url()).href);
+    await sendPopup.locator('#search').waitFor();
+    await sendBrowserChecks(sendPopup, { secondEmail, masterPassword });
   } finally {
     await context.close();
   }

@@ -82,12 +82,23 @@ export async function decrypt(s, key) {
 }
 const decStr = async (s, key) => (s ? td.decode(await decrypt(s, key)) : '');
 
-export async function encrypt(data, key) {
+async function encryptParts(data, key) {
   if (typeof data === 'string') data = te.encode(data);
   const iv = crypto.getRandomValues(new Uint8Array(16));
   const [aes, hmacKey] = await cryptoKeys(key);
   const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-CBC', iv }, aes, data));
-  return `2.${b64(iv)}|${b64(ct)}|${b64(await subtle.sign('HMAC', hmacKey, concat(iv, ct)))}`;
+  return { iv, ct, mac: await subtle.sign('HMAC', hmacKey, concat(iv, ct)) };
+}
+
+export async function encrypt(data, key) {
+  const { iv, ct, mac } = await encryptParts(data, key);
+  return `2.${b64(iv)}|${b64(ct)}|${b64(mac)}`;
+}
+
+// Bitwarden's binary EncArrayBuffer stores the MAC before the ciphertext.
+export async function encryptFile(data, key) {
+  const { iv, ct, mac } = await encryptParts(data, key);
+  return new Blob([Uint8Array.of(2), iv, mac, ct], { type: 'application/octet-stream' });
 }
 
 async function rsaDecrypt(s, pkcs8) {
@@ -184,13 +195,17 @@ export async function refresh(server, refreshToken) {
   return { ...tokens(r.json), refresh: r.json.refresh_token || refreshToken };
 }
 
-// s: {server, tokens, onTokens(tokens)}; refreshes the access token when it is about to expire.
+// s: {server, tokens, onTokens(tokens)}. An access-only session cannot refresh.
 export async function api(s, path, method = 'GET', body, authorize) {
-  if (Date.now() > s.tokens.expires - 60e3) await s.onTokens?.((s.tokens = await refresh(s.server, s.tokens.refresh)));
+  if (s.tokens.refresh && Date.now() > s.tokens.expires - 60e3) {
+    s.tokens = await refresh(s.server, s.tokens.refresh);
+    await s.onTokens?.(s.tokens);
+  }
   if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+  const multipart = body instanceof FormData;
   const r = await fetch(urls(s.server).api + path, {
-    method, body: body && JSON.stringify(body),
-    headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && { 'Content-Type': 'application/json' }) },
+    method, body: multipart ? body : body && JSON.stringify(body),
+    headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && !multipart && { 'Content-Type': 'application/json' }) },
   });
   if (!r.ok) {
     const detail = (await r.text()).slice(0, 200);

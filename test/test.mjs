@@ -1044,6 +1044,7 @@ assert.match(inpageSource, /addEventListener\('click', async \(e\) => \{[^}]*ele
 
 await import('./test-capture.mjs');
 await import('./test-generator.mjs');
+await import('./test-send.mjs');
 if (!process.argv.includes('--integration')) process.exit(0);
 
 // Registration is not part of the extension; done here with the same primitives.
@@ -1079,6 +1080,7 @@ await assert.rejects(bw.unlock('nope', email, r.kdf, r.protectedKey), /Wrong mas
 const s = { server: SERVER, tokens: r.tokens };
 const me = (await bw.api(s, '/sync')).profile.id;
 console.log('pbkdf2 login + unlock ok');
+await (await import('./test-send-integration.mjs')).sendIntegrationChecks({ session: s, userKey: r.userKey });
 
 // Create, then edit a personal login
 await bw.saveCipher(s, r.userKey, null, { name: 'Example', username: 'ben', password: 'pw1', totp: 'JBSWY3DPEHPK3PXP', notes: 'n', uris: ['https://example.com'] });
@@ -1169,7 +1171,7 @@ assert.deepEqual((await bw.login(SERVER, email2, PASSWORD, deviceId)).userKey, r
 console.log('argon2id login ok');
 if (process.argv.includes('--browser')) {
   const { browserChecks } = await import('./test-browser.mjs');
-  await browserChecks({ server: SERVER, email, masterPassword: PASSWORD,
+  await browserChecks({ server: SERVER, email, secondEmail: email2, masterPassword: PASSWORD,
     requireReprompt: item => bw.api(s, `/ciphers/${item.id}`, 'PUT', { ...item.raw, reprompt: 1, encryptedFor: me }),
     readVault: async () => bw.decryptVault(await bw.api(s, '/sync'), r.userKey) });
   await import('./test-locales-browser.mjs');

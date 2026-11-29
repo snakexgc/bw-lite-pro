@@ -17,6 +17,7 @@ main[data-main-tab] > :not(.main-scroll) { flex: none; }
 .main-nav button::before { content: ''; width: 16px; height: 16px; background: currentColor; mask: var(--nav-icon) center / contain no-repeat; }
 .main-nav .nav-vault { --nav-icon: url('icons/vault.svg'); }
 .main-nav .nav-generator { --nav-icon: url('icons/generator.svg'); }
+.main-nav .nav-send { --nav-icon: url('icons/send.svg'); }
 .main-nav button[aria-current=page] { color: var(--fg); font-weight: 700; }
 .main-nav button:hover:not(:disabled), .main-nav button:focus-visible { background-color: color-mix(in srgb, var(--muted) 16%, var(--bg)); color: var(--fg); }
 .main-nav button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }

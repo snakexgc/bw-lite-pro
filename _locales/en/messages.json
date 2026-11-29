@@ -1,4 +1,190 @@
 {
+  "navSend": {
+    "message": "Send"
+  },
+  "sendRefresh": {
+    "message": "Refresh"
+  },
+  "sendUnreadable": {
+    "message": "Could not decrypt some Sends ($COUNT$).",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendNewText": {
+    "message": "New text"
+  },
+  "sendNewFile": {
+    "message": "New file"
+  },
+  "sendNewTextTitle": {
+    "message": "New text Send"
+  },
+  "sendNewFileTitle": {
+    "message": "New file Send"
+  },
+  "sendEdit": {
+    "message": "Edit Send"
+  },
+  "sendView": {
+    "message": "View Send"
+  },
+  "sendCreate": {
+    "message": "Create Send"
+  },
+  "sendCreated": {
+    "message": "Send created"
+  },
+  "sendSaved": {
+    "message": "Send saved."
+  },
+  "sendDeleted": {
+    "message": "Send deleted."
+  },
+  "sendLoading": {
+    "message": "Loading Sends…"
+  },
+  "sendSearch": {
+    "message": "Search Sends"
+  },
+  "sendEmpty": {
+    "message": "Share text or a file with an encrypted link."
+  },
+  "sendNoResults": {
+    "message": "No matching Sends."
+  },
+  "sendText": {
+    "message": "Text"
+  },
+  "sendFile": {
+    "message": "File"
+  },
+  "sendCopyLink": {
+    "message": "Copy link"
+  },
+  "sendLinkCopied": {
+    "message": "Link copied."
+  },
+  "sendHideText": {
+    "message": "Hide text until the recipient reveals it"
+  },
+  "sendOptions": {
+    "message": "Options"
+  },
+  "sendExpiration": {
+    "message": "Access expires"
+  },
+  "sendDeletion": {
+    "message": "Deletion date"
+  },
+  "sendLimit": {
+    "message": "Maximum access count"
+  },
+  "sendUnlimited": {
+    "message": "Unlimited"
+  },
+  "sendAccessPassword": {
+    "message": "Access password"
+  },
+  "sendKeepPassword": {
+    "message": "Leave blank to keep the password"
+  },
+  "sendPrivateNotes": {
+    "message": "Private notes"
+  },
+  "sendHideEmail": {
+    "message": "Hide my email address"
+  },
+  "sendDisable": {
+    "message": "Disable this Send"
+  },
+  "sendDisabled": {
+    "message": "Disabled"
+  },
+  "sendExpired": {
+    "message": "Expired"
+  },
+  "sendLimitReached": {
+    "message": "Access limit reached"
+  },
+  "sendPasswordProtected": {
+    "message": "Password protected"
+  },
+  "sendAccessCount": {
+    "message": "Accesses: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendAccessLimitCount": {
+    "message": "Accesses: $COUNT$ / $LIMIT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "limit": {
+        "content": "$2"
+      }
+    }
+  },
+  "sendDeletesOn": {
+    "message": "Deletes $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendRemovePassword": {
+    "message": "Remove password"
+  },
+  "sendConfirmRemovePassword": {
+    "message": "Remove the access password from “$NAME$”?",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendConfirmDelete": {
+    "message": "Permanently delete “$NAME$”?",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendUploading": {
+    "message": "Encrypting and uploading file…"
+  },
+  "sendSaving": {
+    "message": "Saving…"
+  },
+  "sendInvalidData": {
+    "message": "Check the Send name, content and sharing options."
+  },
+  "sendFileTooLarge": {
+    "message": "Files must be 500 MiB or smaller."
+  },
+  "sendInvalidResponse": {
+    "message": "The server returned an invalid Send."
+  },
+  "sendUnsupportedAuth": {
+    "message": "Manage this Send’s access settings in the web vault."
+  },
+  "sendUploadFailed": {
+    "message": "The encrypted file could not be uploaded."
+  },
+  "sendCleanupFailed": {
+    "message": "Upload failed and the incomplete Send could not be removed. Refresh the Send list to check it."
+  },
+  "sendChanged": {
+    "message": "This Send changed. Refresh the list before editing it."
+  },
   "interfaceLanguage": {
     "message": "en"
   },

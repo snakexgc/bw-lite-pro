@@ -1,4 +1,190 @@
 {
+  "navSend": {
+    "message": "Send"
+  },
+  "sendRefresh": {
+    "message": "刷新"
+  },
+  "sendUnreadable": {
+    "message": "有 $COUNT$ 个 Send 无法解密。",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendNewText": {
+    "message": "新建文本"
+  },
+  "sendNewFile": {
+    "message": "新建文件"
+  },
+  "sendNewTextTitle": {
+    "message": "新建文本 Send"
+  },
+  "sendNewFileTitle": {
+    "message": "新建文件 Send"
+  },
+  "sendEdit": {
+    "message": "编辑 Send"
+  },
+  "sendView": {
+    "message": "查看 Send"
+  },
+  "sendCreate": {
+    "message": "创建 Send"
+  },
+  "sendCreated": {
+    "message": "Send 已创建"
+  },
+  "sendSaved": {
+    "message": "Send 已保存。"
+  },
+  "sendDeleted": {
+    "message": "Send 已删除。"
+  },
+  "sendLoading": {
+    "message": "正在加载 Send…"
+  },
+  "sendSearch": {
+    "message": "搜索 Send"
+  },
+  "sendEmpty": {
+    "message": "创建加密链接，分享文本或文件。"
+  },
+  "sendNoResults": {
+    "message": "没有匹配的 Send。"
+  },
+  "sendText": {
+    "message": "文本"
+  },
+  "sendFile": {
+    "message": "文件"
+  },
+  "sendCopyLink": {
+    "message": "复制链接"
+  },
+  "sendLinkCopied": {
+    "message": "链接已复制。"
+  },
+  "sendHideText": {
+    "message": "接收者点击后显示文本"
+  },
+  "sendOptions": {
+    "message": "分享选项"
+  },
+  "sendExpiration": {
+    "message": "访问截止时间"
+  },
+  "sendDeletion": {
+    "message": "自动删除时间"
+  },
+  "sendLimit": {
+    "message": "最多访问次数"
+  },
+  "sendUnlimited": {
+    "message": "不限"
+  },
+  "sendAccessPassword": {
+    "message": "访问密码"
+  },
+  "sendKeepPassword": {
+    "message": "留空以保留原密码"
+  },
+  "sendPrivateNotes": {
+    "message": "私人备注"
+  },
+  "sendHideEmail": {
+    "message": "隐藏我的邮箱地址"
+  },
+  "sendDisable": {
+    "message": "停用此 Send"
+  },
+  "sendDisabled": {
+    "message": "已停用"
+  },
+  "sendExpired": {
+    "message": "已到期"
+  },
+  "sendLimitReached": {
+    "message": "已达访问上限"
+  },
+  "sendPasswordProtected": {
+    "message": "密码保护"
+  },
+  "sendAccessCount": {
+    "message": "已访问 $COUNT$ 次",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendAccessLimitCount": {
+    "message": "已访问 $COUNT$ / $LIMIT$ 次",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      },
+      "limit": {
+        "content": "$2"
+      }
+    }
+  },
+  "sendDeletesOn": {
+    "message": "$DATE$ 自动删除",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendRemovePassword": {
+    "message": "移除密码"
+  },
+  "sendConfirmRemovePassword": {
+    "message": "移除“$NAME$”的访问密码？",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendConfirmDelete": {
+    "message": "永久删除“$NAME$”？",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendUploading": {
+    "message": "正在加密并上传文件…"
+  },
+  "sendSaving": {
+    "message": "正在保存…"
+  },
+  "sendInvalidData": {
+    "message": "请检查 Send 名称、内容和分享选项。"
+  },
+  "sendFileTooLarge": {
+    "message": "文件大小不能超过 500 MiB。"
+  },
+  "sendInvalidResponse": {
+    "message": "服务器返回了无效的 Send 数据。"
+  },
+  "sendUnsupportedAuth": {
+    "message": "请在网页密码库中管理此 Send 的访问权限。"
+  },
+  "sendUploadFailed": {
+    "message": "加密文件上传失败。"
+  },
+  "sendCleanupFailed": {
+    "message": "上传失败，且未能移除未完成的 Send。请刷新 Send 列表查看。"
+  },
+  "sendChanged": {
+    "message": "此 Send 已被修改。请刷新列表后再编辑。"
+  },
   "interfaceLanguage": {
     "message": "zh-CN"
   },

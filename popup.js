@@ -18,10 +18,12 @@ let st, accounts = [], keys = Object.create(null), lists = Object.create(null), 
 // Opened by background.js for a page: #pk=<key> a passkey request or #save=<key>
 // an extension-owned save confirmation window. pk / sv are hand-offs from session storage.
 const [mode, modeKey] = location.hash.slice(1).split('=');
+let fileSendRequest = !mode && location.search && new URLSearchParams(location.search).get('sendFile');
 let pk, sv, tabSites = [];
 let saveCancelled = false;
 let saveTimer;
 let generatorState;
+let sendAccountId;
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -198,11 +200,12 @@ async function start() {
   // The save offer is a tiny extension-owned window. It must never fall
   // through to the full login/unlock/vault views when its account closed.
   if (mode === 'save' && (!accounts.length || !unlocked().length)) return closeSave();
+  if (fileSendRequest) history.replaceState(null, '', chrome.runtime.getURL('popup.html'));
   if (!accounts.length) return loginView();
   if (!unlocked().length) return unlockView();
   const problems = await loadVaults(s);
   await loadEquiv();
-  vaultView();
+  openUnlockedView();
   if (problems) status(problems);
   if (!mode) refreshStale();
 }
@@ -453,7 +456,7 @@ function loginView() {
         await setKey(a, r.userKey);
         await syncAccount(a);
         merge();
-        vaultView();
+        openUnlockedView();
       });
     },
   },
@@ -478,7 +481,7 @@ function unlockView() {
           bw.unlock(pw.value, a.email, a.kdf, a.protectedKey).then((k) => setKey(a, k)).then(() => true, (e) => e)));
         if (!opened.includes(true)) throw new Error([...new Set(opened.map((e) => errorText(e)))].join('\n'));
         const problems = await loadVaults();
-        vaultView();
+        openUnlockedView();
         if (problems) status(problems);
         refreshStale();
       });
@@ -737,7 +740,8 @@ function showMainTab(active, actions, ...nodes) {
     },
   }, label);
   const nav = h('nav', { className: 'main-nav', ariaLabel: t('navMain') },
-    button('vault', t('navVault'), vaultView), button('generator', t('navGenerator'), generatorView));
+    button('vault', t('navVault'), vaultView), button('generator', t('navGenerator'), generatorView),
+    button('send', t('navSend'), sendView));
   showView(bar, ...nodes, nav);
   app.dataset.mainTab = active;
 }
@@ -781,6 +785,61 @@ async function generatorView() {
     }));
   } catch (e) {
     panel.replaceChildren(h('p', { className: 'err', role: 'alert' }, errorText(e)));
+  }
+}
+
+function openUnlockedView() {
+  const id = fileSendRequest;
+  fileSendRequest = null;
+  if (id && keys[id]) return sendView(id, 'file');
+  vaultView();
+}
+
+async function sendView(accountId = sendAccountId, initialType) {
+  const available = unlocked();
+  const account = available.find(a => a.id === accountId) || available[0];
+  if (mode || !account) return;
+  sendAccountId = account.id;
+  const { id, server, protectedKey } = account;
+  const key = keys[id], keySlot = `${id}:key`;
+  const panel = h('div', { className: 'main-scroll' });
+  showMainTab('send', [], panel);
+
+  const current = () => keys[id] === key && acct(id)?.server === server && acct(id)?.protectedKey === protectedKey;
+  const authorize = async () => {
+    const [stored, open] = await Promise.all([local.get('accounts'), session.get(keySlot)]);
+    return current() && open[keySlot] === bw.b64(key) &&
+      stored.accounts?.some(a => a.id === id && a.server === server && a.protectedKey === protectedKey);
+  };
+  try {
+    const [api, { createSendView }] = await Promise.all([import('./send.js'), import('./send-view.js')]);
+    if (!panel.isConnected || !current()) return;
+    const link = item => {
+      if (!panel.isConnected || !current()) throw new Error(t('vaultClosedDuringSave'));
+      return api.sendLink(server, item);
+    };
+    const toolbar = chrome.extension.getViews({ type: 'popup' }).includes(window);
+    panel.append(createSendView({
+      h, accountId: id, accounts: available.map(({ id, label }) => ({ id, label })),
+      onSelectAccount: sendView, initialType,
+      openFileWindow: toolbar ? () => {
+        const url = new URL(chrome.runtime.getURL('popup.html'));
+        url.searchParams.set('sendFile', id);
+        // Keep the file picker and upload alive when the toolbar popup loses focus.
+        if (!chrome.windows?.create) return chrome.tabs.create({ url: url.href });
+        return chrome.windows.create({ url: url.href, type: 'popup', width: 400, height: 640 });
+      } : undefined,
+      operations: {
+        list: () => api.listSends(sess(account), key, authorize),
+        create: draft => api.saveSend(sess(account), key, draft, null, authorize),
+        update: (item, draft) => api.saveSend(sess(account), key, draft, item, authorize),
+        remove: item => api.deleteSend(sess(account), item.id, authorize),
+        removePassword: item => api.removeSendPassword(sess(account), key, item, authorize),
+        link,
+      },
+    }));
+  } catch (error) {
+    if (panel.isConnected) panel.replaceChildren(h('p', { className: 'err', role: 'alert' }, errorText(error)));
   }
 }
 
