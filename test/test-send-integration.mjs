@@ -1,7 +1,7 @@
 // Called by test.mjs --integration with its disposable Vaultwarden account.
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync } from 'node:crypto';
-import { listSends, saveSend, deleteSend, removeSendPassword, sendLink } from '../send.js';
+import { listSends, getSend, createSend, copyTextSend, deleteSend, sendLink } from '../send.js';
 
 // The recipient has only the public link and an optional password. Use Node's
 // crypto independently of the extension to verify the on-the-wire format.
@@ -59,9 +59,9 @@ export async function sendIntegrationChecks({ session, userKey }) {
   const textDraft = { type: 'text', name: 'Send 文本', text: 'initial text', notes: 'sender-only note',
     deletionDate, maxAccessCount: 2, hidden: true, hideEmail: true };
   const password = 'temporary recipient password';
-  const text = await saveSend(session, userKey, { ...textDraft, password });
-  const reader = recipient(sendLink(session.server, text));
-  const saved = (await items()).find(item => item.id === text.id);
+  const text = await createSend(session, userKey, { ...textDraft, password });
+  const reader = recipient(await sendLink(session.server, text, userKey));
+  const saved = await getSend(session, userKey, (await items()).find(item => item.id === text.id));
   assert.equal(saved.text, textDraft.text);
   assert.equal(saved.notes, textDraft.notes);
   assert.equal(saved.hasPassword, true);
@@ -76,21 +76,20 @@ export async function sendIntegrationChecks({ session, userKey }) {
   assert.equal(firstRead.notes, undefined);
   assert.equal(firstRead.key, undefined);
 
-  const editedDraft = { ...textDraft, text: 'edited text', name: 'edited name' };
   const latest = (await items()).find(item => item.id === text.id);
-  const off = await saveSend(session, userKey, { ...editedDraft, disabled: true }, latest);
-  assert.equal(off.hasPassword, true, 'editing other fields preserves password protection');
-  assert.equal((await reader.token(password)).status, 404, 'disabled links cannot be opened');
   const replacement = 'replacement recipient password';
-  const on = await saveSend(session, userKey, { ...editedDraft, password: replacement }, off);
-  assert.equal((await (await reader.token(password)).json()).send_access_error_type, 'password_hash_b64_invalid');
-  assert.equal((await reader.token(replacement)).status, 200, 'existing link accepts the new access password');
-  const noPassword = await removeSendPassword(session, userKey, on);
-  assert.equal(noPassword.hasPassword, false);
-  const lastRead = await reader.access(await accessToken(reader));
-  assert.equal(reader.text(lastRead.text.text), editedDraft.text, 'an edited share keeps its original link key');
-  assert.equal(reader.text(lastRead.name), editedDraft.name);
-  assert.equal((await reader.token()).status, 404, 'the access limit is enforced server-side');
+  const editedDraft = { ...textDraft, text: 'edited text', name: 'edited name', maxAccessCount: 1, password: replacement };
+  await assert.rejects(copyTextSend(session, userKey, latest, { ...editedDraft, password: '' }), { messageId: 'sendCopyRestricted' });
+  const copy = await copyTextSend(session, userKey, latest, editedDraft);
+  const copyReader = recipient(await sendLink(session.server, copy, userKey));
+  assert.notEqual(copy.id, text.id);
+  assert.equal((await (await copyReader.token(password)).json()).send_access_error_type, 'password_hash_b64_invalid');
+  const copyRead = await copyReader.access(await accessToken(copyReader, replacement));
+  assert.equal(copyReader.text(copyRead.text.text), editedDraft.text);
+  await deleteSend(session, copy.id);
+  const lastRead = await reader.access(await accessToken(reader, password));
+  assert.equal(reader.text(lastRead.text.text), textDraft.text, 'the original link keeps its content and password');
+  assert.equal((await reader.token(password)).status, 404, 'the access limit is enforced server-side');
   assert.equal((await items()).find(item => item.id === text.id).accessCount, 2);
   await deleteSend(session, text.id);
   assert.ok(!(await items()).some(item => item.id === text.id));
@@ -98,13 +97,12 @@ export async function sendIntegrationChecks({ session, userKey }) {
   const bytes = Buffer.from(Array.from({ length: 1025 }, (_, i) => i % 256));
   const file = new File([bytes], '示例.bin', { type: 'application/octet-stream' });
   const fileDraft = { type: 'file', name: 'binary file', deletionDate };
-  const uploaded = await saveSend(session, userKey, { ...fileDraft, file });
+  const uploaded = await createSend(session, userKey, { ...fileDraft, file });
   assert.equal((await items()).find(item => item.id === uploaded.id).fileName, file.name);
-  await saveSend(session, userKey, { ...fileDraft, name: 'renamed file Send' }, uploaded);
-  const fileReader = recipient(sendLink(session.server, uploaded));
+  const fileReader = recipient(await sendLink(session.server, uploaded, userKey));
   const token = await accessToken(fileReader);
   const metadata = await fileReader.access(token);
-  assert.equal(fileReader.text(metadata.name), 'renamed file Send');
+  assert.equal(fileReader.text(metadata.name), fileDraft.name);
   assert.equal(fileReader.text(metadata.file.fileName), file.name);
   const download = await fileReader.access(token, metadata.file.id);
   const response = await fetch(download.url);
@@ -114,5 +112,5 @@ export async function sendIntegrationChecks({ session, userKey }) {
   await deleteSend(session, uploaded.id);
   assert.equal((await fileReader.token()).status, 404, 'deletion invalidates the share link');
   assert.ok(!(await items()).some(item => item.id === uploaded.id));
-  console.log('Send text and file creation, editing, access controls, independent recipient decryption and deletion ok');
+  console.log('Send creation, new-link copies, access controls, recipient decryption and deletion ok');
 }

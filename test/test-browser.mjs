@@ -151,7 +151,7 @@ export async function browserChecks({ server, email, secondEmail, masterPassword
     await vaultPage.locator('#sync').click();
     await vaultPage.getByRole('button', { name: 'sync', exact: true }).waitFor();
     assert.ok(await vaultPage.evaluate(async id => Object.entries(await chrome.storage.session.get(null))
-      .some(([k, v]) => k.endsWith(':summary') && JSON.parse(v).some(i => i.id === id && i.reprompt)), updated[0].id));
+      .some(([k, v]) => k.endsWith(':summary6') && JSON.parse(v).some(i => i.id === id && i.reprompt)), updated[0].id));
     await vaultPage.close();
     await page.goto(origin + '/change');
     await page.locator('#old').fill('fixture-changed');
@@ -173,6 +173,7 @@ export async function browserChecks({ server, email, secondEmail, masterPassword
     assert.equal((await saved())[0].password, 'verified-password');
     assert.equal((await readVault()).find(i => i.id === forumEntry.id).password, 'forum-password');
     console.log('unpacked extension: registration, sibling-site isolation, change and protected update verified against Vaultwarden');
+    await checkWebsitePasskey(context, masterPassword);
     const sendPopup = await context.newPage();
     await sendPopup.goto(new URL('popup.html', worker.url()).href);
     await sendPopup.locator('#search').waitFor();
@@ -180,4 +181,39 @@ export async function browserChecks({ server, email, secondEmail, masterPassword
   } finally {
     await context.close();
   }
+}
+
+export async function checkWebsitePasskey(context, masterPassword) {
+  const origin = 'https://passkeys.example.test';
+  await context.route(origin + '/signin', route => route.fulfill({ contentType: 'text/html', body: '<title>Passkey fixture</title>' }));
+  const site = await context.newPage();
+  try {
+    await site.goto(origin + '/signin');
+    let createdId;
+    for (const [kind, preference] of [['create', 'required'], ['get', 'required'], ['get', 'discouraged']]) {
+      const opened = context.waitForEvent('page');
+      await site.evaluate(({ kind, preference }) => {
+        const challenge = crypto.getRandomValues(new Uint8Array(32));
+        const publicKey = kind === 'create' ? { challenge, rp: { name: 'Passkey fixture' },
+          user: { id: new Uint8Array([1, 2, 3]), name: 'fixture', displayName: 'Fixture' },
+          pubKeyCredParams: [{ alg: -7, type: 'public-key' }], authenticatorSelection: { userVerification: preference } }
+          : { challenge, userVerification: preference };
+        window.fixturePasskey = navigator.credentials[kind]({ publicKey }).then(credential => {
+          const data = kind === 'create' ? credential.response.getAuthenticatorData() : credential.response.authenticatorData;
+          return { id: credential.id, flags: new Uint8Array(data)[32] };
+        });
+      }, { kind, preference });
+      const picker = await opened;
+      await picker.getByRole('button', { name: kind === 'create' ? 'Save as new login' : 'Use', exact: true }).click();
+      if (preference === 'required') {
+        const password = picker.locator('input[type=password]');
+        await password.fill(masterPassword);
+        await picker.getByRole('button', { name: 'Continue', exact: true }).click();
+      }
+      const result = await site.evaluate(() => window.fixturePasskey);
+      assert.equal(result.flags & 0x05, preference === 'required' ? 0x05 : 0x01);
+      if (kind === 'create') createdId = result.id;
+      else assert.equal(result.id, createdId);
+    }
+  } finally { await site.close(); }
 }

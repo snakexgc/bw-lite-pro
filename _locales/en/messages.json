@@ -25,9 +25,6 @@
   "sendNewFileTitle": {
     "message": "New file Send"
   },
-  "sendEdit": {
-    "message": "Edit Send"
-  },
   "sendView": {
     "message": "View Send"
   },
@@ -36,9 +33,6 @@
   },
   "sendCreated": {
     "message": "Send created"
-  },
-  "sendSaved": {
-    "message": "Send saved."
   },
   "sendDeleted": {
     "message": "Send deleted."
@@ -88,9 +82,6 @@
   "sendAccessPassword": {
     "message": "Access password"
   },
-  "sendKeepPassword": {
-    "message": "Leave blank to keep the password"
-  },
   "sendPrivateNotes": {
     "message": "Private notes"
   },
@@ -139,17 +130,6 @@
       }
     }
   },
-  "sendRemovePassword": {
-    "message": "Remove password"
-  },
-  "sendConfirmRemovePassword": {
-    "message": "Remove the access password from “$NAME$”?",
-    "placeholders": {
-      "name": {
-        "content": "$1"
-      }
-    }
-  },
   "sendConfirmDelete": {
     "message": "Permanently delete “$NAME$”?",
     "placeholders": {
@@ -174,16 +154,31 @@
     "message": "The server returned an invalid Send."
   },
   "sendUnsupportedAuth": {
-    "message": "Manage this Send’s access settings in the web vault."
+    "message": "To change this link’s access settings or content, open the web vault."
   },
   "sendUploadFailed": {
     "message": "The encrypted file could not be uploaded."
   },
   "sendCleanupFailed": {
-    "message": "Upload failed and the incomplete Send could not be removed. Refresh the Send list to check it."
+    "message": "Could not remove the incomplete Send. Refresh the list and check the new entry."
   },
-  "sendChanged": {
-    "message": "This Send changed. Refresh the list before editing it."
+  "sendUnreadableItem": {
+    "message": "Unreadable Send"
+  },
+  "sendNewLink": {
+    "message": "Create with a new link"
+  },
+  "sendCopyRestricted": {
+    "message": "Refresh the original Send and keep its access restrictions when creating a new link."
+  },
+  "sendNewLinkHint": {
+    "message": "Review the access settings for the new link. A password-protected source requires a password for its new link."
+  },
+  "sendWebVault": {
+    "message": "Open web vault"
+  },
+  "sendRequiresHttps": {
+    "message": "Send requires HTTPS for remote servers. Set up the vault with its HTTPS address."
   },
   "interfaceLanguage": {
     "message": "en"
@@ -350,6 +345,9 @@
   "genRetry": {
     "message": "Retry"
   },
+  "genPolicyUnavailable": {
+    "message": "Sync this vault to load its generator policy."
+  },
   "genPreferencesError": {
     "message": "Couldn’t save your settings."
   },
@@ -473,7 +471,7 @@
     "message": "Vault locked; unlock it before filling"
   },
   "noLoginForm": {
-    "message": "No login form for this login on the page"
+    "message": "No compatible form with a safe destination was found"
   },
   "vaultLockedDuringFill": {
     "message": "Vault locked before filling finished"
@@ -861,6 +859,25 @@
   },
   "switchVerificationMethod": {
     "message": "Switch method"
+  },
+  "rememberTwoFactor": {
+    "message": "Remember this device for two-step login"
+  },
+  "vaultRequiresHttps": {
+    "message": "Use HTTPS for a remote vault. HTTP is available only on localhost or a loopback IP address."
+  },
+  "invalidVaultServer": {
+    "message": "Enter the vault’s HTTP or HTTPS URL without embedded credentials, a query or a fragment."
+  },
+  "invalidVaultApiPath": {
+    "message": "The requested address is outside the vault API."
+  },
+  "verifyPasskeyVault": {
+    "message": "Enter the master password for $VAULT$ to use a passkey on $SITE$",
+    "placeholders": { "vault": { "content": "$1" }, "site": { "content": "$2" } }
+  },
+  "forgetTwoFactor": {
+    "message": "Forget two-step login on this device"
   },
   "sendEmailCode": {
     "message": "Send code"

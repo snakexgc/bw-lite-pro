@@ -25,9 +25,6 @@
   "sendNewFileTitle": {
     "message": "新建文件 Send"
   },
-  "sendEdit": {
-    "message": "编辑 Send"
-  },
   "sendView": {
     "message": "查看 Send"
   },
@@ -36,9 +33,6 @@
   },
   "sendCreated": {
     "message": "Send 已创建"
-  },
-  "sendSaved": {
-    "message": "Send 已保存。"
   },
   "sendDeleted": {
     "message": "Send 已删除。"
@@ -88,9 +82,6 @@
   "sendAccessPassword": {
     "message": "访问密码"
   },
-  "sendKeepPassword": {
-    "message": "留空以保留原密码"
-  },
   "sendPrivateNotes": {
     "message": "私人备注"
   },
@@ -139,17 +130,6 @@
       }
     }
   },
-  "sendRemovePassword": {
-    "message": "移除密码"
-  },
-  "sendConfirmRemovePassword": {
-    "message": "移除“$NAME$”的访问密码？",
-    "placeholders": {
-      "name": {
-        "content": "$1"
-      }
-    }
-  },
   "sendConfirmDelete": {
     "message": "永久删除“$NAME$”？",
     "placeholders": {
@@ -174,16 +154,31 @@
     "message": "服务器返回了无效的 Send 数据。"
   },
   "sendUnsupportedAuth": {
-    "message": "请在网页密码库中管理此 Send 的访问权限。"
+    "message": "如需更改现有链接的访问权限或内容，请打开网页密码库。"
   },
   "sendUploadFailed": {
     "message": "加密文件上传失败。"
   },
   "sendCleanupFailed": {
-    "message": "上传失败，且未能移除未完成的 Send。请刷新 Send 列表查看。"
+    "message": "未能移除尚未完成的 Send。请刷新列表并检查新条目。"
   },
-  "sendChanged": {
-    "message": "此 Send 已被修改。请刷新列表后再编辑。"
+  "sendUnreadableItem": {
+    "message": "无法解密的 Send"
+  },
+  "sendNewLink": {
+    "message": "用新链接创建"
+  },
+  "sendCopyRestricted": {
+    "message": "请刷新原 Send。创建新链接时须保留原有的访问限制。"
+  },
+  "sendNewLinkHint": {
+    "message": "请检查新链接的访问权限。如果原链接受密码保护，需为新链接输入访问密码。"
+  },
+  "sendWebVault": {
+    "message": "打开网页密码库"
+  },
+  "sendRequiresHttps": {
+    "message": "远程服务器必须使用 HTTPS 才能使用 Send。请使用 HTTPS 地址配置密码库。"
   },
   "interfaceLanguage": {
     "message": "zh-CN"
@@ -350,6 +345,9 @@
   "genRetry": {
     "message": "重试"
   },
+  "genPolicyUnavailable": {
+    "message": "请先同步此密码库以读取生成器策略。"
+  },
   "genPreferencesError": {
     "message": "设置保存失败。"
   },
@@ -473,7 +471,7 @@
     "message": "密码库已锁定，请先解锁再填充"
   },
   "noLoginForm": {
-    "message": "当前页面没有适合此登录项的表单"
+    "message": "当前页面没有提交目标安全且适合此登录项的表单"
   },
   "vaultLockedDuringFill": {
     "message": "填充完成前密码库已锁定"
@@ -861,6 +859,25 @@
   },
   "switchVerificationMethod": {
     "message": "切换方式"
+  },
+  "rememberTwoFactor": {
+    "message": "在此设备上记住两步验证"
+  },
+  "vaultRequiresHttps": {
+    "message": "远程密码库必须使用 HTTPS。仅 localhost 和本机回环 IP 地址支持 HTTP。"
+  },
+  "invalidVaultServer": {
+    "message": "请输入密码库的 HTTP 或 HTTPS 地址，地址中不能包含用户名、密码、查询参数或片段。"
+  },
+  "invalidVaultApiPath": {
+    "message": "请求地址超出了此密码库的 API 路径。"
+  },
+  "verifyPasskeyVault": {
+    "message": "请输入密码库“$VAULT$”的主密码，以在 $SITE$ 使用通行密钥",
+    "placeholders": { "vault": { "content": "$1" }, "site": { "content": "$2" } }
+  },
+  "forgetTwoFactor": {
+    "message": "清除此设备记住的两步验证"
   },
   "sendEmailCode": {
     "message": "发送验证码"

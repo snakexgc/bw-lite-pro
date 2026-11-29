@@ -1,4 +1,4 @@
-import { api, b64, b64u, decrypt, encrypt, encryptFile } from './bw.js';
+import { api, b64, b64u, clearKey, decrypt, encrypt, encryptFile, vaultServerUrl } from './bw.js';
 
 const te = new TextEncoder(), td = new TextDecoder();
 const DAY = 86400000;
@@ -30,64 +30,102 @@ function authType(row) {
   return row.authType ?? (row.emails ? 0 : row.password ? PASSWORD : NONE);
 }
 
-async function readSend(row, userKey, server) {
+async function readSend(row, userKey, server, summaryOnly = false) {
   if (!row || !validId(row.id) || !validId(row.accessId) || ![0, 1].includes(row.type) ||
       !Number.isFinite(Date.parse(row.deletionDate))) fail('sendInvalidResponse');
   const seed = await decrypt(row.key, userKey);
-  const key = await sendKey(seed);
-  const field = async value => value == null ? '' : td.decode(await decrypt(value, key));
-  const [name, notes, text, fileName] = await Promise.all([
-    field(row.name), field(row.notes), field(row.text?.text), field(row.file?.fileName),
-  ]);
+  let key;
+  try {
+    key = await sendKey(seed);
+    return await readFields(row, key, server, summaryOnly);
+  } finally { seed.fill(0); clearKey(key); }
+}
+
+async function readFields(row, key, server, summaryOnly) {
+  const field = async value => {
+    if (value == null) return '';
+    const bytes = await decrypt(value, key);
+    try { return td.decode(bytes); }
+    finally { bytes.fill(0); }
+  };
+  const [name, fileName] = await Promise.all([field(row.name), field(row.file?.fileName)]);
   const auth = authType(row);
-  return {
-    id: row.id, accessId: row.accessId, server, urlKey: b64u(seed), type: row.type === 0 ? 'text' : 'file',
-    name, notes, text, hidden: !!row.text?.hidden, fileName, fileSize: Number(row.file?.size ?? 0),
+  const summary = {
+    id: row.id, accessId: row.accessId, server, wrappedKey: row.key, type: row.type === 0 ? 'text' : 'file',
+    name, hidden: !!row.text?.hidden, fileName, fileSize: Number(row.file?.size ?? 0),
     maxAccessCount: row.maxAccessCount ?? null, accessCount: row.accessCount ?? 0,
     expirationDate: row.expirationDate ?? null, deletionDate: row.deletionDate, revisionDate: row.revisionDate,
     disabled: !!row.disabled, hideEmail: !!row.hideEmail, hasPassword: auth === PASSWORD, authType: auth,
     readOnly: ![NONE, PASSWORD].includes(auth) || !!row.emails,
   };
+  if (summaryOnly) return summary;
+  const [notes, text] = await Promise.all([field(row.notes), field(row.text?.text)]);
+  return { ...summary, notes, text };
+}
+
+function sendBase(server) {
+  try { return vaultServerUrl(server); }
+  catch (error) { fail(error.messageId === 'vaultRequiresHttps' ? 'sendRequiresHttps' : 'sendInvalidResponse'); }
+}
+
+export function sendManagementUrl(server) {
+  return sendBase(server).href.replace(/\/?$/, '/') + '#/sends';
 }
 
 export async function listSends(session, userKey, authorize) {
+  sendBase(session.server);
   const result = await api(session, '/sends', 'GET', undefined, authorize);
   if (!Array.isArray(result?.data)) fail('sendInvalidResponse');
-  return Promise.all(result.data.filter(row => row && [0, 1].includes(row.type)).map(async row => {
-    try { return await readSend(row, userKey, session.server); }
-    catch { return { id: row.id, type: row.type === 0 ? 'text' : 'file', unreadable: true, readOnly: true }; }
+  return Promise.all(result.data.filter(row => validId(row?.id) && [0, 1].includes(row.type)).map(async row => {
+    try { return await readSend(row, userKey, session.server, true); }
+    catch { return { id: row.id, server: session.server, type: row.type === 0 ? 'text' : 'file', unreadable: true }; }
   }));
 }
 
-export function sendLink(server, item) {
-  if (item.server !== server || !validId(item.accessId) || !/^[\w-]{22}$/.test(item.urlKey)) fail('sendInvalidResponse');
-  const base = new URL(server);
-  if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) fail('sendInvalidResponse');
-  const prefix = base.href === 'https://vault.bitwarden.com/' ? 'https://send.bitwarden.com/#' : base.href.replace(/\/?$/, '/') + '#/send/';
-  return prefix + item.accessId + '/' + item.urlKey;
+export async function sendLink(server, item, userKey) {
+  const base = sendBase(server);
+  if (item.server !== server || !validId(item.accessId)) fail('sendInvalidResponse');
+  const seed = await decrypt(item.wrappedKey, userKey);
+  try {
+    if (seed.length !== 16) fail('sendInvalidResponse');
+    const prefix = base.href === 'https://vault.bitwarden.com/' ? 'https://send.bitwarden.com/#' : base.href.replace(/\/?$/, '/') + '#/send/';
+    return prefix + item.accessId + '/' + b64u(seed);
+  } finally { seed.fill(0); }
 }
 
-// Catch stale edits (including changes of access method made by other clients).
-async function currentSend(session, item, userKey, authorize) {
-  if (item.readOnly) fail('sendUnsupportedAuth');
-  if (item.server !== session.server) fail('sendChanged');
+export async function getSend(session, userKey, item, authorize) {
+  sendBase(session.server);
+  if (item.server !== session.server) fail('sendInvalidResponse');
   const row = await api(session, pathFor(item.id), 'GET', undefined, authorize);
-  if (row?.id !== item.id || row.accessId !== item.accessId || row.revisionDate !== item.revisionDate ||
-      authType(row) !== item.authType || row.type !== (item.type === 'text' ? 0 : 1)) fail('sendChanged');
-  if (![NONE, PASSWORD].includes(authType(row)) || row.emails) fail('sendUnsupportedAuth');
-  const seed = await decrypt(row.key, userKey);
-  if (b64u(seed) !== item.urlKey) fail('sendChanged');
-  return { row, seed };
+  if (row?.id !== item.id || row.accessId !== item.accessId) fail('sendInvalidResponse');
+  const result = await readSend(row, userKey, session.server);
+  await checkAccess(authorize);
+  return result;
 }
 
-function validate(draft, existing) {
+// A new link has an independent access counter and cannot inherit a password
+// proof bound to a different seed. Recheck the source before making its copy.
+export async function copyTextSend(session, userKey, source, draft, authorize) {
+  const current = await getSend(session, userKey, source, authorize);
+  if (current.type !== 'text' || draft.type !== 'text' || current.readOnly || !Number.isFinite(Date.parse(current.revisionDate)) ||
+      current.revisionDate !== source.revisionDate || current.wrappedKey !== source.wrappedKey ||
+      (current.hasPassword && !draft.password) || (current.disabled && !draft.disabled) ||
+      (current.hideEmail && !draft.hideEmail) || (current.hidden && !draft.hidden) ||
+      Date.parse(draft.deletionDate) > Date.parse(current.deletionDate) ||
+      (current.expirationDate && !(Date.parse(draft.expirationDate) <= Date.parse(current.expirationDate))) ||
+      (current.maxAccessCount != null && (draft.maxAccessCount == null ||
+        draft.maxAccessCount > current.maxAccessCount - current.accessCount))) fail('sendCopyRestricted');
+  return createSend(session, userKey, draft, authorize);
+}
+
+function validate(draft) {
   const { type, name, text, file, maxAccessCount, expirationDate, deletionDate } = draft;
   const end = Date.parse(deletionDate), expires = expirationDate == null ? null : Date.parse(expirationDate);
   const now = Date.now();
-  if (!['text', 'file'].includes(type) || (existing && existing.type !== type) ||
+  if (!['text', 'file'].includes(type) ||
       typeof name !== 'string' || !name.trim() || (type === 'text' && (typeof text !== 'string' || !text.length)) ||
-      (type === 'file' && !existing && (!(file instanceof Blob) || !file.name)) ||
-      (existing && file) || !Number.isFinite(end) || end <= now || end > now + 31 * DAY ||
+      (type === 'file' && (!(file instanceof Blob) || !file.name)) ||
+      !Number.isFinite(end) || end <= now || end > now + 31 * DAY ||
       (expires !== null && (!Number.isFinite(expires) || expires > end)) ||
       (maxAccessCount != null && (!Number.isInteger(maxAccessCount) || maxAccessCount <= 0 || maxAccessCount > 2147483647))) {
     fail('sendInvalidData');
@@ -127,68 +165,67 @@ async function azureUpload(url, data, renewUrl, authorize) {
   await put('<BlockList>' + ids.map(id => '<Latest>' + id + '</Latest>').join('') + '</BlockList>', { comp: 'blocklist' });
 }
 
-async function createFile(session, request, file, key, authorize) {
-  const data = await encryptFile(await file.arrayBuffer(), key);
-  request.fileLength = data.size;
-  const reservation = await api(session, '/sends/file/v2', 'POST', request, authorize);
-  const row = reservation?.sendResponse;
+async function uploadFile(session, reservation, data, fileName, authorize) {
+  const row = reservation.sendResponse;
+  if (!validId(row.file?.id)) fail('sendInvalidResponse');
+  const path = pathFor(row.id) + '/file/' + row.file.id;
+  if (reservation.fileUploadType === 0) {
+    const form = new FormData();
+    form.append('data', data, fileName);
+    await api(session, path, 'POST', form, authorize);
+  } else if (reservation.fileUploadType === 1) {
+    await azureUpload(reservation.url, data, () => api(session, path, 'GET', undefined, authorize), authorize);
+  } else fail('sendInvalidResponse');
+}
+
+// Bitwarden and Vaultwarden accept unconditional updates only. A fresh Send
+// never overwrites another client's access restrictions for an existing link.
+export async function createSend(session, userKey, draft, authorize) {
+  sendBase(session.server);
+  validate(draft);
+  const seed = crypto.getRandomValues(new Uint8Array(16));
+  let request, data, key;
+  try {
+    key = await sendKey(seed);
+    request = {
+      type: draft.type === 'text' ? 0 : 1,
+      key: await encrypt(seed, userKey), name: await encrypt(draft.name, key),
+      notes: draft.notes ? await encrypt(draft.notes, key) : null, disabled: !!draft.disabled, hideEmail: !!draft.hideEmail,
+      deletionDate: draft.deletionDate, expirationDate: draft.expirationDate ?? null, maxAccessCount: draft.maxAccessCount ?? null,
+      authType: draft.password ? PASSWORD : NONE,
+    };
+    if (draft.password) request.password = await passwordProof(draft.password, seed);
+    if (draft.type === 'text') {
+      request.text = { text: await encrypt(draft.text, key), hidden: !!draft.hidden };
+    } else {
+      request.file = { fileName: await encrypt(draft.file.name, key) };
+      const bytes = new Uint8Array(await draft.file.arrayBuffer());
+      try { data = await encryptFile(bytes, key); }
+      finally { bytes.fill(0); }
+      request.fileLength = data.size;
+    }
+  } finally { seed.fill(0); clearKey(key); }
+  let row, reservation;
+  if (data) {
+    reservation = await api(session, '/sends/file/v2', 'POST', request, authorize);
+    row = reservation?.sendResponse;
+  } else row = await api(session, '/sends', 'POST', request, authorize);
   if (!validId(row?.id)) fail('sendInvalidResponse');
-  // Even if the popup switches accounts or locks after reserving, undo only this
-  // reservation with the token that created it. Never refresh a closed account.
   const rollback = { server: session.server, tokens: { access: session.tokens.access } };
   try {
-    if (!validId(row.file?.id)) fail('sendInvalidResponse');
-    const path = pathFor(row.id) + '/file/' + row.file.id;
-    if (reservation.fileUploadType === 0) {
-      const form = new FormData();
-      form.append('data', data, request.file.fileName);
-      await api(session, path, 'POST', form, authorize);
-    } else if (reservation.fileUploadType === 1) {
-      await azureUpload(reservation.url, data, () => api(session, path, 'GET', undefined, authorize), authorize);
-    } else fail('sendInvalidResponse');
-  } catch (e) {
+    if (reservation) await uploadFile(session, reservation, data, request.file.fileName, authorize);
+    await checkAccess(authorize);
+    const result = await readSend(row, userKey, session.server);
+    await checkAccess(authorize);
+    return result;
+  } catch (error) {
+    // Use only the original account's token, even after lock or navigation.
     try { await deleteSend(rollback, row.id); } catch { fail('sendCleanupFailed'); }
-    throw e;
+    throw error;
   }
-  return row;
 }
 
-export async function saveSend(session, userKey, draft, existing = null, authorize) {
-  validate(draft, existing);
-  const { row, seed } = existing ? await currentSend(session, existing, userKey, authorize) :
-    { row: null, seed: crypto.getRandomValues(new Uint8Array(16)) };
-  const key = await sendKey(seed);
-  const request = {
-    type: draft.type === 'text' ? 0 : 1,
-    key: row?.key ?? await encrypt(seed, userKey), name: await encrypt(draft.name, key),
-    notes: draft.notes ? await encrypt(draft.notes, key) : null, disabled: !!draft.disabled, hideEmail: !!draft.hideEmail,
-    deletionDate: draft.deletionDate, expirationDate: draft.expirationDate ?? null, maxAccessCount: draft.maxAccessCount ?? null,
-    authType: existing?.authType ?? NONE,
-  };
-  if (draft.password) {
-    request.password = await passwordProof(draft.password, seed);
-    // With an existing password the explicit Password enum tells Bitwarden to
-    // keep its hash. Its legacy edit path accepts a new proof when the enum is omitted.
-    if (existing?.hasPassword) delete request.authType;
-    else request.authType = PASSWORD;
-  }
-  let result;
-  if (draft.type === 'text') {
-    request.text = { text: await encrypt(draft.text, key), hidden: !!draft.hidden };
-  } else {
-    request.file = { fileName: row?.file?.fileName ?? await encrypt(draft.file.name, key) };
-  }
-  if (existing) result = await api(session, pathFor(existing.id), 'PUT', request, authorize);
-  else if (draft.type === 'text') result = await api(session, '/sends', 'POST', request, authorize);
-  else result = await createFile(session, request, draft.file, key, authorize);
-  return readSend(result, userKey, session.server);
-}
-
-export const deleteSend = (session, id, authorize) => api(session, pathFor(id), 'DELETE', undefined, authorize);
-
-export async function removeSendPassword(session, userKey, existing, authorize) {
-  await currentSend(session, existing, userKey, authorize);
-  if (!existing.hasPassword) fail('sendUnsupportedAuth');
-  const result = await api(session, pathFor(existing.id) + '/remove-password', 'PUT', undefined, authorize);
-  return readSend(result, userKey, session.server);
+export async function deleteSend(session, id, authorize) {
+  sendBase(session.server);
+  return api(session, pathFor(id), 'DELETE', undefined, authorize);
 }

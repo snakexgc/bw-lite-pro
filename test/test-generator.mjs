@@ -99,4 +99,32 @@ try {
   else delete crypto.getRandomValues;
 }
 
+const policies = [
+  { type: 2, enabled: true, data: { minLength: 31, useUpper: true, minNumbers: 3 } },
+  { type: 2, enabled: true, data: { useLower: true, useSpecial: true, minSpecial: 2 } },
+  { type: 2, enabled: false, data: { minLength: 90 } },
+  { type: 0, enabled: true, data: { minLength: 80 } },
+];
+const managed = generate('password', { ...onlyDigits, length: 7, minDigits: 0, minSpecial: 0 }, policies);
+assert.equal(managed.length, 31, 'apply the owning account’s active generator policies');
+assert.match(managed, /[A-Z]/);
+assert.match(managed, /[a-z]/);
+assert.ok(managed.match(/[2-9]/g).length >= 3);
+assert.ok(managed.match(/[!@#$%^&*]/g).length >= 2);
+const densePolicy = [{ type: 2, enabled: true, data: { minNumbers: 9, minSpecial: 9 } }];
+const dense = generate('password', { length: 5 }, densePolicy);
+assert.equal(dense.length, 20, 'policy minima leave room for the user’s enabled upper- and lowercase classes');
+assert.match(dense, /[A-Z]/);
+assert.match(dense, /[a-z]/);
+assert.equal(dense.match(/[2-9]/g).length, 9);
+assert.equal(dense.match(/[!@#$%^&*]/g).length, 9);
+const wordsOnly = [{ type: 2, enabled: true, data: {
+  overridePasswordType: 'passphrase', minNumberWords: 8, includeNumber: true, capitalize: true,
+} }];
+assert.throws(() => generate('password', {}, wordsOnly), { code: 'generatorPolicy' });
+const enforcedPhrase = generate('passphrase', { words: 3 }, wordsOnly);
+assert.equal(enforcedPhrase.split('-').length, 8);
+assert.ok(enforcedPhrase.split('-').every(part => /^[A-Z]/.test(part)));
+assert.match(enforcedPhrase, /\d/);
+assert.ok(dictionary.has(generate('username', {}, wordsOnly)));
 console.log('Offline generator checks passed');

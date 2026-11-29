@@ -25,10 +25,28 @@ const sha256 = async (data) => new Uint8Array(await subtle.digest('SHA-256', typ
 const hmac = async (key, data, hash = 'SHA-256') =>
   new Uint8Array(await subtle.sign('HMAC', await subtle.importKey('raw', key, { name: 'HMAC', hash }, false, ['sign']), data));
 
+export function vaultServerUrl(server) {
+  const invalid = () => protocolError('invalidVaultServer', 'Enter a server URL without credentials, a query or a fragment');
+  if (typeof server !== 'string' || !/^https?:\/\/[^/?#\\\s]/i.test(server.trim())
+    || /[?#\\\u0000-\u001f\u007f]/u.test(server.trim())) throw invalid();
+  let url;
+  try { url = new URL(server.trim()); } catch { throw invalid(); }
+  if (url.username || url.password) throw invalid();
+  // URL canonicalizes IPv4 and IPv6 before the loopback test. DNS suffixes do not qualify.
+  const host = url.hostname;
+  const loopback = host === 'localhost' || host === 'localhost.' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host)
+    || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
+    throw protocolError('vaultRequiresHttps', 'Use HTTPS for a remote vault server');
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url;
+}
+
 export function urls(server) {
-  const cloud = server.match(/^https:\/\/vault\.bitwarden\.(com|eu)$/);
+  const base = vaultServerUrl(server).href.replace(/\/$/, '');
+  const cloud = base.match(/^https:\/\/vault\.bitwarden\.(com|eu)$/);
   if (cloud) return { api: `https://api.bitwarden.${cloud[1]}`, identity: `https://identity.bitwarden.${cloud[1]}` };
-  return { api: `${server}/api`, identity: `${server}/identity` };
+  return { api: `${base}/api`, identity: `${base}/identity` };
 }
 
 // --- keys ---------------------------------------------------------------
@@ -118,8 +136,12 @@ export async function encryptFile(data, key) {
 
 // --- API ----------------------------------------------------------------
 
+function vaultFetch(url, options) {
+  return fetch(url, { ...options, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' });
+}
+
 async function post(url, body, headers = {}) {
-  const r = await fetch(url, { method: 'POST', headers: { ...CLIENT, ...headers }, body });
+  const r = await vaultFetch(url, { method: 'POST', headers: { ...CLIENT, ...headers }, body });
   return { ok: r.ok, status: r.status, json: await r.json().catch(() => ({})) };
 }
 
@@ -156,7 +178,7 @@ export async function login(server, email, password, deviceId, code, remember) {
   if (provider) {
     body.set('twoFactorToken', code.value);
     body.set('twoFactorProvider', provider);
-    body.set('twoFactorRemember', '1');
+    if (code.remember === true) body.set('twoFactorRemember', '1');
   } else if (remember) {
     body.set('twoFactorToken', remember);
     body.set('twoFactorProvider', '5');
@@ -182,7 +204,10 @@ export async function login(server, email, password, deviceId, code, remember) {
     throw protocolError('loginFailed', `Login failed (${r.status})`, r.status);
   }
   const protectedKey = j.Key || j.key;
-  return { kdf, protectedKey, userKey: await decrypt(protectedKey, await stretch(mk)), tokens: tokens(j), twoFactorToken: j.TwoFactorToken || j.twoFactorToken };
+  const trusted = (provider && code.remember === true) || (!provider && remember);
+  return { kdf, protectedKey, userKey: await decrypt(protectedKey, await stretch(mk)), tokens: tokens(j),
+    requireUriChecksums: requiresUriChecksums(j),
+    twoFactorToken: trusted ? j.TwoFactorToken || j.twoFactorToken : undefined };
 }
 
 export async function unlock(password, email, kdf, protectedKey) {
@@ -206,13 +231,22 @@ export async function refresh(server, refreshToken) {
 
 // s: {server, tokens, onTokens(tokens)}. An access-only session cannot refresh.
 export async function api(s, path, method = 'GET', body, authorize) {
+  const server = s.server, base = new URL(urls(server).api);
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || /[\\#\u0000-\u001f\u007f]/u.test(path))
+    throw protocolError('invalidVaultApiPath', 'Invalid vault API path');
+  const target = new URL(base.href + path);
+  if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname + '/'))
+    throw protocolError('invalidVaultApiPath', 'Invalid vault API path');
   if (s.tokens.refresh && Date.now() > s.tokens.expires - 60e3) {
-    s.tokens = await refresh(s.server, s.tokens.refresh);
+    if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+    const tokens = await refresh(server, s.tokens.refresh);
+    if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+    s.tokens = tokens;
     await s.onTokens?.(s.tokens);
   }
   if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
   const multipart = body instanceof FormData;
-  const r = await fetch(urls(s.server).api + path, {
+  const r = await vaultFetch(target.href, {
     method, body: multipart ? body : body && JSON.stringify(body),
     headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && !multipart && { 'Content-Type': 'application/json' }) },
   });
@@ -229,13 +263,13 @@ export async function api(s, path, method = 'GET', body, authorize) {
 const collator = new Intl.Collator();
 const PUBLIC_PASSKEY_FIELDS = ['credentialId', 'rpId', 'userName'];
 const summaryFlags = ['note', 'hasPassword', 'hasTotp', 'hasFields', 'reprompt', 'viewPassword'];
-const summaryFields = new Set(['id', 'rev', 'a', 'name', 'username', 'uris', 'm', 'passkeys', ...summaryFlags]);
+const summaryFields = new Set(['id', 'rev', 'a', 'name', 'username', 'uris', 'm', 'uriStamp', 'passkeys', ...summaryFlags]);
 const isString = value => typeof value === 'string';
 const optionalString = value => value == null || isString(value);
 
 function isSummary(item) {
   return !!item && Object.keys(item).every(key => summaryFields.has(key)) && isString(item.id) && !!item.id
-    && optionalString(item.rev) && optionalString(item.a) && isString(item.name) && isString(item.username)
+    && optionalString(item.rev) && optionalString(item.a) && optionalString(item.uriStamp) && isString(item.name) && isString(item.username)
     && Array.isArray(item.uris) && item.uris.every(isString)
     && (item.m == null || (Array.isArray(item.m) && item.m.length === item.uris.length && item.m.every(v => v == null || Number.isSafeInteger(v))))
     && summaryFlags.every(k => item[k] == null || typeof item[k] === 'boolean')
@@ -254,6 +288,7 @@ export function toVaultSummary(item) {
     passkeys: item.passkeys?.map(p => Object.fromEntries(PUBLIC_PASSKEY_FIELDS.map(k => [k, p[k] ?? '']))),
   };
   if (item.a != null) result.a = item.a;
+  if (item.uriStamp != null) result.uriStamp = item.uriStamp;
   if (!isSummary(result)) throw protocolError('invalidVaultCache', 'Invalid vault cache');
   return result;
 }
@@ -297,7 +332,37 @@ function readFields(c, key) {
   }));
 }
 
-async function readLogin(c, key, purpose) {
+// Crypto V2 profiles include a signed security state. Persist only the enforcement
+// decision alongside the encrypted ciphers, including once the account has upgraded.
+export function requiresUriChecksums(profile) {
+  const keys = profile?.accountKeys ?? profile?.AccountKeys;
+  return profile?.requireUriChecksums === true || keys?.securityState != null || keys?.SecurityState != null
+    || keys?.signatureKeyPair != null || keys?.SignatureKeyPair != null;
+}
+
+export async function uriSourceStamp(c, profile) {
+  const rows = Array.isArray(c.login?.uris) ? c.login.uris : [];
+  const uris = rows.map(u => [u?.uri ?? null, u?.uriChecksum ?? null, u?.match ?? null]);
+  return b64(await sha256(JSON.stringify([!!c.key || requiresUriChecksums(profile), c.key ?? null,
+    c.organizationId ?? null, uris])));
+}
+
+async function verifiedLoginUris(c, key, profile) {
+  const required = !!c.key || requiresUriChecksums(profile);
+  const source = Array.isArray(c.login?.uris) ? c.login.uris : [];
+  const rows = await Promise.all(source.map(async u => {
+    try {
+      if (!u?.uri || (required && !u.uriChecksum)) return null;
+      const uri = await decStr(u.uri, key);
+      if (!uri || (u.uriChecksum && (await decStr(u.uriChecksum, key)) !== b64(await sha256(uri)))) return null;
+      return { uri, match: u.match };
+    } catch { return null; } // A damaged URI does not make the other login fields unavailable.
+  }));
+  const valid = rows.filter(Boolean);
+  return { uris: valid.map(u => u.uri), m: valid.some(u => u.match != null) ? valid.map(u => u.match) : undefined };
+}
+
+async function readLogin(c, key, purpose, profile, stamp) {
   const l = c.login || {};
   const base = { id: c.id, rev: c.revisionDate, reprompt: c.reprompt === 1 || undefined,
     viewPassword: c.viewPassword === false ? false : undefined };
@@ -309,21 +374,23 @@ async function readLogin(c, key, purpose) {
     ]);
     return { ...base, username, password, totp, fields };
   }
-  if (purpose !== 'summary' && purpose !== 'full') throw new Error('Unknown login operation');
+  const editing = purpose === 'edit';
+  if (!editing && purpose !== 'summary' && purpose !== 'full') throw new Error('Unknown login operation');
   const [name, username, uris, passkeys] = await Promise.all([
-    decStr(c.name, key), decStr(l.username, key), Promise.all((l.uris || []).map(u => decStr(u.uri, key))),
-    readPasskeys(l, key, purpose === 'summary' ? PUBLIC_PASSKEY_FIELDS : PASSKEY_FIELDS),
+    decStr(c.name, key), decStr(l.username, key), verifiedLoginUris(c, key, profile),
+    editing ? undefined : readPasskeys(l, key, purpose === 'summary' ? PUBLIC_PASSKEY_FIELDS : PASSKEY_FIELDS),
   ]);
-  const m = l.uris?.some(u => u.match != null) ? l.uris.map(u => u.match) : undefined;
-  const display = { ...base, name, username, uris, m, passkeys };
+  const display = { ...base, name, username, ...uris, passkeys, uriStamp: stamp ?? await uriSourceStamp(c, profile) };
   if (purpose === 'summary') {
     const summary = { ...display, note: !!c.notes || undefined, hasPassword: !!l.password || undefined,
       hasTotp: !!l.totp || undefined, hasFields: c.fields?.some(fillable) || undefined };
     if (!isSummary(summary)) throw protocolError('invalidVaultCache', 'Invalid vault cache');
     return summary;
   }
+  const hidden = editing && c.viewPassword === false;
   const [notes, password, totp, fields] = await Promise.all([
-    decStr(c.notes, key), decStr(l.password, key), decStr(l.totp, key), readFields(c, key),
+    decStr(c.notes, key), hidden ? undefined : decStr(l.password, key),
+    hidden ? undefined : decStr(l.totp, key), editing ? undefined : readFields(c, key),
   ]);
   return { ...display, raw: c, key, notes, password, totp, fields };
 }
@@ -331,22 +398,23 @@ async function readLogin(c, key, purpose) {
 export async function decryptLogin(raw, profile, userKey, purpose = 'full') {
   if (!raw || raw.type !== 1 || raw.deletedDate) throw protocolError('loginIncomplete', 'Login is missing or deleted');
   const key = await cipherKeyResolver(profile, userKey)(raw);
-  try { return await readLogin(raw, key, purpose); }
-  finally { if (purpose !== 'full' && key !== userKey) clearKey(key); }
+  try { return await readLogin(raw, key, purpose, profile); }
+  finally { if (purpose !== 'full' && purpose !== 'edit' && key !== userKey) clearKey(key); }
 }
 
 async function readVault(sync, userKey, prev, purpose) {
   const resolveKey = cipherKeyResolver(sync.profile, userKey);
   async function read(c) {
     const cached = prev?.get(c.id);
+    const stamp = await uriSourceStamp(c, sync.profile);
     if (cached && cached.id === c.id && cached.rev != null && cached.rev === c.revisionDate
-      && !!cached.reprompt === (c.reprompt === 1) && (cached.viewPassword === false) === (c.viewPassword === false)) {
+      && cached.uriStamp === stamp && !!cached.reprompt === (c.reprompt === 1) && (cached.viewPassword === false) === (c.viewPassword === false)) {
       if (purpose === 'summary' ? isSummary(cached) : cached.raw && cached.key && (!c.fields?.length || Array.isArray(cached.fields))) return cached;
     }
     let key;
     try {
       key = await resolveKey(c);
-      return await readLogin(c, key, purpose);
+      return await readLogin(c, key, purpose, sync.profile, stamp);
     } catch (e) {
       console.warn('Skipping undecryptable item', c.id, e);
     } finally {
@@ -376,19 +444,27 @@ export async function saveCipher(s, userKey, item, v, authorize) {
   const c = item ? structuredClone(item.raw) : { type: 1, organizationId: null, folderId: null, favorite: false, reprompt: 0, login: {} };
   c.login ||= {};
   const now = new Date().toISOString();
-  if (item?.password && item.password !== v.password) {
+  const hidden = item?.raw?.viewPassword === false;
+  if (!hidden && item?.password && item.password !== v.password) {
     c.passwordHistory = [{ password: c.login.password, lastUsedDate: now }, ...(c.passwordHistory || [])].slice(0, 5);
     c.login.passwordRevisionDate = now;
   }
   c.name = await e(v.name);
   c.notes = await e(v.notes);
-  Object.assign(c.login, { username: await e(v.username), password: await e(v.password), totp: await e(v.totp) });
-  c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
+  c.login.username = await e(v.username);
+  if (!hidden) {
+    c.login.password = await e(v.password);
+    c.login.totp = await e(v.totp);
+  }
+  // Keep encrypted URLs omitted from an older offline profile's verified view
+  // when a user is saving an unrelated field. Never sign an omitted URL.
+  const sameUris = item && item.uris.length === v.uris.length && item.uris.every((uri, n) => uri === v.uris[n]);
+  if (!sameUris) c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
     const i = item?.uris.indexOf(u) ?? -1; // an edited URL keeps the match type of the one in its place
     return {
       uri: await encrypt(u, key),
       uriChecksum: await encrypt(b64(await sha256(u)), key), // official clients drop a URI whose checksum doesn't match
-      match: item?.raw.login?.uris?.[i >= 0 ? i : n]?.match ?? null,
+      match: item?.uriStamp ? item.m?.[i >= 0 ? i : n] ?? null : item?.raw.login?.uris?.[i >= 0 ? i : n]?.match ?? null,
     };
   }));
   // one passkey per login, as in the official clients: saving one replaces the old
@@ -539,6 +615,22 @@ export function matches(item, url, equiv) {
   });
 }
 
+// A domain or host match may cover HTTP even when the entry was saved for HTTPS.
+export function allowsFillTransport(item, href, equiv) {
+  let page;
+  try { page = new URL(href); } catch { return false; }
+  if (page.protocol !== 'http:') return page.protocol === 'https:';
+  page.protocol = 'https:';
+  return !item.uris.some((uri, index) => {
+    const strategy = item.m?.[index];
+    if (strategy === 5) return false;
+    try {
+      const saved = toURL(uri);
+      return saved.protocol === 'https:' && (saved.hostname === page.hostname || matches({ uris: [uri], m: [strategy] }, page.href, equiv));
+    } catch { return false; }
+  });
+}
+
 // The logins for a page, best first: last used (used: {'account:cipher': time}), then vault order (rank).
 export const forSite = (items, url, equiv, rank, used = {}) => (Array.isArray(items) ? items : []).filter((i) => matches(i, url, typeof equiv === 'function' ? equiv(i) : equiv))
   .sort((x, y) => (used[`${y.a}:${y.id}`] || 0) - (used[`${x.a}:${x.id}`] || 0) || rank(x.a) - rank(y.a));
@@ -560,7 +652,11 @@ const toJSON = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v
 const clientData = (type, o, origin) => te.encode(JSON.stringify({ type, challenge: o.challenge, origin, crossOrigin: false }));
 // The signature counter stays 0 (allowed by WebAuthn), so signing in never writes to the vault.
 const authData = async (rpId, flags, extra = []) => concat(await sha256(rpId), [flags, 0, 0, 0, 0], extra);
-const UP_UV_BE_BS = 0x1d, AT = 0x40; // user present + verified, backup eligible + backed up (synced), attested data
+const UP_BE_BS = 0x19, UV = 0x04, AT = 0x40; // user present, synced backup, user verification, attested data
+function passkeyFlags(preference, verified) {
+  if (preference === 'required' && verified !== true) throw new Error('User verification required');
+  return UP_BE_BS | (verified === true ? UV : 0);
+}
 
 // WebCrypto signs ECDSA as r|s; WebAuthn wants DER.
 function der(sig) {
@@ -575,12 +671,13 @@ function der(sig) {
 }
 
 // o: PublicKeyCredentialCreationOptions as JSON. Returns the passkey to store and the result for the page.
-export async function passkeyCreate(o, origin, rpId) {
+export async function passkeyCreate(o, origin, rpId, verified = false) {
+  const flags = passkeyFlags(o.authenticatorSelection?.userVerification, verified);
   const kp = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
   const id = crypto.randomUUID(), rawId = credIdBytes(id);
   const pub = new Uint8Array(await subtle.exportKey('raw', kp.publicKey)); // 04 | x | y
   const cose = concat([0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32], pub.slice(1, 33), [0x22, 0x58, 32], pub.slice(33)); // EC2, ES256, P-256
-  const auth = await authData(rpId, UP_UV_BE_BS | AT, concat(new Uint8Array(16), [0, rawId.length], rawId, cose)); // zero AAGUID
+  const auth = await authData(rpId, flags | AT, concat(new Uint8Array(16), [0, rawId.length], rawId, cose)); // zero AAGUID
   const att = concat([0xa3], cborText('fmt'), cborText('none'), cborText('attStmt'), [0xa0], cborText('authData'), cborBytes(auth));
   const passkey = {
     credentialId: id, keyType: 'public-key', keyAlgorithm: 'ECDSA', keyCurve: 'P-256', keyValue: b64u(await subtle.exportKey('pkcs8', kp.privateKey)),
@@ -596,8 +693,8 @@ export async function passkeyCreate(o, origin, rpId) {
 }
 
 // p: a decrypted passkey; o: PublicKeyCredentialRequestOptions as JSON.
-export async function passkeyGet(p, o, origin) {
-  const auth = await authData(p.rpId, UP_UV_BE_BS);
+export async function passkeyGet(p, o, origin, verified = false) {
+  const auth = await authData(p.rpId, passkeyFlags(o.userVerification, verified));
   const cd = clientData('webauthn.get', o, origin);
   const key = await subtle.importKey('pkcs8', unb64u(p.keyValue), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const sig = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, concat(auth, await sha256(cd))));

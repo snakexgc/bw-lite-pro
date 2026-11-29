@@ -16,20 +16,50 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await button(popup, 'Create Send').click();
   await heading(popup, 'Send created').waitFor();
   await button(popup, 'Copy link').click();
+  await popup.waitForFunction(() => typeof window.fixtureClipboard === 'string');
   const textLink = await popup.evaluate(() => window.fixtureClipboard);
   assert.match(new URL(textLink).hash, /^#\/send\/[\w-]+\/[\w-]{22}$/);
   await button(popup, 'Back').click();
   const textCard = popup.locator('.send-card').filter({ has: heading(popup, textName) });
   await textCard.waitFor();
   assert.deepEqual(await textCard.locator('button').evaluateAll(buttons => buttons.map(b =>
-    [b.textContent, b.classList.contains('quiet')])), [['Copy link', true], ['Edit', true], ['Delete', true]]);
+    [b.textContent, b.classList.contains('quiet')])), [['Copy link', true], ['View Send', true], ['Delete', true]]);
   await button(textCard, 'Delete').click();
   await button(textCard, 'Cancel').click();
-  await button(textCard, 'Edit').click();
+  await button(textCard, 'View Send').click();
+  assert.equal(await popup.locator('[name=text]').isDisabled(), true);
+  await button(popup, 'Create with a new link').click();
+  const newName = textName + ' copy';
+  await popup.locator('[name=name]').fill(newName);
   await popup.locator('[name=text]').fill('An updated fixture message');
-  await button(popup, 'Save').click();
+  await button(popup, 'Create Send').click();
+  await heading(popup, 'Send created').waitFor();
+  await button(popup, 'Copy link').click();
+  await popup.waitForFunction(original => window.fixtureClipboard !== original, textLink);
+  await button(popup, 'Back').click();
+  const copy = popup.locator('.send-card').filter({ has: heading(popup, newName) });
+  await button(copy, 'Delete').click();
+  await button(copy, 'Delete').click();
+  await copy.waitFor({ state: 'detached' });
   await button(textCard, 'Copy link').click();
-  assert.equal(await popup.evaluate(() => window.fixtureClipboard), textLink);
+  await popup.waitForFunction(original => window.fixtureClipboard === original, textLink);
+
+  // The owner still has the authenticated deletion route if the stored seed is unreadable.
+  await popup.route('**/api/sends', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.data.push({ id: 'damaged-fixture', type: 0, key: 'invalid' });
+    await route.fulfill({ response, json: data });
+  });
+  await button(popup, 'Refresh').click();
+  const damaged = popup.locator('.send-card').filter({ hasText: 'damaged-fixture' });
+  await damaged.waitFor();
+  assert.equal(await button(damaged, 'Delete').count(), 1);
+  assert.equal(await button(damaged, 'Copy link').count(), 0);
+  await button(damaged, 'Delete').click();
+  await damaged.getByText('Permanently delete “damaged-fixture”?').waitFor();
+  await button(damaged, 'Cancel').click();
+  await popup.unroute('**/api/sends');
 
   await button(popup.locator('.main-nav'), 'Vault').click();
   await button(popup, 'Manage vaults').click();
@@ -79,10 +109,10 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   for (const [name, id] of [[fileName, secondId], [textName, firstId]]) {
     await account.selectOption(id);
     const card = popup.locator('.send-card').filter({ has: heading(popup, name) });
-    await button(card, 'Edit').click();
+    await button(card, 'View Send').click();
     if (name === fileName) assert.equal(await popup.locator('.send-filename').textContent(), fileName);
     else {
-      assert.equal(await popup.locator('[name=text]').inputValue(), 'An updated fixture message');
+      assert.equal(await popup.locator('[name=text]').inputValue(), 'A private fixture message');
       await button(popup, 'Back').click();
     }
     const actions = name === fileName ? popup.locator('.send-form') : card;
@@ -93,5 +123,5 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
     await popup.locator('.send-status').filter({ hasText: 'deleted' }).waitFor();
     assert.equal(await card.count(), 0);
   }
-  console.log('Chromium Send navigation, text editing, copy, account isolation, file window, upload and deletion ok');
+  console.log('Chromium Send navigation, independent links, unreadable revocation controls, file upload and deletion ok');
 }

@@ -23,7 +23,11 @@ async function seedVault(popup) {
     const list = JSON.stringify([{ a: id, id: 'sample', name: 'Sample login', username: 'fixture-member',
       password: 'fixture-password', uris: ['https://account.example.test/'] }]);
     await chrome.storage.local.set({
-      accounts: [{ id, email, label: 'Fixture', server: 'https://vault.example.test', kdf, protectedKey, lastSync: Date.now() }],
+      accounts: [{ id, email, label: 'Fixture', server: 'https://vault.example.test', kdf, protectedKey, generatorPolicies: [], lastSync: Date.now() }],
+      'fixture:profile': { organizations: [] }, 'fixture:ids': ['sample'],
+      'fixture:c:sample': { id: 'sample', type: 1, name: await bw.encrypt('Sample login', key),
+        login: { username: await bw.encrypt('fixture-member', key), password: await bw.encrypt('fixture-password', key),
+          uris: [{ uri: await bw.encrypt('https://account.example.test/', key) }] } },
       'fixture:index4': await bw.encrypt(list, key),
       'fixture:generatorHistory': await bw.encrypt(JSON.stringify([
         { value: legacy, mode: 'passphrase', createdAt: 1700000000000 },
@@ -45,6 +49,72 @@ async function openGenerator(page) {
 }
 
 const historyRows = page => page.locator('.generator-history-list li');
+
+async function checkEditorOwner(page) {
+  await page.evaluate(async () => {
+    const bw = await import('./bw.js');
+    const key = crypto.getRandomValues(new Uint8Array(64));
+    const { accounts } = await chrome.storage.local.get('accounts');
+    const restricted = { id: 'restricted', type: 1, viewPassword: false, edit: false,
+      name: await bw.encrypt('Restricted login', key), login: { totp: await bw.encrypt('PRIVATESEED', key) } };
+    const personal = { id: 'normal', type: 1, name: await bw.encrypt('Second login', key), login: {} };
+    await chrome.storage.local.set({ accounts: [...accounts, { ...accounts[0], id: 'second', label: 'Second',
+      generatorPolicies: [{ type: 2, enabled: true, data: { minLength: 37 } }] }],
+      'second:profile': { organizations: [] }, 'second:ids': [restricted.id, personal.id],
+      'second:c:restricted': restricted, 'second:c:normal': personal });
+    await chrome.storage.session.set({ 'second:key': bw.b64(key) });
+  });
+  await page.reload();
+  await page.getByText('Restricted login', { exact: true }).waitFor();
+  const card = name => page.locator('.login-card').filter({ hasText: name });
+  await button(card('Restricted login'), 'edit').click();
+  assert.ok(await page.getByLabel('TOTP', { exact: true }).isDisabled(), 'restricted seed is unavailable in the editor');
+  assert.equal(await page.getByLabel('TOTP', { exact: true }).inputValue(), '');
+  await button(page, 'Cancel').click();
+  for (const existing of [true, false]) {
+    if (existing) await button(card('Second login'), 'edit').click();
+    else {
+      await button(page, 'new').click();
+      await page.getByRole('combobox').selectOption('second');
+    }
+    await button(page, 'Gen').click();
+    const pass = page.locator('label').filter({ has: button(page, 'Gen') }).locator('input');
+    await page.waitForFunction(el => el.value.length > 0, await pass.elementHandle());
+    const value = await pass.inputValue();
+    assert.equal(value.length, 37);
+    await page.waitForFunction(async value => {
+      const bw = await import('./bw.js');
+      const slot = 'second:generatorHistory', data = (await chrome.storage.local.get(slot))[slot];
+      const key = (await chrome.storage.session.get('second:key'))['second:key'];
+      if (!data) return false;
+      return JSON.parse(new TextDecoder().decode(await bw.decrypt(data, bw.unb64(key)))).some(row => row.value === value);
+    }, value);
+    if (!existing) {
+      await page.getByRole('combobox').selectOption('fixture');
+      assert.equal(await pass.inputValue(), '', 'a generated credential cannot move into another account');
+    }
+    await button(page, 'Cancel').click();
+  }
+  const leaked = await page.evaluate(async () => {
+    const bw = await import('./bw.js');
+    async function history(id) {
+      const slot = id + ':generatorHistory', keySlot = id + ':key';
+      const data = (await chrome.storage.local.get(slot))[slot];
+      const key = (await chrome.storage.session.get(keySlot))[keySlot];
+      return data ? JSON.parse(new TextDecoder().decode(await bw.decrypt(data, bw.unb64(key)))).map(row => row.value) : [];
+    }
+    const first = new Set(await history('fixture'));
+    return (await history('second')).some(value => first.has(value));
+  });
+  assert.equal(leaked, false);
+  await button(card('Second login'), 'edit').click();
+  await page.evaluate(async () => {
+    const slot = 'second:c:normal';
+    await chrome.storage.local.set({ [slot]: { ...(await chrome.storage.local.get(slot))[slot], viewPassword: false } });
+  });
+  await page.locator('#search').waitFor({ timeout: 3000 });
+  assert.equal(await button(page, 'Gen').count(), 0, 'a changed permission closes the existing editor');
+}
 
 // A sync in another extension context can hold the vault lock. Generated
 // values must still appear immediately and survive closing the popup.
@@ -242,7 +312,7 @@ async function checkToolbarLayout(driver) {
     const items = Array.from({ length: 50 }, (_, i) => ({ a: 'fixture', id: String(i), name: 'Entry ' + i,
       username: 'member-' + i, password: 'fixture-password', uris: ['https://site-' + i + '.example.test/'] }));
     const history = items.map(item => ({ value: 'Synthetic passphrase ' + item.id, mode: 'passphrase', createdAt: Date.now() }));
-    await chrome.storage.session.set({ 'fixture:summary': JSON.stringify(items.map(bw.toVaultSummary)) });
+    await chrome.storage.session.set({ 'fixture:summary6': JSON.stringify(items.map(bw.toVaultSummary)) });
     await chrome.storage.local.set({ 'fixture:generatorHistory': await bw.encrypt(JSON.stringify(history), bw.unb64(key)) });
   });
   popup = await open();
@@ -481,6 +551,7 @@ try {
   await checkHistory(afterClear, expected);
   await checkToolbarLayout(afterClear);
   await checkGenerationDuringSync(context, afterClear, popupUrl);
+  await checkEditorOwner(afterClear);
   console.log('ok: generator history, per-entry copy status, 50-entry limit, locking, clearing and toolbar layout');
 } finally {
   await context.close();

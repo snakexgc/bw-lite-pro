@@ -36,7 +36,7 @@
     if (globalThis.origin === 'null' || (manualSelection && (window !== top || document.hidden))) return null;
     const compatibility = ({ fillTargets: f }) => Number(!!f.user && user) + Number(f.passwords.length > 0 && pass) + Number(!!f.otp && otp);
     const accept = g => eligible(g, false) && (compatibility(g) > 0 || (custom && g.kind === 'login' && fillAnchor(g.fillTargets)))
-      && (!manualSelection || globalThis.bwliteSafeAction(g));
+      && globalThis.bwliteSafeAction(g);
     const group = forms.analyze(null, { loose: true, accept });
     if (!group) return null;
     const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -95,11 +95,12 @@
         if (assignments(current, username, password, code, fields).get(el) !== value) continue;
       }
       if (manualSelection && (window !== top || document.hidden)) break;
-      if ((automatic || manualSelection) && !globalThis.bwliteSafeAction(group)) break;
+      if (!globalThis.bwliteSafeAction(group)) return false;
       if (automatic && (edited.has(el) || el.value)) continue;
       writeField(el, value);
       filled = true;
     }
+    if (filled && !globalThis.bwliteSafeAction(group)) return false;
     if (filled && !automatic && code && href === location.href) navigator.clipboard?.writeText(code).catch(() => {});
     return filled;
   };
@@ -135,6 +136,8 @@
         const cs = getComputedStyle(menu);
         if (cs.opacity !== '1' || cs.visibility !== 'visible' || document.elementFromPoint(e.clientX, e.clientY) !== menu) return closeMenu();
         closeMenu();
+        const group = forms.analyze(field);
+        if (href !== location.href || group?.root !== expectedRoot || group.kind !== kind || !globalThis.bwliteSafeAction(group)) return;
         const c = await chrome.runtime.sendMessage({ bwliteFillKey: l.k }).catch(() => null);
         if (c && href === location.href && field.isConnected) {
           bwliteFill(c.username, c.password, c.code, field, { fields: c.fields, root: expectedRoot, kind });
@@ -150,7 +153,7 @@
     if (globalThis.origin === 'null' || !(f instanceof HTMLInputElement)) return;
     const group = forms.analyze(f);
     const targets = group?.fillTargets;
-    if (!targets || (f !== targets.user && !targets.passwords.includes(f) && f !== targets.otp)) return;
+    if (!targets || !globalThis.bwliteSafeAction(group) || (f !== targets.user && !targets.passwords.includes(f) && f !== targets.otp)) return;
     const request = menuRequest, href = location.href;
     const logins = await chrome.runtime.sendMessage({ bwliteMenu: true }).catch(() => null);
     if (logins?.length && href === location.href && f.isConnected && f.getRootNode().activeElement === f

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import * as bw from '../bw.js';
-import { readVaultIndex, readVaultItem, writeVaultSummary } from '../vault-cache.js';
+import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault-cache.js';
 
 async function cacheChecks(raw, full, summary, profile, key) {
   const stored = new Map([['account:profile', profile], ['account:ids', [raw.id]], ['account:c:' + raw.id, raw]]);
@@ -12,7 +12,7 @@ async function cacheChecks(raw, full, summary, profile, key) {
     remove: async keys => [keys].flat().forEach(k => stored.delete(k)),
     getKeys: async () => [...stored.keys()],
   };
-  const disk = 'account:index5', old = 'account:index4';
+  const disk = 'account:index6', old = 'account:index4';
   const expected = JSON.parse(JSON.stringify([{ ...summary, a: 'account' }]));
   async function checkDiskIndex() {
     const recovered = await readVaultIndex(local, 'account', key);
@@ -22,6 +22,13 @@ async function cacheChecks(raw, full, summary, profile, key) {
     assert.ok(bw.isVaultList(plain));
   }
   await checkDiskIndex(); // Build without a server from source ciphers.
+  stored.set(old, await bw.encrypt('[]', key));
+  stored.set('account:index5', await bw.encrypt('[]', key));
+  stored.set('account:summary6', JSON.stringify(expected));
+  await clearLegacyLists(local, ['account'], local);
+  assert.equal(stored.has('account:summary6'), false, 'a warm session cannot bypass finishing an interrupted index migration');
+  await checkDiskIndex();
+  assert.ok(!stored.has(old) && !stored.has('account:index5'), 'restart finishes clearing both obsolete indexes');
   stored.set(disk, await bw.encrypt(JSON.stringify([{ ...expected[0], password: 'must not survive' }]), key));
   await checkDiskIndex(); // A stale full row in the new format must be replaced.
   stored.delete(disk);
@@ -34,6 +41,9 @@ async function cacheChecks(raw, full, summary, profile, key) {
   const selected = await readVaultItem(local, expected[0], key, 'password');
   assert.equal(selected.password, full.password);
   assert.equal(selected.totp, undefined);
+  stored.set('account:c:' + raw.id, { ...raw, reprompt: 0 });
+  assert.equal(await vaultItemIsCurrent(local, expected[0]), false, 'new policy invalidates already selected data');
+  stored.set('account:c:' + raw.id, raw);
   for (const change of [{ rev: 'other' }, { reprompt: false }, { viewPassword: true }]) {
     await assert.rejects(readVaultItem(local, { ...expected[0], ...change }, key, 'password'),
       error => error.messageId === 'loginChanged');
@@ -48,14 +58,14 @@ async function cacheChecks(raw, full, summary, profile, key) {
   } finally { warning.mock.restore(); }
   assert.equal(stored.get(disk), savedIndex, 'an unreadable encrypted vault must not be replaced by an empty list');
 
-  const slot = 'account:summary';
+  const slot = 'account:summary6';
   stored.set(slot, 'stale');
   const failing = error => ({ ...local, set: async () => { throw error; } });
   assert.equal(await writeVaultSummary(failing(new Error('QUOTA_BYTES quota exceeded')), 'account', 'large'), false);
   assert.equal(stored.has(slot), false);
   stored.set(slot, 'previous');
   await assert.rejects(writeVaultSummary(failing(new Error('ordinary storage failure')), 'account', 'new'), /ordinary storage failure/);
-  assert.equal(stored.get(slot), 'previous');
+  assert.equal(stored.has(slot), false, 'a stale session snapshot must not survive an interrupted write');
 }
 
 export async function vaultSummaryChecks() {
@@ -68,11 +78,12 @@ export async function vaultSummaryChecks() {
   const cipherKey = crypto.getRandomValues(new Uint8Array(64));
   const e = value => bw.encrypt(value, cipherKey);
   const url = 'https://example.test/login';
+  const checksum = await e(bw.b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url)))));
   const raw = {
     type: 1, id: 'selected', revisionDate: '1', key: await bw.encrypt(cipherKey, key),
     name: await e('Portal'), notes: await e('private note'), reprompt: 1, viewPassword: false,
     login: { username: await e('alice'), password: await e('private password'), totp: await e('private seed'),
-      uris: [{ uri: await e(url), match: 3 }], fido2Credentials: [{
+      uris: [{ uri: await e(url), uriChecksum: checksum, match: 3 }], fido2Credentials: [{
         rpId: await e('example.test'), credentialId: await e('credential'), userName: await e('alice'),
         keyValue: await e('private signing key'), userHandle: await e('private handle'),
       }] },
@@ -81,9 +92,38 @@ export async function vaultSummaryChecks() {
   const profile = { privateKey: 'unrelated-invalid-private-key', organizations: [{ id: 'unused', key: 'invalid' }] };
   const sync = { profile, ciphers: [raw] };
   const [summary] = await bw.listVault(sync, key);
+  const persisted = structuredClone(raw);
+  persisted.login.uris = raw.login.uris.map(({ match, uriChecksum, uri }) => ({ match, uriChecksum, uri }));
+  assert.equal(await bw.uriSourceStamp(persisted, profile), summary.uriStamp,
+    'storage may reorder object properties without changing any URI or policy');
+  const mixed = structuredClone(raw);
+  mixed.login.uris.unshift({ uri: await e('https://unverified.test'), match: 1 },
+    { uri: await e('https://wrong.test'), uriChecksum: checksum, match: 5 });
+  assert.deepEqual((await bw.listVault({ profile, ciphers: [mixed] }, key))[0].uris, [url],
+    'keyed login URLs must validate individually');
+  assert.deepEqual((await bw.decryptLogin(mixed, profile, key)).m, [3]);
+  const keyless = { ...mixed, key: undefined };
+  assert.deepEqual((await bw.listVault({ profile: { accountKeys: { securityState: { securityVersion: 2 } } }, ciphers: [keyless] }, cipherKey))[0].uris, [url]);
+  assert.deepEqual((await bw.listVault({ profile: {}, ciphers: [keyless] }, cipherKey))[0].uris, ['https://unverified.test', url]);
+  {
+    const data = { 'u:profile': { privateKey: '' }, 'u:ids': [keyless.id], ['u:c:' + keyless.id]: keyless };
+    const local = { get: async slots => Object.fromEntries([slots].flat().map(k => [k, data[k]])),
+      set: async values => Object.assign(data, values), remove: async slots => [slots].flat().forEach(k => delete data[k]) };
+    assert.deepEqual((await readVaultIndex(local, 'u', cipherKey))[0].uris, [url],
+      'pre-upgrade persisted profiles do not establish that unchecked keyless URLs are safe');
+    data['u:profile'] = { requireUriChecksums: false };
+    delete data['u:index6'];
+    assert.deepEqual((await readVaultIndex(local, 'u', cipherKey))[0].uris, ['https://unverified.test', url],
+      'confirmed Crypto V1 accounts can use old keyless URLs after sync');
+  }
+  const cachedUrls = new Map([[summary.id, summary]]);
+  const removedChecksum = structuredClone(raw);
+  delete removedChecksum.login.uris[0].uriChecksum;
+  assert.deepEqual((await bw.listVault({ profile, ciphers: [removedChecksum] }, key, cachedUrls))[0].uris, [],
+    'a retained revision cannot override changed URI security inputs');
   assert.ok(bw.isVaultList([summary]));
   assert.deepEqual(JSON.parse(JSON.stringify(summary)), {
-    id: raw.id, rev: '1', name: 'Portal', username: 'alice', uris: [url], m: [3],
+    id: raw.id, rev: '1', name: 'Portal', username: 'alice', uris: [url], m: [3], uriStamp: summary.uriStamp,
     hasPassword: true, hasTotp: true, hasFields: true, note: true, reprompt: true, viewPassword: false,
     passkeys: [{ rpId: 'example.test', credentialId: 'credential', userName: 'alice' }],
   });
@@ -137,7 +177,8 @@ export async function vaultSummaryChecks() {
     organizations: [...profile.organizations, { id: 'selected-org', key: '4.' + bw.b64(wrapped) }],
   };
   const orgItem = { ...raw, organizationId: 'selected-org', key: await bw.encrypt(cipherKey, orgKey) };
-  assert.deepEqual(await bw.listVault({ profile: orgProfile, ciphers: [orgItem] }, key), [summary]);
+  assert.deepEqual(await bw.listVault({ profile: orgProfile, ciphers: [orgItem] }, key),
+    [{ ...summary, uriStamp: await bw.uriSourceStamp(orgItem, orgProfile) }]);
   assert.equal((await bw.decryptLogin(orgItem, orgProfile, key, 'fill')).password, response.password);
 
   const size = 1000;

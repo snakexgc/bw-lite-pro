@@ -45,13 +45,14 @@ async function seedLogins({ entries, legacy }) {
       id: item.id, type: 1, revisionDate: item.rev, viewPassword: item.viewPassword,
       reprompt: item.reprompt ? 1 : 0, name: await enc(item.name),
       login: { username: await enc(item.username), password: await enc(item.password), totp: await enc(item.totp),
-        uris: await Promise.all(item.uris.map(async (uri, i) => ({ uri: await enc(uri), match: item.m?.[i] }))) },
+        uris: await Promise.all(item.uris.map(async (uri, i) => ({ uri: await enc(uri), match: item.m?.[i],
+          uriChecksum: await enc(bw.b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(uri))))) }))) },
     })));
     const list = JSON.stringify(legacy ? items : items.map(bw.toVaultSummary));
     await chrome.storage.local.set({ [id + ':ids']: items.map(i => i.id), [id + ':profile']: { privateKey: '' },
-      [id + (legacy ? ':index4' : ':index5')]: await bw.encrypt(list, key),
+      [id + (legacy ? ':index4' : ':index6')]: await bw.encrypt(list, key),
       ...Object.fromEntries(raws.map(raw => [id + ':c:' + raw.id, raw])) });
-    await chrome.storage.session.set({ [id + (legacy ? ':list' : ':summary')]: list });
+    await chrome.storage.session.set({ [id + (legacy ? ':list' : ':summary6')]: list });
   }
 }
 
@@ -143,7 +144,7 @@ try {
     const bw = await import('./bw.js');
     const cache = await chrome.storage.session.get(null);
     return ['personal', 'team'].every(id => !(id + ':list' in cache)
-      && bw.isVaultList(JSON.parse(cache[id + ':summary'])) && !cache[id + ':summary'].includes('fixture-password'));
+      && bw.isVaultList(JSON.parse(cache[id + ':summary6'])) && !cache[id + ':summary6'].includes('fixture-password'));
   }), 'upgrading offline replaces legacy plaintext lists with summaries for both accounts');
   const workspace = popup.locator('.login-card').filter({ has: popup.getByText(items[0].username, { exact: true }) });
   assert.equal(await workspace.count(), 1, 'logins for the same workspace share a card');
@@ -297,7 +298,7 @@ try {
   assert.equal(await user.inputValue(), 'studio-member');
   assert.equal(await password.inputValue(), 'studio-fixture');
   assert.equal(await site.frameLocator('iframe').locator('[type="password"]').inputValue(), '', 'manual selection fills the top-level form');
-  assert.deepEqual(await worker.evaluate(async () => JSON.parse((await chrome.storage.session.get('team:summary'))['team:summary'])
+  assert.deepEqual(await worker.evaluate(async () => JSON.parse((await chrome.storage.session.get('team:summary6'))['team:summary6'])
     .find(i => i.id === 'studio').uris), ['https://studio.sample.test/login']);
 
   await site.reload();
@@ -325,7 +326,7 @@ try {
   await stalePopup.close();
   const changedPopup = await reviewStudio();
   const changeStudio = patch => worker.evaluate(async fields => {
-    const key = 'team:summary';
+    const key = 'team:summary6';
     const cached = JSON.parse((await chrome.storage.session.get(key))[key]);
     Object.assign(cached.find(item => item.id === 'studio'), fields);
     const rawKey = 'team:c:studio', raw = (await chrome.storage.local.get(rawKey))[rawKey];

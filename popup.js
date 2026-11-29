@@ -1,7 +1,7 @@
 import * as bw from './bw.js';
-import { clearLegacyLists, readVaultIndex, readVaultItem, writeVaultSummary } from './vault-cache.js';
+import { clearLegacyLists, legacyIndexes, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from './vault-cache.js';
 import { fillTab, findFillSites, loginsBySite, prepareManualFill, fillManualSelection } from './autofill.js';
-import { withStateLock, mutateAccounts } from './coord.js';
+import { withStateLock, mutateAccounts, readAccountsWithoutLegacyTrust } from './coord.js';
 import { t, errorText } from './i18n/messages.js';
 
 document.documentElement.lang = t('interfaceLanguage');
@@ -11,7 +11,7 @@ const collator = new Intl.Collator();
 
 // accounts: ordered list (the order is the autofill priority) of
 //   { id, server, email, label, kdf, protectedKey, tokens, lastSync, persistKey? }
-// Per account in local storage: `${id}:index5` (encrypted search metadata), `${id}:ids`,
+// Per account in local storage: `${id}:index6` (encrypted search metadata), `${id}:ids`,
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Session storage holds the unlock key and searchable summaries. Read secrets from the selected cipher.
 let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '';
@@ -23,6 +23,7 @@ let pk, sv, tabSites = [];
 let saveCancelled = false;
 let saveTimer;
 let generatorState;
+let editingItem;
 let sendAccountId;
 
 function h(tag, props = {}, ...kids) {
@@ -50,6 +51,7 @@ function dropAccountKey(id) {
   delete lists[id];
 }
 const validAccount = (a) => {
+  // An older HTTP vault remains available offline. The network boundary enforces current TLS rules.
   if (!a || !/^[\w-]{1,64}$/.test(a.id) || typeof a.server !== 'string' || typeof a.email !== 'string') return false;
   try { return /^https?:$/i.test(new URL(a.server).protocol); } catch { return false; }
 };
@@ -80,19 +82,23 @@ const rank = (id) => accounts.findIndex((a) => a.id === id);
 // its old complete array back after another popup has changed it.
 const updateAccounts = (mutate) => mutateAccounts(local, async (current) => normalizedAccounts(await mutate(normalizedAccounts(current))))
   .then((next) => adoptAccounts(next));
-const patchAccountsUnlocked = async (id, patch) => {
-  const current = normalizedAccounts((await local.get('accounts')).accounts);
-  const next = current.map((a) => a.id === id ? { ...a, ...patch } : a);
-  await local.set({ accounts: next });
-  adoptAccounts(next);
-  return acct(id);
-};
 const update = (a, patch) => updateAccounts((list) => list.map((x) => x.id === a.id ? { ...x, ...patch } : x));
-const sess = (a, locked = false) => ({
-  server: a.server,
-  tokens: a.tokens,
-  onTokens: (tokens) => locked ? patchAccountsUnlocked(a.id, { tokens }) : update(a, { tokens }),
-});
+function sess(a) {
+  const { id, server, protectedKey } = a;
+  let expected = a.tokens;
+  return { server, tokens: expected, onTokens: async tokens => {
+    await updateAccounts(list => {
+      const current = list.find(row => row.id === id);
+      if (!current || current.server !== server || current.protectedKey !== protectedKey
+        || current.tokens?.access !== expected?.access || current.tokens?.refresh !== expected?.refresh) {
+        adoptAccounts(list);
+        throw new Error(t('loginChanged'));
+      }
+      return list.map(row => row === current ? { ...row, tokens } : row);
+    });
+    expected = tokens;
+  } };
+}
 const accountTask = (a, fn) => withStateLock(async () => {
   const latest = normalizedAccounts((await local.get('accounts')).accounts);
   if (!latest.some((x) => x.id === a.id)) return;
@@ -148,7 +154,7 @@ async function start() {
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'generatorPreferences', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     mode === 'pk' || mode === 'save' ? session.get(`${mode}:${modeKey}`) : {}, chrome.tabs.query({ active: true, currentWindow: true })]);
-  await clearLegacyLists(session, normalizedAccounts(st.accounts).map(a => a.id));
+  await clearLegacyLists(session, normalizedAccounts(st.accounts).map(a => a.id), local);
   if (mode === 'pk') {
     if (!(pk = s[`pk:${modeKey}`])) return window.close();
     if (!['create', 'get'].includes(pk.kind) || typeof pk.id !== 'string' || !Number.isInteger(pk.tabId)
@@ -184,7 +190,7 @@ async function start() {
   // Re-read each account before publishing a key so a suspended decrypt cannot
   // resurrect an account that another popup just removed.
   await withStateLock(async () => {
-    const latest = normalizedAccounts((await local.get('accounts')).accounts);
+    const latest = normalizedAccounts(await readAccountsWithoutLegacyTrust(local));
     adoptAccounts(latest);
     const currentSession = await session.get(accounts.map(a => `${a.id}:key`));
     for (const a of accounts) {
@@ -229,34 +235,55 @@ async function migrate() {
 }
 
 // "Never lock" (like Bitwarden's Never timeout) also keeps the key in local storage so it survives a browser restart.
-async function setKey(a, key) {
+async function setKey(a, key, fields, expectedWrapper = a.protectedKey) {
   await withStateLock(async () => {
     const latest = normalizedAccounts((await local.get('accounts')).accounts);
-    if (!latest.some((x) => x.id === a.id)) return;
+    if (!latest.some(x => x.id === a.id && x.server === a.server && x.email === a.email && x.protectedKey === expectedWrapper)) {
+      bw.clearKey(key);
+      throw new Error(t('vaultLockedForFill'));
+    }
     adoptAccounts(latest);
     const current = acct(a.id);
     const k = bw.b64(key);
+    const upgraded = fields?.requireUriChecksums === true && !current.requireUriChecksums;
     const { neverLock } = await local.get('neverLock');
     const next = latest.map((x) => {
       if (x.id !== a.id) return x;
-      const copy = { ...x };
+      const copy = { ...x, ...fields };
+      if (copy.protectedKey !== x.protectedKey) delete copy.generatorPolicies;
       if (neverLock) copy.persistKey = k;
       else delete copy.persistKey;
       return copy;
     });
+    const oldSession = await session.get(`${a.id}:key`);
+    if (oldSession[`${a.id}:key`] !== k || upgraded) await session.remove([`${a.id}:key`, `${a.id}:summary6`, `${a.id}:summary`, `${a.id}:list`]);
     if (keys[a.id] && keys[a.id] !== key) dropAccountKey(a.id);
-    keys[a.id] = key;
-    await local.set({ accounts: next });
+    const changes = { accounts: next };
+    if (upgraded) {
+      const slot = a.id + ':profile';
+      const stored = (await local.get(slot))[slot];
+      changes[a.id + ':index6'] = null;
+      if (stored) changes[slot] = { ...stored, requireUriChecksums: true };
+      delete lists[a.id];
+    }
+    await local.set(changes);
     adoptAccounts(next);
     await session.set({ [`${current.id}:key`]: k });
+    keys[a.id] = key;
   });
 }
 
-async function setList(a, items) {
+async function setList(a, items, changes, obsolete = []) {
   if (acct(a.id) !== a || !keys[a.id]) return;
   if (!bw.isVaultList(items)) throw new Error(t('invalidVaultCache'));
   const list = JSON.stringify(items);
-  await local.set({ [`${a.id}:index5`]: await bw.encrypt(list, keys[a.id]) });
+  const index = await bw.encrypt(list, keys[a.id]);
+  // The state lock excludes readers while we retire the old session copy. A
+  // popup closing at any await leaves either complete disk generation readable.
+  await session.remove(`${a.id}:summary6`);
+  await local.set({ ...changes, ...Object.fromEntries(obsolete.map(slot => [slot, null])),
+    [`${a.id}:index6`]: index, [`${a.id}:generation`]: crypto.randomUUID() });
+  await local.remove([...legacyIndexes(a.id), ...obsolete]);
   // A vault that exceeds the browser's session quota can still search and fill from the disk index.
   await writeVaultSummary(session, a.id, list);
   lists[a.id] = items;
@@ -293,29 +320,49 @@ const failures = (todo, res) =>
 
 // Sync button / Ctrl+S, refreshStale() on open, and an account with no local data yet. Unchanged items aren't decrypted again.
 // The download runs outside the state lock so background.js (autofill, badge) isn't blocked while it waits on the network.
-const syncAccount = async (a) => {
+const syncAccount = a => withStateLock(async () => {
   if (acct(a.id) !== a || !keys[a.id]) return;
-  const sync = await bw.api(sess(a), '/sync');
-  return accountTask(a, () => syncAccountNow(a, sync));
-};
+  const key = keys[a.id], protectedKey = a.protectedKey, server = a.server, slot = a.id + ':generation';
+  // A save or deletion may commit during the download. Retry from that complete
+  // generation rather than publishing the older response over the mutation.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const generation = (await local.get(slot))[slot];
+    if (keys[a.id] !== key || a.protectedKey !== protectedKey || a.server !== server) return;
+    const session = sess(a), sync = await bw.api(session, '/sync');
+    const conflicted = await accountTask(a, async () => {
+      if (keys[a.id] !== key || a.protectedKey !== protectedKey || a.server !== server) return false;
+      if (a.tokens?.access !== session.tokens?.access || a.tokens?.refresh !== session.tokens?.refresh
+        || (await local.get(slot))[slot] !== generation) return true;
+      await syncAccountNow(a, sync);
+      return false;
+    });
+    if (!conflicted) return;
+  }
+  throw new Error(t('loginChanged'));
+}, 'bwlite:sync:' + a.id);
 async function syncAccountNow(a, sync) {
   const p = `${a.id}:`;
   if (acct(a.id) !== a || !keys[a.id]) return;
   const prev = new Map((Array.isArray(lists[a.id]) ? lists[a.id] : []).map((i) => [i.id, i]));
-  const items = (await bw.listVault(sync, keys[a.id], prev)).map((i) => ({ ...i, a: a.id }));
+  const stored = await local.get([`${p}ids`, `${p}profile`]);
+  const profile = { privateKey: sync.profile.privateKey, organizations: (sync.profile.organizations || []).map(({ id, key }) => ({ id, key })),
+    requireUriChecksums: !!a.requireUriChecksums || bw.requiresUriChecksums(sync.profile) || bw.requiresUriChecksums(stored[`${p}profile`]) };
+  const items = (await bw.listVault({ ...sync, profile }, keys[a.id], prev)).map((i) => ({ ...i, a: a.id }));
   if (acct(a.id) !== a || !keys[a.id]) return;
   const ids = sync.ciphers.map((c) => c.id), keep = new Set(ids);
-  const stored = await local.get(`${p}ids`);
   const old = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
   // raw ciphers stored one key per item so editing reads just the one it needs
-  await local.remove(old.filter((id) => !keep.has(id)).map((id) => `${p}c:${id}`));
+  const obsolete = old.filter(id => !keep.has(id)).map(id => `${p}c:${id}`);
   const d = sync.domains || {};
   const eq = [...(d.equivalentDomains || []), ...(d.globalEquivalentDomains || []).filter((g) => !g.excluded).map((g) => g.domains)];
   // only what decrypting needs; the rest of the profile (hint, names, security stamp) stays off disk
-  const profile = { privateKey: sync.profile.privateKey, organizations: (sync.profile.organizations || []).map(({ id, key }) => ({ id, key })) };
-  await local.set({ [`${p}profile`]: profile, [`${p}ids`]: ids, [`${p}eq`]: eq, ...Object.fromEntries(sync.ciphers.map((c) => [`${p}c:${c.id}`, c])) });
-  await setList(a, items);
-  await patchAccountsUnlocked(a.id, { lastSync: Date.now() });
+  const policies = sync.policiesNew ?? sync.policies;
+  const generatorPolicies = Array.isArray(policies) ? policies.filter(p => p?.type === 2 && p.enabled === true) : null;
+  const next = normalizedAccounts((await local.get('accounts')).accounts)
+    .map(row => row.id === a.id ? { ...row, lastSync: Date.now(), generatorPolicies, requireUriChecksums: profile.requireUriChecksums } : row);
+  await setList(a, items, { accounts: next, [`${p}profile`]: profile, [`${p}ids`]: ids, [`${p}eq`]: eq,
+    ...Object.fromEntries(sync.ciphers.map(c => [`${p}c:${c.id}`, c])) }, obsolete);
+  adoptAccounts(next);
   await loadEquiv();
 }
 
@@ -352,6 +399,8 @@ function loginView() {
   const pw = h('input', { type: 'password', required: true, oninput: resetVerification });
   const label = h('input', { placeholder: t('defaultLabel') });
   const code = h('input', { id: 'login-code', autocomplete: 'one-time-code', inputMode: 'numeric' });
+  const remember = h('input', { type: 'checkbox', id: 'remember-two-factor' });
+  const rememberField = h('label', { className: 'check' }, remember, t('rememberTwoFactor'));
   const codeLabel = h('label', { htmlFor: code.id });
   const codeLabels = { '2fa': 'authenticatorCode', email: 'emailCode', device: 'deviceCode' };
   const switchButton = h('button', { type: 'button', className: 'link', onclick: () => runVerification(async () => {
@@ -360,7 +409,7 @@ function loginView() {
   }) }, t('switchVerificationMethod'));
   const emailButton = h('button', { type: 'button', className: 'link', onclick: () => runVerification(sendEmail) });
   const codeField = h('div', { className: 'login-code', hidden: true },
-    h('div', { className: 'inline' }, codeLabel, switchButton, emailButton), code);
+    h('div', { className: 'inline' }, codeLabel, switchButton, emailButton), code, rememberField);
   const btn = h('button', { className: 'primary' }, t('logIn'));
   const cancel = h('button', { type: 'button', onclick: accountsView }, t('cancel'));
   const err = h('p', { className: 'err', role: 'alert' });
@@ -370,6 +419,8 @@ function loginView() {
     if (method !== next) code.value = '';
     method = next;
     codeField.hidden = !method;
+    rememberField.hidden = method !== '2fa' && method !== 'email';
+    if (rememberField.hidden) remember.checked = false;
     code.required = Boolean(method);
     if (!method) return;
     codeLabel.textContent = t(codeLabels[method]);
@@ -395,7 +446,7 @@ function loginView() {
   function runVerification(action) {
     if (btn.disabled) return;
     return run(btn, err, async () => {
-      const controls = [server, email, pw, code, switchButton, emailButton, cancel];
+      const controls = [server, email, pw, code, remember, switchButton, emailButton, cancel];
       for (const control of controls) control.disabled = true;
       try { await action(); }
       finally {
@@ -408,17 +459,29 @@ function loginView() {
   const form = h('form', {
     onsubmit: (e) => {
       e.preventDefault();
-      const verification = method && { kind: method, value: code.value.trim() };
+      const verification = method && { kind: method, value: code.value.trim(), remember: !rememberField.hidden && remember.checked === true };
       if (verification && !verification.value) return code.focus();
       return runVerification(async () => {
-        const srv = server.value.trim().replace(/\/+$/, ''), mail = email.value.trim();
+        const endpoint = bw.vaultServerUrl(server.value);
+        const srv = endpoint.href.replace(/\/$/, ''), mail = email.value.trim();
+        const sameVault = a => {
+          if (a.email.toLowerCase() !== mail.toLowerCase()) return false;
+          try { return bw.vaultServerUrl(a.server).href === endpoint.href; } catch { return false; }
+        };
+        adoptAccounts((await local.get('accounts')).accounts);
         // the same vault again (after a master password or KDF change elsewhere) is logged in again in place
-        const old = accounts.find((a) => a.server === srv && a.email.toLowerCase() === mail.toLowerCase());
+        const old = accounts.find(sameVault);
+        const expectedWrapper = old?.protectedKey;
+        const trusted = old?.rememberedTwoFactorToken;
         if (!st.deviceId) await local.set({ deviceId: (st.deviceId = crypto.randomUUID()) }); // one id per install avoids new-device emails
         let r;
         try {
-          r = await bw.login(srv, mail, pw.value, st.deviceId, verification, old?.twoFactorToken);
+          r = await bw.login(srv, mail, pw.value, st.deviceId, verification, trusted);
         } catch (e) {
+          if (trusted && (e.methods?.some(m => m !== 'device') || e.messageId === 'unsupportedTwoFactor')) {
+            await updateAccounts(list => list.map(a => a.id === old.id && a.rememberedTwoFactorToken === trusted
+              ? { ...a, rememberedTwoFactorToken: null } : a));
+          }
           if (!e.methods) {
             if (e.messageId === 'unsupportedTwoFactor') resetVerification();
             throw e;
@@ -433,10 +496,19 @@ function loginView() {
         }
         pw.value = '';
         resetVerification();
-        const fields = { kdf: r.kdf, protectedKey: r.protectedKey, tokens: r.tokens, ...(r.twoFactorToken && { twoFactorToken: r.twoFactorToken }) };
+        const fields = { kdf: r.kdf, protectedKey: r.protectedKey, tokens: r.tokens };
+        if (r.requireUriChecksums) fields.requireUriChecksums = true;
+        if (verification?.remember) fields.rememberedTwoFactorToken = r.twoFactorToken || null;
         const a = old || { id: newId(), server: srv, email: mail, label: label.value.trim() || mail, ...fields };
-        await (old ? update(old, fields) : updateAccounts((list) => [...list, a]));
-        await setKey(a, r.userKey);
+        if (!old) await updateAccounts(list => {
+          if (list.some(sameVault)) throw new Error(t('loginChanged'));
+          return [...list, a];
+        });
+        await setKey(a, r.userKey, fields, old ? expectedWrapper : a.protectedKey);
+        if (!verification?.remember && trusted && r.twoFactorToken && r.twoFactorToken !== trusted) {
+          await updateAccounts(list => list.map(x => x.id === a.id && x.rememberedTwoFactorToken === trusted
+            ? { ...x, rememberedTwoFactorToken: r.twoFactorToken } : x));
+        }
         await syncAccount(a);
         merge();
         openUnlockedView();
@@ -460,8 +532,10 @@ function unlockView() {
     onsubmit: (e) => {
       e.preventDefault();
       run(btn, err, async () => {
-        const opened = await Promise.all(todo.map((a) =>
-          bw.unlock(pw.value, a.email, a.kdf, a.protectedKey).then((k) => setKey(a, k)).then(() => true, (e) => e)));
+        const opened = await Promise.all(todo.map(a => {
+          const wrapper = a.protectedKey;
+          return bw.unlock(pw.value, a.email, a.kdf, wrapper).then(k => setKey(a, k, undefined, wrapper)).then(() => true, e => e);
+        }));
         if (!opened.includes(true)) throw new Error([...new Set(opened.map((e) => errorText(e)))].join('\n'));
         pw.value = '';
         const problems = await loadVaults();
@@ -487,7 +561,11 @@ function accountsView() {
       onclick: () => (remove.textContent === t('confirmAction') ? removeAccount(a) : (remove.textContent = t('confirmAction'))),
     }, t('remove'));
     return h('div', { className: 'row' },
-      h('div', { className: 'info' }, label, h('small', {}, accounts.length > 1 && vaultTag(a.id), `${a.email} · ${new URL(a.server).host}${keys[a.id] ? '' : ' · ' + t('locked')}`)),
+      h('div', { className: 'info' }, label, h('small', {}, accounts.length > 1 && vaultTag(a.id), `${a.email} · ${new URL(a.server).host}${keys[a.id] ? '' : ' · ' + t('locked')}`),
+        a.rememberedTwoFactorToken && h('button', { className: 'link', onclick: async () => {
+          await update(a, { rememberedTwoFactorToken: null });
+          accountsView();
+        } }, t('forgetTwoFactor'))),
       h('div', { className: 'actions' },
         h('button', { title: t('raisePriority'), disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
         h('button', { title: t('lowerPriority'), disabled: i === accounts.length - 1, onclick: () => move(i, 1) }, '↓'),
@@ -531,9 +609,9 @@ async function removeAccount(a) {
     const stored = await local.get(`${p}ids`);
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
     try {
-      await local.remove([`${p}index`, `${p}index2`, `${p}index3`, `${p}index4`, `${p}index5`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
+      await local.remove([...legacyIndexes(a.id), `${p}index6`, `${p}generation`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
     } finally {
-      await session.remove([`${p}key`, `${p}summary`, `${p}list`]);
+      await session.remove([`${p}key`, `${p}summary6`, `${p}summary`, `${p}list`]);
     }
     const { used = {} } = await local.get('used');
     await local.set({ used: Object.fromEntries(Object.entries(used || {}).filter(([k]) => !k.startsWith(`${a.id}:`))) });
@@ -561,16 +639,8 @@ async function lockAll() {
   unlockView();
 }
 
-async function fullItem(a, raw) {
-  if (!a || !keys[a.id] || !raw || typeof raw !== 'object') throw new Error(t('loginUnavailable'));
-  const { [`${a.id}:profile`]: profile } = await local.get(`${a.id}:profile`);
-  if (!profile || typeof profile !== 'object' || typeof profile.privateKey !== 'string') throw new Error(t('profileMissing'));
-  const item = await bw.decryptLogin(raw, profile, keys[a.id]);
-  return { ...item, a: a.id };
-}
-
 async function latestList(a, restoreSession = false) {
-  const slot = `${a.id}:summary`;
+  const slot = `${a.id}:summary6`;
   const stored = (await session.get(slot))[slot];
   if (stored != null) {
     try {
@@ -587,21 +657,27 @@ async function latestList(a, restoreSession = false) {
 async function keyIsCurrent(id, key) {
   if (!key || keys[id] !== key) return false;
   const slot = `${id}:key`;
-  const active = (await session.get(slot))[slot];
-  return keys[id] === key && active === bw.b64(key);
+  const [open, stored] = await Promise.all([session.get(slot), local.get('accounts')]);
+  const a = acct(id);
+  return keys[id] === key && open[slot] === bw.b64(key) && !!a &&
+    stored.accounts?.some(other => other.id === id && other.server === a.server && other.protectedKey === a.protectedKey);
+}
+
+async function itemIsCurrent(item, key) {
+  return await vaultItemIsCurrent(local, item) && await keyIsCurrent(item.a, key);
 }
 
 async function loadItem(i, purpose = 'full') {
   const key = keys[i.a], before = viewVersion;
   if (!await keyIsCurrent(i.a, key) || before !== viewVersion) throw new Error(t('vaultLockedForFill'));
   const item = await readVaultItem(local, i, key, purpose);
-  if (!await keyIsCurrent(i.a, key) || before !== viewVersion) throw new Error(t('loginUnavailable'));
+  if (!await itemIsCurrent(i, key) || before !== viewVersion) throw new Error(t('loginUnavailable'));
   return item;
 }
-const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i)));
+const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'edit')));
 
 // Bitwarden's master password re-prompt: the password must open this vault's key again, then the list comes back and next runs.
-function repromptView(i, next) {
+function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisLogin'))) {
   const a = acct(i.a);
   const pw = h('input', { type: 'password', required: true });
   const btn = h('button', { className: 'primary' }, t('continueButton'));
@@ -609,6 +685,7 @@ function repromptView(i, next) {
   const form = h('form', {
     onsubmit: (e) => {
       e.preventDefault();
+      if (btn.disabled) return;
       return run(btn, err, async () => {
         const before = viewVersion;
         const k = a && keys[a.id] && await bw.unlock(pw.value, a.email, a.kdf, a.protectedKey);
@@ -617,11 +694,13 @@ function repromptView(i, next) {
         } finally { if (k) bw.clearKey(k); }
         if (viewVersion !== before) return;
         pw.value = '';
-        if (mode !== 'save') vaultView();
+        if (mode !== 'save' && mode !== 'pk') vaultView();
         await next();
       });
     },
-  }, field(t('masterPasswordFor', i.name || t('thisLogin')), pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: mode === 'save' ? closeSave : vaultView }, t('cancel'))), err);
+  }, field(label, pw), h('div', { className: 'inline' }, btn, h('button', {
+    type: 'button', onclick: mode === 'save' ? closeSave : mode === 'pk' ? () => answer(CANCEL) : vaultView,
+  }, t('cancel'))), err);
   showView(title(brand()), form);
   pw.focus();
 }
@@ -632,12 +711,12 @@ async function storeCipher(a, raw) {
   const p = `${a.id}:`;
   const stored = await local.get(`${p}ids`);
   const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
-  await local.set({ [`${p}c:${raw.id}`]: raw, [`${p}ids`]: ids.includes(raw.id) ? ids : [...ids, raw.id] });
   const base = (await latestList(a)) ?? [];
   const { [`${p}profile`]: profile } = await local.get(`${p}profile`);
   const [summary] = await bw.listVault({ profile, ciphers: [raw] }, keys[a.id]);
   if (!summary) throw new Error(t('decryptLoginFailed'));
-  await setList(a, [...base.filter((i) => i.id !== raw.id), { ...summary, a: a.id }].sort(byName));
+  await setList(a, [...base.filter((i) => i.id !== raw.id), { ...summary, a: a.id }].sort(byName),
+    { [`${p}c:${raw.id}`]: raw, [`${p}ids`]: ids.includes(raw.id) ? ids : [...ids, raw.id] });
   merge();
 }
 
@@ -650,9 +729,8 @@ async function deleteItem(item) {
     const p = `${a.id}:`;
     const stored = await local.get(`${p}ids`);
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
-    await local.remove(`${p}c:${item.id}`);
-    await local.set({ [`${p}ids`]: ids.filter((id) => id !== item.id) });
-    await setList(a, ((await latestList(a)) ?? []).filter((i) => i.id !== item.id));
+    await setList(a, ((await latestList(a)) ?? []).filter((i) => i.id !== item.id),
+      { [`${p}ids`]: ids.filter(id => id !== item.id) }, [`${p}c:${item.id}`]);
     merge();
     vaultView();
   });
@@ -662,7 +740,8 @@ async function saveItem(a, item, value, permitted = async () => true) {
   let saved = false;
   if (acct(a.id) !== a || !keys[a.id]) return saved;
   const key = keys[a.id];
-  const authorize = async () => acct(a.id) === a && await permitted() && await keyIsCurrent(a.id, key);
+  const authorize = async () => acct(a.id) === a && await permitted()
+    && (!item || await vaultItemIsCurrent(local, item)) && await keyIsCurrent(a.id, key);
   if (item && (!item.raw || item.raw.edit === false)) throw new Error(item?.raw?.edit === false ? t('readOnlyLogin') : t('loginUnavailable'));
   // Keep the revision captured when the edit form opened. Reloading a newer
   // raw cipher here would turn a concurrent edit into an overwrite instead
@@ -700,7 +779,7 @@ async function fill(item, write, failureMessage = 'noLoginForm', verified = fals
   if (!key) return status(t('vaultLockedForFill'));
   if (item.reprompt && !verified) return repromptView(item, () => fill(item, write, failureMessage, true));
   const before = viewVersion;
-  const guard = () => before === viewVersion && keyIsCurrent(item.a, key);
+  const guard = async () => before === viewVersion && await itemIsCurrent(item, key) && before === viewVersion;
   try {
     const selected = await loadItem(item, 'fill');
     const code = selected.totp ? (await bw.totp(selected.totp).catch(() => null))?.code : null;
@@ -724,6 +803,7 @@ function clearListWork() {
 }
 
 function showView(...nodes) {
+  editingItem = undefined;
   viewVersion++;
   clearListWork();
   delete app.dataset.mainTab;
@@ -761,10 +841,23 @@ function generatorHistory(account, key) {
   };
   return {
     getHistory: () => request('list'),
-    addHistory: entry => request('add', { entry }),
+    addHistory: (entry, source) => request('add', { entry, source }),
     markCopied: (id, status) => request('mark', { id, status }),
     clearHistory: () => request('clear'),
   };
+}
+
+async function generatorPolicies(account) {
+  const read = async () => (await local.get('accounts')).accounts?.find(a =>
+    a.id === account.id && a.server === account.server && a.protectedKey === account.protectedKey)?.generatorPolicies;
+  let policies = await read();
+  if (!Array.isArray(policies)) {
+    // Upgrades need one sync before the generator can use the account's policies offline.
+    await syncAccount(account);
+    policies = await read();
+    if (!Array.isArray(policies)) throw new Error(t('genPolicyUnavailable'));
+  }
+  return policies;
 }
 
 async function generatorView() {
@@ -778,9 +871,9 @@ async function generatorView() {
   const panel = h('div', { className: 'main-scroll' });
   showMainTab('generator', [], panel);
   try {
-    const { createGeneratorView } = await import('./generator-view.js');
+    const [{ createGeneratorView }, policies] = await Promise.all([import('./generator-view.js'), generatorPolicies(account)]);
     if (!panel.isConnected || generatorState !== state) return;
-    panel.append(createGeneratorView({ h, state, website: host || '', ...generatorHistory(account, key),
+    panel.append(createGeneratorView({ h, state, policies, website: host || '', ...generatorHistory(account, key),
       savePreferences: async preferences => {
         st.generatorPreferences = structuredClone(preferences);
         await local.set({ generatorPreferences: st.generatorPreferences });
@@ -808,7 +901,7 @@ async function sendView(accountId = sendAccountId, initialType) {
   const panel = h('div', { className: 'main-scroll' });
   showMainTab('send', [], panel);
 
-  const current = () => keys[id] === key && acct(id)?.server === server && acct(id)?.protectedKey === protectedKey;
+  const current = () => panel.isConnected && keys[id] === key && acct(id)?.server === server && acct(id)?.protectedKey === protectedKey;
   const authorize = async () => {
     const [stored, open] = await Promise.all([local.get('accounts'), session.get(keySlot)]);
     return current() && open[keySlot] === bw.b64(key) &&
@@ -817,9 +910,10 @@ async function sendView(accountId = sendAccountId, initialType) {
   try {
     const [api, { createSendView }] = await Promise.all([import('./send.js'), import('./send-view.js')]);
     if (!panel.isConnected || !current()) return;
-    const link = item => {
-      if (!panel.isConnected || !current()) throw new Error(t('vaultClosedDuringSave'));
-      return api.sendLink(server, item);
+    const link = async item => {
+      const result = await api.sendLink(server, item, key);
+      if (!await authorize()) throw new Error(t('vaultClosedDuringSave'));
+      return result;
     };
     const toolbar = chrome.extension.getViews({ type: 'popup' }).includes(window);
     panel.append(createSendView({
@@ -834,10 +928,20 @@ async function sendView(accountId = sendAccountId, initialType) {
       } : undefined,
       operations: {
         list: () => api.listSends(sess(account), key, authorize),
-        create: draft => api.saveSend(sess(account), key, draft, null, authorize),
-        update: (item, draft) => api.saveSend(sess(account), key, draft, item, authorize),
+        get: item => api.getSend(sess(account), key, item, authorize),
+        create: async (draft, source) => {
+          let leaving = false;
+          const onLeave = () => { leaving = true; };
+          window.addEventListener('pagehide', onLeave);
+          const allowed = () => !leaving && authorize();
+          try {
+            return await (source ? api.copyTextSend(sess(account), key, source, draft, allowed) :
+              api.createSend(sess(account), key, draft, allowed));
+          }
+          finally { window.removeEventListener('pagehide', onLeave); }
+        },
         remove: item => api.deleteSend(sess(account), item.id, authorize),
-        removePassword: item => api.removeSendPassword(sess(account), key, item, authorize),
+        openWebVault: () => chrome.tabs.create({ url: api.sendManagementUrl(server) }),
         link,
       },
     }));
@@ -854,7 +958,7 @@ function totpButton(item) {
     const { totp } = await loadItem(item, 'totp');
     const now = Date.now();
     const { code, remaining } = await bw.totp(totp, now);
-    if (!await keyIsCurrent(item.a, key)) throw new Error(t('vaultLockedForFill'));
+    if (!await itemIsCurrent(item, key)) throw new Error(t('vaultLockedForFill'));
     return { code, expires: Math.floor(now / 1000) + remaining };
   };
   const copyCode = async () => {
@@ -999,7 +1103,7 @@ function vaultView() {
   const multi = accounts.length > 1;
   const siteFor = loginsBySite(vault, tabSites, i => equiv.get(i.a), rank, st.used);
   const here = [...siteFor.keys()];
-  const topSite = tabSites.find(site => site.frameId === 0 && site.href === pageUrl);
+  const topSite = pageUrl?.startsWith('https://') && tabSites.find(site => site.frameId === 0 && site.href === pageUrl);
   const fillHere = item => fill(item, (selected, code, guard) => fillTab(tab.id, selected, equiv.get(item.a), code, guard, siteFor.get(item)));
   let top;
   const q = h('input', {
@@ -1104,13 +1208,22 @@ function editView(item) {
   if (mode === 'save') return closeSave();
   const name = h('input', { value: item ? item.name : host || '', required: true });
   const user = h('input', { value: item?.username || '' });
-  const hidden = item?.viewPassword === false; // hidden by an organization policy: left empty, the saved one is kept
-  const pass = h('input', { type: 'password', value: hidden ? '' : item?.password || '', placeholder: hidden ? t('orgHidden') : null });
-  const totp = h('input', { value: item?.totp || '', placeholder: t('totpPlaceholder') });
+  const hidden = item?.viewPassword === false;
+  const pass = h('input', { type: 'password', disabled: hidden, value: hidden ? '' : item?.password || '', placeholder: hidden ? t('orgHidden') : null });
+  const totp = h('input', { disabled: hidden, value: hidden ? '' : item?.totp || '', placeholder: t(hidden ? 'orgHidden' : 'totpPlaceholder') });
   const uris = h('textarea', { rows: 2, value: (item ? item.uris : host ? [new URL(tab.url).origin] : []).join('\n'), placeholder: t('oneUrlPerLine') });
   const notes = h('textarea', { rows: 3, value: item?.notes || '' });
   const target = !item && unlocked().length > 1 && h('select', {}, unlocked().map((a) => h('option', { value: a.id }, a.label)));
   const readOnly = item?.raw.edit === false;
+  const owner = () => acct(item?.a || (target ? target.value : unlocked()[0]?.id));
+  let generatedFor;
+  if (target) target.addEventListener('change', () => {
+    if (generatedFor && generatedFor !== target.value) {
+      pass.value = '';
+      pass.type = 'password';
+      generatedFor = undefined;
+    }
+  });
   const btn = h('button', { className: 'primary', disabled: readOnly }, readOnly ? t('readOnly') : t('save'));
   const err = h('p', { className: 'err' });
   // second click confirms; the item goes to the server's trash
@@ -1124,9 +1237,10 @@ function editView(item) {
       if (readOnly) return;
       run(btn, err, async () => {
         if (totp.value.trim()) await bw.totp(totp.value.trim()); // reject a bad secret before saving it
-        const a = acct(item?.a || (target ? target.value : unlocked()[0].id));
+        const a = owner();
+        if (!a || (generatedFor && generatedFor !== a.id)) throw new Error(t('vaultClosedDuringSave'));
         if (!await saveItem(a, item, {
-          name: name.value.trim(), username: user.value, password: hidden && !pass.value ? item.password : pass.value, totp: totp.value.trim(), notes: notes.value,
+          name: name.value.trim(), username: user.value, password: pass.value, totp: totp.value.trim(), notes: notes.value,
           uris: uris.value.split('\n').map((u) => u.trim()).filter(Boolean),
         })) throw new Error(t('vaultClosedDuringSave'));
         vaultView();
@@ -1136,25 +1250,31 @@ function editView(item) {
     target && field(t('vault'), target),
     field(t('nameLabel'), name), field(t('username'), user),
     field(t('password'), h('div', { className: 'inline' }, pass,
-      h('button', { type: 'button', onclick: () => (pass.type = pass.type === 'password' ? 'text' : 'password') }, t('show')),
-      h('button', { type: 'button', onclick: e => run(e.currentTarget, err, async () => {
-        const account = unlocked()[0];
+      !hidden && h('button', { type: 'button', onclick: () => (pass.type = pass.type === 'password' ? 'text' : 'password') }, t('show')),
+      !hidden && !readOnly && h('button', { type: 'button', onclick: e => run(e.currentTarget, err, async () => {
+        const account = owner();
         if (!account) throw new Error(t('vaultClosedDuringSave'));
         const key = keys[account.id];
         const previous = pass.value;
-        const { generate } = await import('./generator.js');
-        if (!pass.isConnected || keys[account.id] !== key || pass.value !== previous) return;
-        const value = generate('password', st.generatorPreferences?.password);
-        const entry = { id: crypto.randomUUID(), value, mode: 'password', createdAt: Date.now(), copied: false };
-        generatorHistory(account, key).addHistory(entry).catch(() => {
+        const { generate, requiredPasswordType } = await import('./generator.js');
+        const policies = await generatorPolicies(account);
+        if (item && !await itemIsCurrent(item, key)) throw new Error(t('loginChanged'));
+        if (!pass.isConnected || owner() !== account || keys[account.id] !== key || pass.value !== previous) return;
+        const mode = requiredPasswordType(policies) || 'password';
+        const value = generate(mode, st.generatorPreferences?.[mode], policies);
+        const entry = { id: crypto.randomUUID(), value, mode, createdAt: Date.now(), copied: false };
+        const source = item && { id: item.id, rev: item.rev };
+        if (!item?.reprompt) generatorHistory(account, key).addHistory(entry, source).catch(() => {
           if (pass.isConnected) err.textContent = t('genHistoryWriteError');
         });
+        generatedFor = account.id;
         pass.value = value;
         pass.type = 'text';
       }) }, t('generate')))),
     field(t('totpLabel'), totp), field(t('urls'), uris), field(t('notes'), notes),
     h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: vaultView }, t('cancel')), item && !readOnly && del), err);
   showView(title(item ? t('editLogin') : t('addLogin')), item && accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
+  editingItem = item;
   name.focus();
 }
 
@@ -1176,6 +1296,36 @@ function closeSave() {
 
 // A lock/removal in another popup revokes this window's in-memory keys and any hand-off UI.
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && document.getElementById('search')) {
+    const changed = Object.keys(changes).filter(slot => slot.endsWith(':index6'))
+      .map(slot => acct(slot.slice(0, -7))).filter(a => a && keys[a.id]);
+    if (changed.length) {
+      // Hide current codes as soon as another window commits a new generation.
+      const before = viewVersion;
+      clearListWork();
+      void Promise.allSettled(changed.map(a => accountTask(a, async () => {
+        lists[a.id] = await latestList(a) ?? [];
+      }))).then(() => {
+        merge();
+        if (before === viewVersion && document.getElementById('search')) vaultView();
+      });
+    }
+  }
+  if (area === 'local' && editingItem) {
+    const change = changes[`${editingItem.a}:c:${editingItem.id}`];
+    if (change && JSON.stringify(change.newValue) !== JSON.stringify(editingItem.raw)) {
+      vaultView();
+      status(t('loginChanged'));
+    }
+  }
+  if (area === 'local' && changes.accounts && generatorState && app.dataset.mainTab === 'generator') {
+    const { oldValue, newValue } = changes.accounts;
+    const policies = rows => rows?.find(a => a.id === generatorState.accountId)?.generatorPolicies;
+    if (JSON.stringify(policies(oldValue)) !== JSON.stringify(policies(newValue))) {
+      generatorState = undefined;
+      void generatorView();
+    }
+  }
   if (area !== 'session') return;
   const has = (key) => Object.prototype.hasOwnProperty.call(changes, key);
   if (mode === 'save' && has(`save:${modeKey}`) && changes[`save:${modeKey}`].newValue === undefined) return closeSave();
@@ -1222,9 +1372,10 @@ async function fitWindow() {
   } catch {}
 }
 
-// ponytail: user verification is the unlocked vault plus this click; there is no extra master password prompt.
+// Choosing a credential confirms presence. Only a fresh master-password check verifies its user.
 function passkeyView() {
-  const { kind, rpId, origin, options: o } = pk;
+  const request = pk;
+  const { kind, rpId, origin, options: o } = request;
   const err = h('p', { className: 'err' });
   const multi = unlocked().length > 1;
   const pkRow = (text, sub, btn) => h('div', { className: 'row' },
@@ -1233,10 +1384,28 @@ function passkeyView() {
     const b = h('button', { type: 'button', className: primary ? 'primary' : '', onclick: () => run(b, err, fn) }, text);
     return b;
   };
-  const authorized = async (a) => {
-    const id = typeof a === 'string' ? a : a?.id || a?.a;
-    const current = await session.get(`${id}:key`);
-    return !!id && !!keys[id] && current[`${id}:key`] === bw.b64(keys[id]);
+  const authorized = async (id, key) => {
+    if (!key || request !== pk || Date.now() >= request.expires) return false;
+    const handoff = `pk:${modeKey}`;
+    if (!await keyIsCurrent(id, key)) return false;
+    const current = await session.get(handoff);
+    return request === pk && Date.now() < request.expires && keys[id] === key && current[handoff]?.id === request.id;
+  };
+  let working = false;
+  const confirm = (a, item, use) => {
+    if (!a || working) return;
+    working = true;
+    const key = keys[a.id];
+    const proceed = async verified => {
+      try {
+        if (!await authorized(a.id, key) || (item && !await itemIsCurrent(item, key))) return answer(CANCEL);
+        await use(verified, key);
+      } finally { working = false; }
+    };
+    const preference = kind === 'get' ? o.userVerification : o.authenticatorSelection?.userVerification;
+    if (item?.reprompt || preference !== 'discouraged')
+      return repromptView({ a: a.id }, () => proceed(true), t('verifyPasskeyVault', a.label || a.email, rpId));
+    return proceed(false);
   };
   const ids = (list) => new Set((Array.isArray(list) ? list : [])
     .filter((c) => c && typeof c.id === 'string' && (c.type ?? 'public-key') === 'public-key').map((c) => c.id));
@@ -1256,36 +1425,35 @@ function passkeyView() {
     // a non-empty allow list stays a restriction even when all its entries are of an unknown type
     const rows = mine.filter((m) => !o.allowCredentials?.length || allow.has(m.id)).map(({ i, p }) =>
       pkRow(p.userName || i.username || t('noUsername'), `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
-        action(t('use'), true, async () => {
+        action(t('use'), true, () => confirm(acct(i.a), i, async (verified, key) => {
           const selected = await loadItem(i, 'passkey');
           const credential = selected.passkeys?.find(c => c.credentialId === p.credentialId && c.rpId?.toLowerCase() === rpId);
-          if (!pk || !credential) return answer(CANCEL);
-          const result = await bw.passkeyGet(credential, o, origin);
-          if (!await authorized(i.a)) return answer(CANCEL);
+          if (!credential || !await itemIsCurrent(i, key) || !await authorized(i.a, key)) return answer(CANCEL);
+          const result = await bw.passkeyGet(credential, o, origin, verified);
           await markUsed(i);
-          answer({ result });
-        })));
+          if (!await itemIsCurrent(i, key) || !await authorized(i.a, key)) return answer(CANCEL);
+          await answer({ result });
+        }))));
     return show(t('signInWithPasskey'), rows.length ? t('passkeysFor', rpId) : t('noPasskeys', rpId), rows);
   }
 
   const exclude = ids(o.excludeCredentials);
   // no auto-answer: the user may still want to add a security key next to it
   if (mine.some((m) => exclude.has(m.id))) return show(t('savePasskey'), t('passkeyExists'), []);
-  const save = async (a, item) => {
-    if (!a || !await authorized(a)) return answer(CANCEL);
-    const { passkey, result } = await bw.passkeyCreate(o, origin, rpId);
-    if (!await authorized(a)) return answer(CANCEL);
+  const save = (a, summary) => confirm(a, summary, async (verified, key) => {
+    const item = summary ? await loadItem(summary, 'edit') : null;
+    const { passkey, result } = await bw.passkeyCreate(o, origin, rpId, verified);
+    const canSave = async () => await authorized(a.id, key) && (!summary || await itemIsCurrent(summary, key));
+    if (!await canSave()) return answer(CANCEL);
     const v = item ? { ...item, passkey }
       : { name: o.rp.name || rpId, username: o.user.name || '', password: '', totp: '', notes: '', uris: [origin], passkey };
-    if (!pk) return; // timed out or cancelled meanwhile: never store a passkey the site won't receive
-    if (!await saveItem(a, item, v, () => !!pk)) return answer(CANCEL);
-    if (!await authorized(a)) return answer(CANCEL);
-    answer({ result });
-  };
+    if (!await saveItem(a, item, v, canSave) || !await authorized(a.id, key)) return answer(CANCEL);
+    await answer({ result });
+  });
   // existing logins for the site that have no passkey yet
   const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
     pkRow(i.username || t('noUsername'), `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
-      action(t('saveHere'), false, async () => save(acct(i.a), await loadItem(i)))));
+      action(t('saveHere'), false, () => save(acct(i.a), i))));
   const target = multi && h('select', {}, unlocked().map((a) => h('option', { value: a.id }, a.label)));
   const create = h('div', { className: 'inline' }, target,
     action(t('saveAsNew'), true, () => save(target ? acct(target.value) : unlocked()[0])));
@@ -1298,7 +1466,8 @@ function saveView() {
   const offer = sv;
   const { kind, username, password, origin, expires } = offer;
   const entry = kind === 'update' && vault.find(i => i.a === offer.a && i.id === offer.id);
-  if (kind === 'update' && (!entry || entry.rev !== offer.rev)) return closeSave();
+  if (kind === 'update' && (!entry || entry.viewPassword === false || !offer.uriStamp ||
+    entry.rev !== offer.rev || entry.uriStamp !== offer.uriStamp)) return closeSave();
   const err = h('p', { className: 'err' });
   const close = closeSave;
   const valid = () => !saveCancelled && sv === offer && expires > Date.now();
@@ -1311,29 +1480,21 @@ function saveView() {
       if (!valid()) return close();
       const a = acct(offer.a || (target ? target.value : unlocked()[0]?.id));
       if (!a || !keys[a.id]) return close();
-      const rawSlot = `${a.id}:c:${offer.id}`;
-      const raw = entry ? (await local.get(rawSlot))[rawSlot] : null;
-      if (!valid()) return close();
-      if (entry && (!raw || raw.id !== entry.id || raw.deletedDate || raw.revisionDate !== offer.rev || raw.edit === false))
-        throw new Error(t('loginChanged'));
       const authorize = async () => {
         const key = `${a.id}:key`, handoff = `save:${modeKey}`;
         const state = await session.get([key, handoff]);
         if (!valid() || !keys[a.id] || state[key] !== bw.b64(keys[a.id]) || state[handoff]?.expires !== expires) return false;
-        if (entry) {
-          const latest = (await local.get(rawSlot))[rawSlot];
-          if (!latest || latest.deletedDate || latest.edit === false || latest.revisionDate !== offer.rev || latest.reprompt !== raw.reprompt) return false;
-        }
+        if (entry && !await vaultItemIsCurrent(local, entry)) return false;
         return valid();
       };
       const write = async () => {
         if (!await authorize()) return close();
-        const item = entry ? await fullItem(a, raw) : null;
+        const item = entry ? await loadItem(entry, 'edit') : null;
         await saveItem(a, item, item ? { ...item, password }
           : { name: new URL(origin).hostname, username, password, totp: '', notes: '', uris: [origin] }, authorize);
         close();
       };
-      if (entry && (entry.reprompt || raw.reprompt === 1)) return repromptView(entry, write);
+      if (entry?.reprompt) return repromptView(entry, write);
       await write();
     }),
   }, kind === 'add' ? t('save') : t('update'));

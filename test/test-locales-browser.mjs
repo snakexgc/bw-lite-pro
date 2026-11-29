@@ -42,9 +42,16 @@ async function checkVerification(page, locale) {
     emails++;
     return route.fulfill({ status: 204 });
   });
-  await page.getByLabel(locale.server, { exact: true }).fill(server);
+  const insecure = 'http://vault.example.test';
+  let insecureRequests = 0;
+  await page.route(insecure + '/**', route => { insecureRequests++; return route.abort(); });
+  await page.getByLabel(locale.server, { exact: true }).fill(insecure);
   await page.getByLabel(locale.email, { exact: true }).fill('test@example.test');
   await page.getByLabel(locale.password, { exact: true }).fill('test password');
+  await page.getByRole('button', { name: locale.login, exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: 'HTTPS' }).waitFor();
+  assert.equal(insecureRequests, 0, 'the popup rejects remote HTTP before contacting the vault');
+  await page.getByLabel(locale.server, { exact: true }).fill(server);
   await page.getByRole('button', { name: locale.login, exact: true }).click();
   const switchMethod = page.getByRole('button', { name: locale.switchMethod, exact: true });
   const resend = page.getByRole('button', { name: locale.resendCode, exact: true });
@@ -57,6 +64,9 @@ async function checkVerification(page, locale) {
     return button.x;
   };
   await authenticator.fill('012345');
+  const rememberDevice = page.locator('#remember-two-factor');
+  assert.equal(await rememberDevice.isChecked(), false);
+  await rememberDevice.check();
   const authenticatorPosition = await checkButtonPosition();
   assert.equal(emails, 0);
   await switchMethod.click();
@@ -74,6 +84,7 @@ async function checkVerification(page, locale) {
   await page.getByLabel(locale.email, { exact: true }).fill('different@example.test');
   await switchMethod.waitFor({ state: 'hidden' });
   await emailCode.waitFor({ state: 'hidden' });
+  assert.equal(await rememberDevice.isChecked(), false, 'changing accounts clears the trust choice');
   assert.equal(await emailCode.inputValue(), '', 'changing credentials clears the previous challenge');
 }
 
@@ -108,7 +119,7 @@ for (const locale of cases) {
       const session = {};
       for (const account of accounts) {
         session[`${account.id}:key`] = key;
-        session[`${account.id}:summary`] = JSON.stringify([{
+        session[`${account.id}:summary6`] = JSON.stringify([{
           a: account.id, id: 'example', name: 'Account $1', username: `example-${account.id}`, hasPassword: true,
           uris: [`https://${account.id}.example.test/login`],
         }]);

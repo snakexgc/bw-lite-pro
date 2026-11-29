@@ -1,4 +1,4 @@
-import { generate, generatorDefaults } from './generator.js';
+import { generate, generatorDefaults, requiredPasswordType, policyMinimums, applyMinimums } from './generator.js';
 import { t } from './i18n/messages.js';
 
 const modes = { password: 'password', passphrase: 'genPassphrase', username: 'username' };
@@ -21,10 +21,14 @@ function initialOptions(preferences, website) {
   return options;
 }
 
-export function createGeneratorView({ h, state, website, savePreferences, getHistory, addHistory, markCopied, clearHistory,
+export function createGeneratorView({ h, state, website, policies, savePreferences, getHistory, addHistory, markCopied, clearHistory,
   copyText = value => navigator.clipboard.writeText(value) }) {
   const options = state.options ??= initialOptions(state.preferences, website);
   let mode = Object.hasOwn(modes, state.preferences?.mode) ? state.preferences.mode : 'password';
+  const forced = requiredPasswordType(policies);
+  if (forced && mode !== 'username') mode = forced;
+  const limits = Object.fromEntries(Object.keys(modes).map(m => [m, policyMinimums(m, policies)]));
+  for (const m of Object.keys(modes)) options[m] = applyMinimums(options[m], limits[m]);
   let preview;
   const historyIcons = new Map();
   const root = h('div', { className: 'generator' });
@@ -55,7 +59,9 @@ export function createGeneratorView({ h, state, website, savePreferences, getHis
     feedback.textContent = '';
     alert.textContent = '';
     try {
-      const entry = { id: crypto.randomUUID(), value: generate(mode, options[mode]), mode, createdAt: Date.now() };
+      const belowMinimum = [...controls.querySelectorAll('input[type=number]')].find(el => !el.disabled && el.validity.rangeUnderflow);
+      if (belowMinimum) throw new RangeError('invalidOptions');
+      const entry = { id: crypto.randomUUID(), value: generate(mode, options[mode], policies), mode, createdAt: Date.now() };
       preview = entry;
       addHistory(entry).catch(() => {
         if (preview === entry && root.contains(result)) alert.textContent = t('genHistoryWriteError');
@@ -130,10 +136,10 @@ export function createGeneratorView({ h, state, website, savePreferences, getHis
   }
 
   const checkbox = (key, label, description) => h('label', { className: 'generator-check', title: description },
-    h('input', { type: 'checkbox', name: key, checked: options[mode][key], ariaDescription: description,
+    h('input', { type: 'checkbox', name: key, checked: options[mode][key], disabled: limits[mode][key] === true, ariaDescription: description,
       onchange: e => update(key, e.target.checked) }), label);
   const number = (key, label, min, max, disabled = false) => row(t(label),
-    h('input', { type: 'number', name: key, value: options[mode][key], min, max, step: 1, disabled,
+    h('input', { type: 'number', name: key, value: options[mode][key], min: Math.max(min, limits[mode][key] || 0), max, step: 1, disabled,
       oninput: e => update(key, e.target.valueAsNumber) }));
   const textField = (key, label, type = 'text') => row(t(label),
     h('input', { type, name: key, autocomplete: 'off', spellcheck: false, value: options[mode][key], maxLength: key === 'separator' ? 1 : null,
@@ -181,7 +187,7 @@ export function createGeneratorView({ h, state, website, savePreferences, getHis
     const historyButton = button(t('genHistory'), () => showHistory(true), 'link generator-history-link');
     const modePicker = h('div', { role: 'group', className: 'generator-modes', ariaLabel: t('genType') },
       Object.entries(modes).map(([value, message]) => h('label', {},
-        h('input', { type: 'radio', name: 'generator-mode', value, checked: mode === value, onchange: () => chooseMode(value) }),
+        h('input', { type: 'radio', name: 'generator-mode', value, checked: mode === value, disabled: !!forced && value !== 'username' && value !== forced, onchange: () => chooseMode(value) }),
         h('span', {}, t(message)))));
     root.replaceChildren(h('h2', { className: 'generator-title' }, t('navGenerator')), modePicker,
       h('div', { className: 'generator-preview' }, result,

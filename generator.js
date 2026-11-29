@@ -173,10 +173,49 @@ function username(o) {
   return local + '@' + domain;
 }
 
-export function generate(mode, options = {}) {
+function activePolicies(policies) {
+  return policies.filter(p => p?.type === 2 && p.enabled === true).map(p => p.data || {});
+}
+
+export function requiredPasswordType(policies) {
+  const types = activePolicies(policies).map(p => p.overridePasswordType);
+  return types.includes('password') ? 'password' : types.includes('passphrase') ? 'passphrase' : null;
+}
+
+export function policyMinimums(mode, policies) {
+  const rows = activePolicies(policies);
+  if (mode === 'username' || !rows.length) return {};
+  const minimum = key => Math.max(0, ...rows.map(p => p[key] ?? 0));
+  const required = key => rows.some(p => p[key] === true);
+  if (mode === 'passphrase') return { words: minimum('minNumberWords'),
+    capitalize: required('capitalize'), includeNumber: required('includeNumber') };
+  const minDigits = Math.max(minimum('minNumbers'), Number(required('useNumbers')));
+  const minSpecial = Math.max(minimum('minSpecial'), Number(required('useSpecial')));
+  const uppercase = required('useUpper'), lowercase = required('useLower');
+  return { length: Math.max(minimum('minLength'), minDigits + minSpecial + Number(uppercase) + Number(lowercase)),
+    uppercase, lowercase, digits: minDigits > 0, special: minSpecial > 0, minDigits, minSpecial };
+}
+
+export function applyMinimums(options, limits) {
+  const result = { ...options };
+  for (const [key, value] of Object.entries(limits)) {
+    if (typeof value === 'number' && value > 0) result[key] = Math.max(result[key], value);
+    if (value === true) result[key] = true;
+  }
+  if (limits.length > 0) {
+    const requiredCharacters = Number(result.uppercase) + Number(result.lowercase)
+      + (result.digits ? result.minDigits : 0) + (result.special ? result.minSpecial : 0);
+    result.length = Math.max(result.length, requiredCharacters);
+  }
+  return result;
+}
+
+export function generate(mode, options = {}, policies = []) {
   if (!Object.hasOwn(generatorDefaults, mode) || !options || typeof options !== 'object') invalid();
   const defaults = generatorDefaults[mode];
-  const o = { ...defaults, ...options };
+  const forced = requiredPasswordType(policies);
+  if (forced && mode !== 'username' && mode !== forced) invalid('generatorPolicy');
+  const o = applyMinimums({ ...defaults, ...options }, policyMinimums(mode, policies));
   for (const [key, value] of Object.entries(defaults)) {
     if (typeof value === 'boolean' && typeof o[key] !== 'boolean') invalid();
   }

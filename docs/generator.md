@@ -6,7 +6,7 @@ Unlock your vault and open **Generator** at the bottom of the popup. Each time y
 
 The default password has 15 characters, with at least one uppercase letter, one lowercase letter, one digit and one symbol from `!@#$%^&*`. **Avoid ambiguous characters** is enabled by default and excludes uppercase `I` and `O`, lowercase `l`, and the digits `0` and `1`.
 
-Set **Length** to 5–128 and choose the character groups the site accepts. **Minimum digits** and **Minimum special characters** each accept 0–9 when their group is enabled. The **Gen** button in the login editor uses your saved password settings and adds its result to generator history.
+Set **Length** to 5–128 and choose the character groups the site accepts. **Minimum digits** and **Minimum special characters** each accept 0–9 when their group is enabled. The generator applies the owning vault's synced organization policies, including required character groups, minimum counts and any required password or passphrase mode.
 
 ## Passphrase
 
@@ -30,4 +30,4 @@ Open **Generator history** to see the last 50 passwords, passphrases and usernam
 - A green check means you successfully copied the result from the preview or its history row.
 - A gray circled question mark means the copy status is unknown. It appears after a failed copy or on an older entry saved without a copy status. Copy the result successfully to turn the question mark into a green check.
 
-History is stored in this browser profile and encrypted with the key of the first unlocked vault in your priority order. Locking the vault hides its history. Unlock it again to view the saved values. To erase that vault’s history, select **Clear history** and confirm with **Clear**.
+The Generator tab uses the first unlocked vault in your priority order. In the login editor, **Gen** uses the selected or existing login's vault for both its policy and its encrypted history. Switching the destination vault clears a generated password from the form. Credentials generated in an editor that required a master password re-prompt stay out of history. Locking a vault hides its history. To erase that vault’s history, select **Clear history** and confirm with **Clear**.

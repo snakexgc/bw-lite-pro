@@ -12,9 +12,11 @@ Automatic filling requires a same-origin form destination. It preserves existing
 - Press **Ctrl+Shift+L** (**Cmd+Shift+L** on macOS) to fill the top matching login. For an embedded sign-in form, click the intended field first. The extension matches the embedded page’s own URL and shows its host in the popup when it differs from the main page. If the shortcut cannot choose between providers, it opens the picker.
 - On a recognized sign-up form, choose an account to fill its username, password and password confirmation. If you use the site’s **Show password** control, you can still fill a recognized password field manually. The site’s visibility setting stays in effect.
 
+The popup, field menu and keyboard shortcut check the form’s submission destination before writing. The form and each submit button must send to the page’s own origin. Open the HTTPS page when a login saved for HTTPS matches an HTTP page.
+
 ## Use a login saved for another site
 
-In **Vault**, browse **All items** or search by entry name, username or saved URL across unlocked vaults. Click **Fill** on the entry, check the saved websites and the receiving website in the popup, then choose **Fill once**. This applies to the current form on the main page. The entry keeps its existing website settings. If the page or form changes during review, choose the entry again.
+In **Vault**, browse **All items** or search by entry name, username or saved URL across unlocked vaults. Click **Fill** on the entry, check the saved websites and the receiving website in the popup, then choose **Fill once**. This applies to the current form on the main HTTPS page. The entry keeps its existing website settings. If the page or form changes during review, choose the entry again.
 
 ## Save or update a login
 

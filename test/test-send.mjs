@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { listSends, removeSendPassword, saveSend, sendLink } from '../send.js';
+import { createSend, copyTextSend, deleteSend, getSend, listSends, sendLink, sendManagementUrl } from '../send.js';
 
 // Check the wire format against an independent recipient implementation, including
 // Azure storage, which the Vaultwarden integration fixture does not implement.
@@ -21,7 +21,8 @@ const base = { type: 'text', name: '测试 Send', text: 'example secret', hidden
 const fileContents = Buffer.from([0, 3, 255, 128, 0, 98]);
 const draftFile = { ...base, type: 'file', file: new File([fileContents], 'fixture.bin') };
 let row, rawRequest, storeType = 0, failUpload = false, deleted = 0;
-let uploaded, authorized = true, changeAccessAfterReservation = false;
+let uploaded, authorized = true, changeAccessAfterReservation = false, lockDuringUpload = false;
+let corruptDeleted = false;
 const originalFetch = globalThis.fetch;
 const sas = 'https://storage.example.test/send-fixture?sv=2022-11-02&sig=fixture';
 globalThis.fetch = async (input, options) => {
@@ -34,19 +35,20 @@ globalThis.fetch = async (input, options) => {
     assert.equal(headers.get('x-ms-blob-type'), 'BlockBlob');
     assert.equal(options.credentials, 'omit');
     uploaded = Buffer.from(await options.body.arrayBuffer());
+    if (lockDuringUpload) authorized = false;
     return new Response(null, { status: failUpload ? 403 : 201 });
   }
   assert.equal(url.origin, new URL(session.server).origin);
   assert.equal(headers.get('authorization'), 'Bearer test-token');
   const path = url.pathname.replace('/warden/api', '');
   if (path === '/sends' && options.method === 'GET') return Response.json({ data: [
-    { type: 2 }, row, { ...row, id: 'corrupt', key: 'invalid' },
+    { type: 2 }, row, { ...row, id: 'corrupt', key: 'invalid' }, { ...row, id: '../bad' },
   ] });
-  if (path === '/sends/s-1' && options.method === 'GET') return Response.json(row);
+  if (path === '/sends/' + row?.id && options.method === 'GET') return Response.json(row);
   if (path === '/sends/s-1' && options.method === 'DELETE') { deleted++; return new Response(null, { status: 204 }); }
-  if (path === '/sends/s-1/remove-password') {
-    row = { ...row, authType: 2, password: null };
-    return Response.json(row);
+  if (path === '/sends/corrupt' && options.method === 'DELETE') {
+    corruptDeleted = true;
+    return new Response(null, { status: 204 });
   }
   if (path === '/sends/s-1/file/f-1') {
     assert.ok(options.body instanceof FormData);
@@ -55,9 +57,11 @@ globalThis.fetch = async (input, options) => {
     assert.equal(part.name, row.file.fileName, 'server expects the encrypted filename in the form part');
     uploaded = Buffer.from(await part.arrayBuffer());
     assert.equal(uploaded.length, rawRequest.fileLength);
+    if (lockDuringUpload) authorized = false;
     return new Response(null, { status: failUpload ? 403 : 204 });
   }
-  assert.ok(['/sends', '/sends/s-1', '/sends/file/v2'].includes(path));
+  assert.ok(['/sends', '/sends/file/v2'].includes(path));
+  assert.equal(options.method, 'POST', 'existing shares must never receive an unconditional settings update');
   rawRequest = JSON.parse(options.body);
   const hasPassword = !!rawRequest.password || rawRequest.authType === 1;
   row = { ...rawRequest, id: 's-1', accessId: 'access_1', revisionDate: new Date().toISOString(),
@@ -71,8 +75,8 @@ globalThis.fetch = async (input, options) => {
 };
 
 try {
-  let item = await saveSend(session, key, { ...base, password: 'first password' });
-  const link = sendLink(session.server, item);
+  const item = await createSend(session, key, { ...base, password: 'first password' });
+  const link = await sendLink(session.server, item, key);
   const url = new URL(link);
   assert.equal(url.pathname, '/warden/');
   assert.equal(url.search, '');
@@ -91,48 +95,80 @@ try {
   assert.equal(item.hidden, true);
   const [readable, damaged, ...other] = await listSends(session, key);
   assert.equal(readable.name, base.name, 'corrupt and unsupported Sends do not block other rows');
-  assert.deepEqual(damaged, { id: 'corrupt', type: 'text', unreadable: true, readOnly: true });
+  assert.deepEqual(damaged, { id: 'corrupt', server: session.server, type: 'text', unreadable: true });
+  for (const field of ['text', 'notes', 'urlKey']) assert.equal(field in readable, false);
+  const validNote = row.notes;
+  row.notes = 'unreadable note';
+  assert.equal((await listSends(session, key))[0].name, base.name);
+  await assert.rejects(getSend(session, key, readable));
+  row.notes = validNote;
+  await deleteSend(session, damaged.id);
+  assert.ok(corruptDeleted);
   assert.deepEqual(other, []);
   for (const [server, prefix] of [['https://vault.bitwarden.com', 'https://send.bitwarden.com/#'],
     ['https://vault.bitwarden.eu', 'https://vault.bitwarden.eu/#/send/']]) {
-    assert.equal(sendLink(server, { ...item, server }), prefix + access + '/' + linkSeed);
+    assert.equal(await sendLink(server, { ...item, server }, key), prefix + access + '/' + linkSeed);
   }
-  assert.throws(() => sendLink('https://other.example.test', item), { messageId: 'sendInvalidResponse' });
-  item = await saveSend(session, key, { ...base, password: '' }, item);
-  assert.equal(rawRequest.authType, 1);
-  assert.equal(rawRequest.password, undefined);
-  assert.equal(sendLink(session.server, item), link, 'edits preserve already shared links');
-  item = await saveSend(session, key, { ...base, password: 'next password' }, item);
-  assert.equal(rawRequest.authType, undefined);
-  assert.equal(rawRequest.password, pbkdf2Sync('next password', seed, 100000, 32, 'sha256').toString('base64'));
-  item = await removeSendPassword(session, key, item);
-  assert.equal(item.hasPassword, false);
+  await assert.rejects(sendLink('https://other.example.test', item, key), { messageId: 'sendInvalidResponse' });
+  for (const server of ['http://example.test', 'http://127.0.0.1.example.test', 'http://localhost.example.test']) {
+    const insecure = { ...session, server };
+    await assert.rejects(createSend(insecure, key, base), { messageId: 'sendRequiresHttps' });
+    await assert.rejects(listSends(insecure, key), { messageId: 'sendRequiresHttps' });
+    await assert.rejects(deleteSend(insecure, damaged.id), { messageId: 'sendRequiresHttps' });
+    await assert.rejects(sendLink(server, { ...item, server }, key), { messageId: 'sendRequiresHttps' });
+  }
+  for (const host of ['localhost', '127.0.0.9', '[::1]']) {
+    const server = 'http://' + host + ':8099/warden';
+    assert.equal(sendManagementUrl(server), server + '/#/sends');
+    assert.equal(await sendLink(server, { ...item, server }, key), server + '/#/send/' + access + '/' + linkSeed);
+  }
+  Object.assign(row, { disabled: true, hideEmail: true, accessCount: 1,
+    expirationDate: new Date(Date.now() + 3600000).toISOString() });
+  const guarded = { ...base, disabled: true, hideEmail: true, expirationDate: row.expirationDate,
+    maxAccessCount: 2, password: 'new share password' };
+  for (const change of [{ disabled: false }, { hidden: false }, { hideEmail: false }, { password: '' },
+    { expirationDate: null }, { maxAccessCount: null }, { maxAccessCount: 3 },
+    { deletionDate: new Date(Date.parse(base.deletionDate) + 86400000).toISOString() }]) {
+    await assert.rejects(copyTextSend(session, key, readable, { ...guarded, ...change }), { messageId: 'sendCopyRestricted' });
+  }
+  const originalRow = row;
+  const independent = await copyTextSend(session, key, readable, guarded);
+  assert.notEqual(await sendLink(session.server, independent, key), link);
+  assert.equal(originalRow.disabled, true);
+  row = originalRow;
   row.authType = 0;
   row.emails = 'reader@example.test';
-  await assert.rejects(saveSend(session, key, base, item), { messageId: 'sendChanged' });
   const [restricted] = await listSends(session, key);
   assert.ok(restricted.readOnly);
-  await assert.rejects(saveSend(session, key, base, restricted), { messageId: 'sendUnsupportedAuth' });
-  await assert.rejects(removeSendPassword(session, key, restricted), { messageId: 'sendUnsupportedAuth' });
+  await assert.rejects(copyTextSend(session, key, readable, guarded), { messageId: 'sendCopyRestricted' });
+  assert.equal(row.authType, 0);
   for (storeType of [0, 1]) {
-    const file = await saveSend(session, key, draftFile);
+    const file = await createSend(session, key, draftFile);
     const fileSeed = openField(rawRequest.key, key);
     const recipient = Buffer.from(hkdfSync('sha256', fileSeed, 'bitwarden-send', 'send', 64));
     assert.equal(openField(row.file.fileName, recipient).toString(), file.fileName);
     assert.equal(uploaded[0], 2);
     assert.deepEqual(decryptParts(recipient, uploaded.subarray(1, 17), uploaded.subarray(49), uploaded.subarray(17, 49)), fileContents);
     assert.equal(file.fileSize, uploaded.length);
-    assert.notEqual(file.urlKey, item.urlKey);
+    assert.notDeepEqual(fileSeed, seed);
   }
   failUpload = true;
-  await assert.rejects(saveSend(session, key, draftFile), { messageId: 'sendUploadFailed' });
+  await assert.rejects(createSend(session, key, draftFile), { messageId: 'sendUploadFailed' });
   assert.equal(deleted, 1, 'failed uploads roll the reservation back');
   failUpload = false;
   storeType = 0;
   changeAccessAfterReservation = true;
-  await assert.rejects(saveSend(session, key, draftFile, null, () => authorized), { messageId: 'vaultClosedDuringSave' });
+  await assert.rejects(createSend(session, key, draftFile, () => authorized), { messageId: 'vaultClosedDuringSave' });
   assert.equal(deleted, 2, 'locking stops the upload and rolls back its reservation');
-  await assert.rejects(saveSend(session, key, { ...base, deletionDate: 'invalid' }), { messageId: 'sendInvalidData' });
+  changeAccessAfterReservation = false;
+  lockDuringUpload = true;
+  for (storeType of [0, 1]) {
+    authorized = true;
+    const count = deleted;
+    await assert.rejects(createSend(session, key, draftFile, () => authorized), { messageId: 'vaultClosedDuringSave' });
+    assert.equal(deleted, count + 1, 'locking during the final upload rolls back its reservation');
+  }
+  await assert.rejects(createSend(session, key, { ...base, deletionDate: 'invalid' }), { messageId: 'sendInvalidData' });
 
   // Encrypted by the published Bitwarden 2026.11.0 WASM SDK using synthetic
   // inputs (user key 0..63, Send seed sixteen 0x07 bytes).
@@ -144,11 +180,13 @@ try {
     text: { text: '2.9uk4cJcf/fwQnTGMTPmE3w==|cr0iHYnXM1GKJfyVlCvOVQzCK9+CaVIUH4jVTvOPlt0=|ACEByJfSaOTiYb7qbTmOKjwbaeXzn1KPFfr21xY0+70=', hidden: true },
     hideEmail: true, deletionDate: '2026-12-01T01:02:03Z', authType: 2,
   };
-  const [official] = await listSends(session, Uint8Array.from({ length: 64 }, (_, i) => i));
+  const officialKey = Uint8Array.from({ length: 64 }, (_, i) => i);
+  const [summary] = await listSends(session, officialKey);
+  const official = await getSend(session, officialKey, summary);
   assert.equal(official.name, 'Upstream SDK fixture');
   assert.equal(official.text, 'Shared text from Bitwarden');
   assert.equal(official.notes, 'private fixture note');
-  assert.equal(official.urlKey, Buffer.alloc(16, 7).toString('base64url'));
+  assert.ok((await sendLink(session.server, summary, officialKey)).endsWith('/' + Buffer.alloc(16, 7).toString('base64url')));
   assert.ok(official.hidden && official.hideEmail);
 } finally {
   globalThis.fetch = originalFetch;

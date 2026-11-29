@@ -2,8 +2,8 @@
 // "save this login?" offer. It also stores local generator history for the popup.
 import * as bw from './bw.js';
 import { fillTab, findFillSites, loginsBySite } from './autofill.js';
-import { withStateLock } from './coord.js';
-import { clearLegacyLists, readVaultIndex, readVaultItem, writeVaultSummary } from './vault-cache.js';
+import { readAccountsWithoutLegacyTrust, withStateLock } from './coord.js';
+import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from './vault-cache.js';
 
 const local = chrome.storage.local, session = chrome.storage.session, td = new TextDecoder();
 const http = (url) => /^https?:\/\//i.test(url || '');
@@ -26,8 +26,8 @@ for (const store of [local, session]) {
 // Remove old plaintext lists even when the user never opens the toolbar after updating.
 let cleaning;
 function clearOldSession() {
-  return cleaning ??= local.get('accounts')
-    .then(({ accounts }) => clearLegacyLists(session, (Array.isArray(accounts) ? accounts : []).map(a => a?.id).filter(accountId)))
+  return cleaning ??= withStateLock(() => readAccountsWithoutLegacyTrust(local))
+    .then(accounts => clearLegacyLists(session, (Array.isArray(accounts) ? accounts : []).map(a => a?.id).filter(accountId), local))
     .catch(error => { cleaning = undefined; throw error; });
 }
 // A vault read retries any transient storage failure.
@@ -51,13 +51,13 @@ async function build() {
     const records = Array.isArray(stored.accounts) ? stored.accounts.filter(a => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
     const accounts = records.map(({ id, label, server, protectedKey }) => ({ id, label, server, protectedKey }));
     const [s, eq] = await Promise.all([
-      session.get(accounts.flatMap(a => [`${a.id}:key`, `${a.id}:summary`])),
+      session.get(accounts.flatMap(a => [`${a.id}:key`, `${a.id}:summary6`])),
       local.get(accounts.map(a => `${a.id}:eq`)),
     ]);
     const items = [];
     let open = 0, retry = false;
     for (const { id, persistKey } of records) {
-      const keySlot = `${id}:key`, slot = `${id}:summary`;
+      const keySlot = `${id}:key`, slot = `${id}:summary6`;
       const sessionKey = sessionKeyBytes(s[keySlot]);
       const key = sessionKey || sessionKeyBytes(persistKey);
       if (!key) {
@@ -114,8 +114,8 @@ async function readSelected(item, purpose, vault) {
   if (!key || version !== stateVersion) return null;
   const current = async () => {
     if (version !== stateVersion) return false;
-    const [stored, open] = await Promise.all([local.get('accounts'), session.get(slot)]);
-    return version === stateVersion && open[slot] === encoded &&
+    const [stored, open, valid] = await Promise.all([local.get('accounts'), session.get(slot), vaultItemIsCurrent(local, item)]);
+    return valid && version === stateVersion && open[slot] === encoded &&
       stored.accounts?.some(a => a.id === item.a && a.server === account.server && a.protectedKey === account.protectedKey);
   };
   try {
@@ -145,7 +145,7 @@ async function badge(tabId, url) {
 let redraw;
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && Object.keys(changes).every(k => k === 'generatorPreferences' || k.endsWith(':generatorHistory'))) return;
-  const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:summary$/.test(k));
+  const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:summary6$/.test(k));
   if (!relevant) return; // save/passkey hand-off records do not change the cached vault
   if (area === 'local' && Object.keys(changes).join() === 'used') { // a fill's timestamp only reorders: no rebuild, no redraw
     const used = changes.used.newValue;
@@ -213,7 +213,11 @@ async function autoLogin(sender, request) {
   if (passwordStep && step && !step.key && step.frameId === sender.frameId && step.origin === new URL(sender.url).origin
     && typeof step.username === 'string' && step.username && step.at <= Date.now() && Date.now() - step.at < 60e3
     && (step.registration || step.username !== item.username)) return null;
-  if (request.kind === 'username') return { username: item.username, password: '' };
+  if (request.kind === 'username') {
+    if (!await vaultItemIsCurrent(local, item) || version !== stateVersion ||
+        (await session.get(key))[key] !== stored[key]) return null;
+    return { username: item.username, password: '' };
+  }
   const selected = await readSelected(item, 'password', v);
   if (!selected) return null;
   const currentTab = await chrome.tabs.get(sender.tab.id).catch(() => null);
@@ -276,6 +280,7 @@ async function submitted(sender, credentials) {
   // password, multiple matches cannot yield a safe update target.
   const candidates = registration ? logins.filter(i => (i.username || '') === username && hasSavedOrigin(i, sender.url))
     : logins.filter(i => !username || i.username?.toLowerCase() === username.toLowerCase());
+  if (candidates.some(item => item.viewPassword === false)) return;
   if (!registration && !previousPassword && candidates.length > 1) return;
   let target;
   for (const item of candidates) {
@@ -289,7 +294,7 @@ async function submitted(sender, credentials) {
     target = item;
   }
   if (previousPassword && !target) return;
-  const offer = target ? { kind: 'update', a: target.a, id: target.id, rev: target.rev, username: target.username } : { kind: 'add', username };
+  const offer = target ? { kind: 'update', a: target.a, id: target.id, rev: target.rev, uriStamp: target.uriStamp, username: target.username } : { kind: 'add', username };
   const key = crypto.randomUUID();
   const pending = { at: now, domain, key };
   const saved = await storeOfferState(v, { [slot]: pending, [`save:${key}`]: { ...offer, password, origin, domain, tabId, expires: now + 60e3 } }, target);
@@ -364,9 +369,9 @@ async function openSave(key, sender) {
 const validDescriptor = (d) => d && typeof d === 'object' && typeof d.id === 'string' && d.id.length > 0 && d.id.length < 1000
   && (d.transports === undefined || Array.isArray(d.transports) && d.transports.every((t) => typeof t === 'string'));
 const supportedPasskeyOptions = (kind, o) => {
-  // Every passkey here is a user-verified platform discoverable key, so timeout, userVerification and residentKey
-  // are always satisfiable and unknown extensions are ignored, as WebAuthn allows. Only a request that insists on a
-  // security key or enterprise attestation goes to the browser.
+  // The platform authenticator supports discoverable credentials and master-password verification.
+  const preference = kind === 'get' ? o.userVerification : o.authenticatorSelection?.userVerification;
+  if (preference !== undefined && !['required', 'preferred', 'discouraged'].includes(preference)) return false;
   if (o.authenticatorSelection?.authenticatorAttachment === 'cross-platform' || o.attestation === 'enterprise') return false;
   return kind === 'get' || kind === 'create';
 };
@@ -389,7 +394,8 @@ const validPasskeyOptions = (kind, o) => {
 async function generatorHistory(request, sender) {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')
     || (sender.frameId !== undefined && sender.frameId !== 0)) return null;
-  const { accountId: id, protectedKey, op, entry, id: entryId, status } = request;
+  const { accountId: id, protectedKey, op, entry, id: entryId, status, source } = request;
+  if (source != null && (op !== 'add' || !requestId(source.id))) return null;
   if (!accountId(id) || !['add', 'list', 'mark', 'clear'].includes(op)) return null;
   if (op === 'add' && (!requestId(entry?.id) || !['password', 'passphrase', 'username'].includes(entry.mode)
     || typeof entry.value !== 'string' || !entry.value.length || entry.value.length > 1024
@@ -399,10 +405,17 @@ async function generatorHistory(request, sender) {
   return withStateLock(async () => {
     const slot = `${id}:generatorHistory`, keySlot = `${id}:key`;
     const localKeys = op === 'clear' ? ['accounts'] : ['accounts', slot];
+    const sourceSlot = source && id + ':c:' + source.id;
+    if (sourceSlot) localKeys.push(sourceSlot);
     const [stored, open] = await Promise.all([local.get(localKeys), session.get(keySlot)]);
     const account = stored.accounts?.find(a => a?.id === id);
     const key = sessionKeyBytes(open[keySlot]);
     if (!account || account.protectedKey !== protectedKey || !key) return null;
+    if (sourceSlot) {
+      const raw = stored[sourceSlot];
+      if (!raw || raw.type !== 1 || raw.id !== source.id || raw.deletedDate || raw.reprompt === 1 ||
+          raw.viewPassword === false || raw.edit === false || raw.revisionDate !== source.rev) return null;
+    }
     if (op === 'clear') {
       await local.remove(slot);
       return { ok: true };
@@ -463,7 +476,7 @@ async function menu(sender) {
   if (!http(sender.url)) return [];
   const v = await vault();
   const multi = v.accounts.length > 1;
-  return forSite(v, sender.url).filter((i) => !i.reprompt).slice(0, 8).map((i) => ({
+  return forSite(v, sender.url).filter(i => !i.reprompt && bw.allowsFillTransport(i, sender.url, v.equiv.get(i.a))).slice(0, 8).map((i) => ({
     k: `${i.a}:${i.id}`, username: i.username, name: multi ? `${i.name} · ${v.accounts.find((a) => a.id === i.a)?.label}` : i.name,
   }));
 }
@@ -472,7 +485,8 @@ async function fillFromMenu(k, sender) {
   const v = await vault();
   const version = v.version;
   const item = v.items.find((i) => `${i.a}:${i.id}` === k);
-  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, sender.url, v.equiv.get(item.a))) return null;
+  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, sender.url, v.equiv.get(item.a))
+    || !bw.allowsFillTransport(item, sender.url, v.equiv.get(item.a))) return null;
   const selected = await readSelected(item, 'fill', v);
   if (!selected) return null;
   const { username, password, totp, fields } = selected.data;

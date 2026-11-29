@@ -1,6 +1,6 @@
 # Send
 
-Open **Send** after unlocking your vault. If you use several accounts, select the vault that will own the share. Its list includes text and file Sends created on other Bitwarden clients. Search by share name or file name.
+Open **Send** after unlocking your vault. If you use several accounts, select the vault that will own the share. Its list includes text and file Sends created on other Bitwarden clients. Search by share name, file name or ID. Send requires HTTPS for remote servers. HTTP is available for a server on the local loopback interface.
 
 ## Share text or a file
 
@@ -13,6 +13,8 @@ File availability and upload limits depend on the selected account and its serve
 
 ## Manage access
 
-Select **Edit** on a Send to change its name, text, access settings or deletion date. These edits keep its existing link. To share a different file, create a new file Send.
+Choose **View Send** to inspect the content and settings. **Open web vault** opens the server’s Send management page, where you can change an existing link’s access settings, password, content or deletion date. Bitwarden and Vaultwarden accept unconditional updates to existing links, so submitting a stale form can overwrite another client’s changes.
 
-Disable a link to suspend access and enable it again later. Expiry closes recipient access while keeping the Send in your list until deletion. **Delete** removes the Send and revokes its link. Existing Sends with an access method this extension cannot edit, such as recipient email verification, open read-only and can still be copied or deleted.
+For a text Send, **Create with a new link** opens a draft with the original text and access restrictions. Enter a password if the source was password protected. You can tighten the settings. When there is an access limit, the new link starts with at most the original’s remaining accesses. Each link has its own key and counter, so both links can grant access until you delete them or they expire. For a file, choose **New file** and select the file again. Manage email-verified Sends in the web vault.
+
+**Delete** revokes a link. If a Send cannot be decrypted, the list shows its ID and still offers deletion. Verify the ID before confirming.

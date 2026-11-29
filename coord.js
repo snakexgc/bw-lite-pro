@@ -2,14 +2,16 @@
 // Web Locks are shared by extension contexts (Chrome 111 is the minimum
 // supported version). The queue is only a fallback for one-context test runs.
 const LOCK = 'bwlite:state';
-let fallback = Promise.resolve();
+const queues = new Map();
 
-export function withStateLock(fn) {
+export function withStateLock(fn, name = LOCK) {
   if (globalThis.navigator?.locks?.request) {
-    return navigator.locks.request(LOCK, { mode: 'exclusive' }, fn);
+    return navigator.locks.request(name, { mode: 'exclusive' }, fn);
   }
-  const job = fallback.catch(() => {}).then(fn);
-  fallback = job.catch(() => {});
+  const job = (queues.get(name) || Promise.resolve()).then(fn);
+  const tail = job.catch(() => {});
+  queues.set(name, tail);
+  tail.then(() => { if (queues.get(name) === tail) queues.delete(name); });
   return job;
 }
 
@@ -25,4 +27,17 @@ export function mutateAccounts(local, mutate) {
     await local.set({ accounts: next });
     return next;
   });
+}
+
+// The caller holds the state lock across this read and any migration write.
+export async function readAccountsWithoutLegacyTrust(local) {
+  const { accounts } = await local.get('accounts');
+  if (!Array.isArray(accounts) || !accounts.some(a => a && Object.hasOwn(a, 'twoFactorToken'))) return accounts;
+  const clean = accounts.map(a => {
+    if (!a || !Object.hasOwn(a, 'twoFactorToken')) return a;
+    const { twoFactorToken, ...rest } = a;
+    return rest;
+  });
+  await local.set({ accounts: clean });
+  return clean;
 }

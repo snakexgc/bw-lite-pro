@@ -73,6 +73,20 @@ const username = '<input name="user" autocomplete="username" value="alice">';
 const autoFill = page => page.evaluate(() => bwliteFill('Alice@example.test', 'saved-password', null,
   document.querySelector('input[type=password]'), { automatic: true }));
 
+test('manual form selection and the field writer require a same-origin submission destination', async t => {
+  const page = await fixture(t, '<form action="/register"><input autocomplete="username">' +
+    '<input type="password" autocomplete="new-password"><button>Register</button></form>', '/register');
+  const probe = () => page.evaluate(() => Boolean(bwliteProbeFill(true, true, false, false)));
+  assert.equal(await probe(), true);
+  await page.locator('button').evaluate(button => button.formAction = 'https://account-provider.example.test/register');
+  assert.equal(await probe(), false);
+  assert.equal(await page.evaluate(() => bwliteFill('alice', 'fixture', null, document.querySelector('[type=password]'))), false);
+  assert.equal(await page.locator('[type=password]').inputValue(), '');
+  await page.locator('button').evaluate(button => button.removeAttribute('formaction'));
+  await page.locator('form').evaluate(form => form.action = 'http://forms.example.test/register');
+  assert.equal(await probe(), false);
+});
+
 test('revealed login password supports an empty field, switching accounts and hiding it again', async t => {
   const page = await fixture(t, '<form><input type="text" name="username"><div class="tea-input-password">' +
     '<input type="password" name="password" placeholder="Password"><span class="tea-input-password__op"><button type="button">◉</button></span>' +
@@ -273,7 +287,7 @@ test('a matching login fills a no-form signup only after a popup or field-menu s
       'test:c:one': { id: item.id, type: 1, name: await bw.encrypt(item.name, key),
         login: { username: await bw.encrypt(item.username, key), password: await bw.encrypt(item.password, key),
           totp: await bw.encrypt(item.totp, key), uris: [{ uri: await bw.encrypt(origin, key) }] } } });
-    await chrome.storage.session.set({ 'test:key': bw.b64(key), 'test:summary': JSON.stringify([bw.toVaultSummary(item)]) });
+    await chrome.storage.session.set({ 'test:key': bw.b64(key), 'test:summary6': JSON.stringify([bw.toVaultSummary(item)]) });
   }, origin);
   await setup.close();
   await context.route(origin + '/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8',

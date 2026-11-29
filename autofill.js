@@ -1,5 +1,6 @@
 // The toolbar and keyboard shortcut share the same frame and form selection.
-import { forSite, matches } from './bw.js';
+import { allowsFillTransport, forSite, matches } from './bw.js';
+import { withStateLock } from './coord.js';
 
 // The popup and shortcut can discover an embedded identity provider before choosing a vault entry.
 // This pass only reads form metadata. fillTab rechecks the selected entry against the live document.
@@ -34,6 +35,7 @@ export function loginsBySite(items, sites, equiv, rank, used) {
     if (!byUrl.has(site.href)) byUrl.set(site.href, forSite(items, site.href, equiv, rank, used));
     const fields = site.fields;
     for (const item of byUrl.get(site.href)) {
+      if (!allowsFillTransport(item, site.href, typeof equiv === 'function' ? equiv(item) : equiv)) continue;
       const compatible = !fields || (fields.username && item.username) || (fields.password && (item.hasPassword || item.password))
         || (fields.otp && (item.hasTotp || item.totp)) || (fields.custom && (item.hasFields || item.fields?.length));
       if (compatible && !found.has(item)) found.set(item, site);
@@ -60,6 +62,16 @@ function writePrepared({ tabId, frameId, documentId, href, token }, item, code) 
   }).then(results => results[0]?.result || false, () => false); // The filled form's kind, or false if it changed.
 }
 
+// Dispatch under the same lock as a policy change or vault lock, then release
+// it before awaiting the tab. An unresponsive page must never hold a vault open.
+async function writeCurrent(selection, item, code, guard) {
+  let delivery;
+  await withStateLock(async () => {
+    if (await guard()) delivery = writePrepared(selection, item, code);
+  });
+  return delivery ?? false;
+}
+
 export async function fillTab(tabId, item, equiv, code = null, guard = async () => true, site) {
   const all = { tabId, allFrames: true };
   if (!await guard()) return false;
@@ -69,12 +81,12 @@ export async function fillTab(tabId, item, equiv, code = null, guard = async () 
   const results = await probeFill(all, item, code);
   const [best] = results.filter(({ result: r, frameId, documentId }) => r && /^https?:/.test(r.href)
     && (site?.frameId == null || (frameId === site.frameId && r.href === site.href && (!site.documentId || documentId === site.documentId)))
-    && matches(item, r.href, equiv))
+    && matches(item, r.href, equiv) && allowsFillTransport(item, r.href, equiv))
     .sort((a, b) => Number(b.result.focused) - Number(a.result.focused) || b.result.score - a.result.score
       || a.frameId - b.frameId);
-  if (!best || !await guard()) return false;
+  if (!best) return false;
   const { frameId, documentId, result: { href, token } } = best;
-  return writePrepared({ tabId, frameId, documentId, href, token }, item, code);
+  return writeCurrent({ tabId, frameId, documentId, href, token }, item, code, guard);
 }
 
 // A popup owns its in-memory selections. Each confirmation can authorize one item and one prepared form.
@@ -85,7 +97,7 @@ async function isActivePage(tabId, windowId, href) {
 }
 
 export async function prepareManualFill(tab, site, item) {
-  if (!Number.isInteger(tab?.id) || !Number.isInteger(tab.windowId) || !/^https?:\/\//i.test(tab.url)
+  if (!Number.isInteger(tab?.id) || !Number.isInteger(tab.windowId) || !/^https:\/\//i.test(tab.url)
     || site?.frameId !== 0 || site.href !== tab.url || !item?.a || !item.id || item.viewPassword === false) return null;
   const { id: tabId, windowId, url: href } = tab;
   if (!await isActivePage(tabId, windowId, href)) return null;
@@ -106,5 +118,5 @@ export async function fillManualSelection(selection, item, code, guard) {
   if (!manualSelections.delete(selection) || selection.accountId !== item?.a || selection.itemId !== item.id
     || item.viewPassword === false || typeof guard !== 'function' || !await guard()) return false;
   if (!await isActivePage(selection.tabId, selection.windowId, selection.href)) return false;
-  return writePrepared(selection, item, code);
+  return writeCurrent(selection, item, code, guard);
 }
