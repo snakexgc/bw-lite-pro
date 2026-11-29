@@ -35,6 +35,178 @@
   "logIn": {
     "message": "登录"
   },
+  "navMain": {
+    "message": "主导航"
+  },
+  "navVault": {
+    "message": "密码库"
+  },
+  "navGenerator": {
+    "message": "生成器"
+  },
+  "manageVaults": {
+    "message": "管理密码库"
+  },
+  "genType": {
+    "message": "生成类型"
+  },
+  "genPassphrase": {
+    "message": "密码短语"
+  },
+  "genValue": {
+    "message": "生成结果"
+  },
+  "genCopy": {
+    "message": "复制"
+  },
+  "genRegenerate": {
+    "message": "重新生成"
+  },
+  "genLength": {
+    "message": "长度"
+  },
+  "genInclude": {
+    "message": "包含字符"
+  },
+  "genUppercase": {
+    "message": "大写字母"
+  },
+  "genLowercase": {
+    "message": "小写字母"
+  },
+  "genDigits": {
+    "message": "数字"
+  },
+  "genSpecial": {
+    "message": "特殊字符"
+  },
+  "genMinDigits": {
+    "message": "最少数字"
+  },
+  "genMinSpecial": {
+    "message": "最少特殊字符"
+  },
+  "genAvoidAmbiguous": {
+    "message": "避开易混淆字符"
+  },
+  "genWords": {
+    "message": "单词数量"
+  },
+  "genSeparator": {
+    "message": "单词分隔符"
+  },
+  "genCapitalize": {
+    "message": "首字母大写"
+  },
+  "genIncludeNumber": {
+    "message": "包含数字"
+  },
+  "genUsernameType": {
+    "message": "用户名类型"
+  },
+  "genRandomWord": {
+    "message": "随机单词"
+  },
+  "genPlusEmail": {
+    "message": "加号邮箱别名"
+  },
+  "genCatchall": {
+    "message": "全收邮箱"
+  },
+  "genAliasType": {
+    "message": "别名格式"
+  },
+  "genRandom": {
+    "message": "随机"
+  },
+  "genWebsiteName": {
+    "message": "网站名称"
+  },
+  "genEmail": {
+    "message": "邮箱地址"
+  },
+  "genDomain": {
+    "message": "域名"
+  },
+  "genWebsite": {
+    "message": "网站"
+  },
+  "genHistory": {
+    "message": "生成器历史记录"
+  },
+  "genHistoryCopied": {
+    "message": "已复制"
+  },
+  "genHistoryNotCopied": {
+    "message": "未复制"
+  },
+  "genHistoryUnknown": {
+    "message": "复制状态未知"
+  },
+  "genBack": {
+    "message": "返回"
+  },
+  "genLoadingHistory": {
+    "message": "正在读取历史…"
+  },
+  "genEmptyHistory": {
+    "message": "暂无历史记录。"
+  },
+  "genClearHistory": {
+    "message": "清空历史"
+  },
+  "genConfirmClear": {
+    "message": "清空全部生成器历史记录？"
+  },
+  "genClear": {
+    "message": "清空"
+  },
+  "genRetry": {
+    "message": "重试"
+  },
+  "genPreferencesError": {
+    "message": "设置保存失败。"
+  },
+  "genHistoryReadError": {
+    "message": "无法读取生成器历史记录。"
+  },
+  "genHistoryWriteError": {
+    "message": "无法保存生成器历史记录。"
+  },
+  "genHistoryCopyStatusError": {
+    "message": "已复制，但无法更新历史记录中的复制状态。"
+  },
+  "genHistoryClearError": {
+    "message": "无法清空生成器历史记录。"
+  },
+  "genCopyError": {
+    "message": "复制失败，请重试。"
+  },
+  "genNoCharacters": {
+    "message": "请至少选择一组字符。"
+  },
+  "genTooShort": {
+    "message": "请增加长度或降低字符数量下限。"
+  },
+  "genInvalidEmail": {
+    "message": "请输入有效的邮箱地址。"
+  },
+  "genInvalidDomain": {
+    "message": "请输入有效的域名。"
+  },
+  "genInvalidWebsite": {
+    "message": "请输入网站域名或网址。"
+  },
+  "genNumberRange": {
+    "message": "请输入 $MIN$ 到 $MAX$ 之间的整数。",
+    "placeholders": {
+      "min": { "content": "$1" },
+      "max": { "content": "$2" }
+    }
+  },
+  "genInvalidOptions": {
+    "message": "请检查生成选项。"
+  },
   "cancel": {
     "message": "取消"
   },

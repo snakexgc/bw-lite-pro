@@ -1,0 +1,64 @@
+# Development
+
+bw lite+ runs directly from the JavaScript in this repository. To try a change in Chromium, enable **Developer mode** on `chrome://extensions`, click **Load unpacked**, and select the repository root. Reload the extension after editing its files.
+
+## Tests
+
+Run these commands from the repository root. CI uses Node.js 24. The offline checks cover vault operations, form capture, the popup and the generator.
+
+```sh
+node test/test.mjs
+```
+
+The integration suite creates test accounts and vault entries in a disposable Vaultwarden instance. Start the same server version as CI, wait for `/alive` to respond, then run the suite. The tests use `http://localhost:8099` by default. Set `SERVER` to use a different test instance.
+
+```sh
+docker run --rm -d --name bwlite-vw -p 127.0.0.1:8099:80 \
+  -e I_REALLY_WANT_VOLATILE_STORAGE=true \
+  -e LOGIN_RATELIMIT_MAX_BURST=100 -e LOGIN_RATELIMIT_SECONDS=1 \
+  vaultwarden/server:1.37.4
+node test/test.mjs --integration
+```
+
+For the full Chromium suite, keep the test server running and install Playwright. On Linux, add `--with-deps` to the Chromium install command if browser system libraries are missing.
+
+```sh
+npm install --no-save --no-package-lock playwright@1.65.1
+npx playwright install chromium
+node test/test.mjs --integration --browser
+```
+
+This exercises embedded login forms, split registration, protected updates and the credentials saved in Vaultwarden. The form, language, vault list and generator browser suites also run independently with the same Playwright installation.
+
+```sh
+node test/test-forms-browser.mjs
+node test/test-locales-browser.mjs
+node test/test-vault-browser.mjs
+node test/test-generator-browser.mjs
+```
+
+When editing translations, check controls in the 380 px popup. Keep labels close to the rendered width of their English equivalents and use familiar abbreviations where space is tight.
+
+## Packaging and releases
+
+Run `./pack.sh` in a POSIX shell with Node.js and `zip` available. It rebuilds the release packages in `dist/` using the version from `manifest.json`.
+
+| Output in `dist/` | Use |
+| --- | --- |
+| `bw-lite-pro-<version>.zip` | Unpack the enclosed folder and load it in Chromium. Its manifest keeps the key for a stable extension ID. |
+| `bw-lite-pro-<version>-chrome.zip` | Chrome Web Store upload, with the manifest at the archive root. |
+| `bw-lite-pro-<version>-firefox.zip` | Unsigned Firefox package, with background scripts in the Firefox manifest. |
+
+The unpacked Chromium extension keeps the ID `edggmjogcnhnppgfidekhhdjpdjcpdmk` across releases.
+
+CI runs the full test suite on pushes to `main` and on pull requests. It packages the extension and runs `npx --yes web-ext@10.8.0 lint --source-dir dist/firefox`. [CI workflow](../.github/workflows/ci.yml)
+
+To publish a release, commit the new version in `manifest.json` and push a matching annotated tag, such as `v0.0.1` for version `0.0.1`. The Release workflow runs CI, checks the tag against the manifest, and publishes the three ZIPs plus a source archive of the tagged commit. The tag annotation supplies the release notes. To submit a published release to a store, run **Actions → Stores → Run workflow**, enter its tag, and select Firefox Add-ons, the Chrome Web Store, or both. [Release workflow](../.github/workflows/release.yml) · [Stores workflow](../.github/workflows/store.yml)
+
+## Source and licenses
+
+`snakexgc/bw-lite-pro` is a fork of Ben Adrian Sarmiento’s BW Lite. The project is independent of Bitwarden, Inc. and retains the upstream MIT license. [Fork](https://github.com/snakexgc/bw-lite-pro) · [Original project](https://github.com/yowmamasita/bw-lite) · [MIT license](../LICENSE)
+
+- **Argon2.** `vendor/argon2.umd.min.js` is the unmodified `dist/argon2.umd.min.js` from the hash-wasm 4.12.0 npm package. [hash-wasm 4.12.0](https://www.npmjs.com/package/hash-wasm/v/4.12.0) · [Included license](../vendor/hash-wasm.LICENSE)
+- **Domain matching.** `vendor/public_suffix_list.dat` is the Public Suffix List dated 2026-10-20, under MPL 2.0. To update it, replace the data file, run `vendor/psl.sh <list-date>`, and commit both the data file and the generated `vendor/public_suffix_list.js`. The extension ships the generated file. [Public Suffix List](https://publicsuffix.org/list/) · [MPL 2.0](https://mozilla.org/MPL/2.0/)
+- **Passphrases and usernames.** `vendor/eff-wordlist.js` contains the Electronic Frontier Foundation’s 7,776-word Long Wordlist under CC BY 4.0. The bundled copy keeps the original order and omits the dice indices. The offline generator test reconstructs the published file and checks its SHA-256 digest. [EFF’s original wordlist](https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

@@ -35,6 +35,178 @@
   "logIn": {
     "message": "Log in"
   },
+  "navMain": {
+    "message": "Main navigation"
+  },
+  "navVault": {
+    "message": "Vault"
+  },
+  "navGenerator": {
+    "message": "Generator"
+  },
+  "manageVaults": {
+    "message": "Manage vaults"
+  },
+  "genType": {
+    "message": "Generator type"
+  },
+  "genPassphrase": {
+    "message": "Passphrase"
+  },
+  "genValue": {
+    "message": "Generated value"
+  },
+  "genCopy": {
+    "message": "Copy"
+  },
+  "genRegenerate": {
+    "message": "Regenerate"
+  },
+  "genLength": {
+    "message": "Length"
+  },
+  "genInclude": {
+    "message": "Include"
+  },
+  "genUppercase": {
+    "message": "Uppercase letters"
+  },
+  "genLowercase": {
+    "message": "Lowercase letters"
+  },
+  "genDigits": {
+    "message": "Digits"
+  },
+  "genSpecial": {
+    "message": "Special characters"
+  },
+  "genMinDigits": {
+    "message": "Minimum digits"
+  },
+  "genMinSpecial": {
+    "message": "Minimum special characters"
+  },
+  "genAvoidAmbiguous": {
+    "message": "Avoid ambiguous characters"
+  },
+  "genWords": {
+    "message": "Number of words"
+  },
+  "genSeparator": {
+    "message": "Word separator"
+  },
+  "genCapitalize": {
+    "message": "Capitalize words"
+  },
+  "genIncludeNumber": {
+    "message": "Include a number"
+  },
+  "genUsernameType": {
+    "message": "Username type"
+  },
+  "genRandomWord": {
+    "message": "Random word"
+  },
+  "genPlusEmail": {
+    "message": "Plus-addressed email"
+  },
+  "genCatchall": {
+    "message": "Catch-all email"
+  },
+  "genAliasType": {
+    "message": "Alias format"
+  },
+  "genRandom": {
+    "message": "Random"
+  },
+  "genWebsiteName": {
+    "message": "Website name"
+  },
+  "genEmail": {
+    "message": "Email address"
+  },
+  "genDomain": {
+    "message": "Domain"
+  },
+  "genWebsite": {
+    "message": "Website"
+  },
+  "genHistory": {
+    "message": "Generator history"
+  },
+  "genHistoryCopied": {
+    "message": "Copied"
+  },
+  "genHistoryNotCopied": {
+    "message": "Not copied"
+  },
+  "genHistoryUnknown": {
+    "message": "Copy status unknown"
+  },
+  "genBack": {
+    "message": "Back"
+  },
+  "genLoadingHistory": {
+    "message": "Loading history…"
+  },
+  "genEmptyHistory": {
+    "message": "No history yet."
+  },
+  "genClearHistory": {
+    "message": "Clear history"
+  },
+  "genConfirmClear": {
+    "message": "Clear all generator history?"
+  },
+  "genClear": {
+    "message": "Clear"
+  },
+  "genRetry": {
+    "message": "Retry"
+  },
+  "genPreferencesError": {
+    "message": "Couldn’t save your settings."
+  },
+  "genHistoryReadError": {
+    "message": "Couldn’t read generator history."
+  },
+  "genHistoryWriteError": {
+    "message": "Couldn’t save generator history."
+  },
+  "genHistoryCopyStatusError": {
+    "message": "Copied. Couldn’t update its status in history."
+  },
+  "genHistoryClearError": {
+    "message": "Couldn’t clear generator history."
+  },
+  "genCopyError": {
+    "message": "Couldn’t copy. Try again."
+  },
+  "genNoCharacters": {
+    "message": "Select at least one character group."
+  },
+  "genTooShort": {
+    "message": "Increase the length or lower the character minimums."
+  },
+  "genInvalidEmail": {
+    "message": "Enter a valid email address."
+  },
+  "genInvalidDomain": {
+    "message": "Enter a valid domain."
+  },
+  "genInvalidWebsite": {
+    "message": "Enter a website name or URL."
+  },
+  "genNumberRange": {
+    "message": "Enter a whole number from $MIN$ to $MAX$.",
+    "placeholders": {
+      "min": { "content": "$1" },
+      "max": { "content": "$2" }
+    }
+  },
+  "genInvalidOptions": {
+    "message": "Check the generator options."
+  },
   "cancel": {
     "message": "Cancel"
   },

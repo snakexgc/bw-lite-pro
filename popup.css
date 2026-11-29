@@ -4,6 +4,27 @@
 [hidden] { display: none !important; }
 body { margin: 0; width: 380px; max-height: 580px; background: var(--bg); color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 main { padding: 12px; }
+/* The body supplies the toolbar's preferred size. Anchor the tab layout to
+   the actual viewport, which the browser can make taller or shorter. */
+html:has(main[data-main-tab]) { position: fixed; inset: 0; overflow: hidden; scrollbar-width: none; }
+body:has(> main[data-main-tab]) { height: 580px; overflow: hidden; }
+main[data-main-tab] { position: fixed; inset: 0 auto 0 0; width: inherit; max-width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
+main[data-main-tab] > :not(.main-scroll) { flex: none; }
+.main-scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; margin-inline: -12px; padding: 2px 12px 6px; }
+/* The outer gutter belongs to the bar, so the pointer leaves the button before the popup edge. */
+.main-nav { display: flex; margin: 0 -12px; padding: 4px; border-top: 1px solid var(--line); background: var(--bg); }
+.main-nav button { display: grid; justify-items: center; align-content: center; gap: 2px; flex: 1; min-height: 44px; border: 0; border-radius: 5px; padding: 4px 8px; background: transparent; color: var(--muted); font-size: 11px; }
+.main-nav button::before { content: ''; width: 16px; height: 16px; background: currentColor; mask: var(--nav-icon) center / contain no-repeat; }
+.main-nav .nav-vault { --nav-icon: url('icons/vault.svg'); }
+.main-nav .nav-generator { --nav-icon: url('icons/generator.svg'); }
+.main-nav button[aria-current=page] { color: var(--fg); font-weight: 700; }
+.main-nav button:hover:not(:disabled), .main-nav button:focus-visible { background-color: color-mix(in srgb, var(--muted) 16%, var(--bg)); color: var(--fg); }
+.main-nav button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+main[data-main-tab] > footer { margin-block: 0; padding-block: 8px; }
+@media (forced-colors: active) {
+  .main-nav button::before { forced-color-adjust: none; background: ButtonText; }
+  .main-nav button[aria-current=page] { text-decoration: underline; }
+}
 h1 { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 12px; }
 form { display: grid; gap: 10px; }
 label { display: grid; gap: 4px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }

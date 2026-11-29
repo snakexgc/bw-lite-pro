@@ -75,11 +75,13 @@ async function checkLargeVault(context, worker, popupUrl) {
   assert.equal(await lastCard.getByTitle('Copy TOTP code').textContent(), 'TOTP', 'the offscreen code has not been calculated');
   // As the estimated heights settle, the tail can move below the viewport again.
   await page.waitForFunction(() => {
-    const doc = document.scrollingElement;
-    doc.scrollTop = doc.scrollHeight;
+    const list = document.querySelector('.vault-sections');
+    list.scrollTop = list.scrollHeight;
     const button = document.querySelector('.login-card:last-child .totp');
     const rect = button.getBoundingClientRect();
-    return rect.top >= 0 && rect.bottom <= innerHeight && button.textContent !== 'TOTP';
+    const bounds = list.getBoundingClientRect();
+    return list.scrollTop > 0 && document.scrollingElement.scrollTop === 0 &&
+      rect.top >= bounds.top && rect.bottom <= bounds.bottom && button.textContent !== 'TOTP';
   });
   await lastCard.getByRole('button', { name: code }).waitFor();
   assert.equal(await lastCard.getByRole('link').first().getAttribute('href'), longUrl);

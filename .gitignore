@@ -1,5 +1,4 @@
 dist/
-/pack-chrome.bat
 *.pem
 *.crx
 node_modules/

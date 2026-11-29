@@ -21,6 +21,7 @@ const [mode, modeKey] = location.hash.slice(1).split('=');
 let pk, sv, tabSites = [];
 let saveCancelled = false;
 let saveTimer;
+let generatorState;
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -140,7 +141,7 @@ async function run(btn, err, fn) {
 async function start() {
   let s;
   [st, s, [tab]] = await Promise.all([
-    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'generatorPreferences', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   if (mode === 'pk') {
     if (!(pk = s[`pk:${modeKey}`])) return window.close();
@@ -354,7 +355,7 @@ async function syncAll() {
   const todo = unlocked();
   const res = await Promise.allSettled(todo.map(syncAccount));
   merge();
-  vaultView();
+  if (document.getElementById('search')) vaultView();
   const problems = failures(todo, res);
   if (problems) throw new Error(problems);
 }
@@ -544,7 +545,7 @@ async function removeAccount(a) {
     const stored = await local.get(`${p}ids`);
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
     try {
-      await local.remove([`${p}index`, `${p}index2`, `${p}index3`, `${p}index4`, `${p}eq`, `${p}ids`, `${p}profile`, ...ids.map((id) => `${p}c:${id}`)]);
+      await local.remove([`${p}index`, `${p}index2`, `${p}index3`, `${p}index4`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
     } finally {
       await session.remove([`${p}key`, `${p}list`]);
     }
@@ -557,6 +558,7 @@ async function removeAccount(a) {
 }
 
 async function lockAll() {
+  generatorState = undefined;
   await withStateLock(async () => {
     const stored = await local.get('accounts');
     const latest = normalizedAccounts(stored.accounts);
@@ -718,7 +720,68 @@ function clearListWork() {
 
 function showView(...nodes) {
   clearListWork();
+  delete app.dataset.mainTab;
   app.replaceChildren(...nodes);
+}
+
+function showMainTab(active, actions, ...nodes) {
+  const theme = themeButton();
+  theme.className = 'quiet';
+  const bar = h('div', { className: 'bar' }, brand(), h('nav', {}, ...actions,
+    h('button', { type: 'button', className: 'quiet', title: t('lockAllVaults'), onclick: lockAll }, t('lockButton')), theme));
+  const button = (id, label, open) => h('button', {
+    type: 'button', className: 'nav-' + id, ariaCurrent: active === id ? 'page' : null,
+    onclick: () => {
+      if (app.dataset.mainTab === id) return;
+      open();
+    },
+  }, label);
+  const nav = h('nav', { className: 'main-nav', ariaLabel: t('navMain') },
+    button('vault', t('navVault'), vaultView), button('generator', t('navGenerator'), generatorView));
+  showView(bar, ...nodes, nav);
+  app.dataset.mainTab = active;
+}
+
+// Hand each request to the background before returning to the UI so an
+// accepted history write can finish even if the toolbar popup closes.
+function generatorHistory(account, key) {
+  const { id: accountId, protectedKey } = account;
+  const request = async (op, data) => {
+    if (keys[accountId] !== key) throw new Error(t('vaultClosedDuringSave'));
+    const reply = await chrome.runtime.sendMessage({ bwliteGeneratorHistory: { accountId, protectedKey, op, ...data } });
+    if (!reply?.ok || keys[accountId] !== key) throw new Error(t('genHistoryWriteError'));
+    return reply.rows;
+  };
+  return {
+    getHistory: () => request('list'),
+    addHistory: entry => request('add', { entry }),
+    markCopied: (id, status) => request('mark', { id, status }),
+    clearHistory: () => request('clear'),
+  };
+}
+
+async function generatorView() {
+  const account = unlocked()[0];
+  if (mode || !account) return;
+  const key = keys[account.id];
+  if (generatorState?.accountId !== account.id) {
+    generatorState = { accountId: account.id, preferences: structuredClone(st.generatorPreferences || {}) };
+  }
+  const state = generatorState;
+  const panel = h('div', { className: 'main-scroll' });
+  showMainTab('generator', [], panel);
+  try {
+    const { createGeneratorView } = await import('./generator-view.js');
+    if (!panel.isConnected || generatorState !== state) return;
+    panel.append(createGeneratorView({ h, state, website: host || '', ...generatorHistory(account, key),
+      savePreferences: async preferences => {
+        st.generatorPreferences = structuredClone(preferences);
+        await local.set({ generatorPreferences: st.generatorPreferences });
+      },
+    }));
+  } catch (e) {
+    panel.replaceChildren(h('p', { className: 'err', role: 'alert' }, errorText(e)));
+  }
 }
 
 function totpButton(item) {
@@ -847,7 +910,7 @@ function vaultView() {
     oninput: () => ((query = q.value), draw()),
     onkeydown: (e) => e.key === 'Enter' && !e.isComposing && top && fillHere(top),
   });
-  const sections = h('div', { className: 'vault-sections' });
+  const sections = h('div', { className: 'vault-sections main-scroll' });
   const quiet = (text, title, onclick) => h('button', { className: 'quiet', title, onclick }, text);
   const row = (i, primary) => h('div', { className: 'row' },
     h('div', { className: 'info' },
@@ -867,6 +930,7 @@ function vaultView() {
       quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e))))));
   const draw = () => {
     clearListWork();
+    sections.scrollTop = 0;
     const pending = [];
     const section = (label, items, primary, empty) => {
       const list = h('div', { className: 'list' });
@@ -924,25 +988,16 @@ function vaultView() {
     },
   });
   const stillLocked = locked().length;
-  const theme = themeButton();
-  theme.className = 'quiet';
-  showView(
-    h('div', { className: 'bar' }, brand(),
-      h('nav', {}, quiet(t('newButton'), t('addLogin'), () => editView(null)), syncBtn, quiet(t('lockButton'), t('lockAllVaults'), lockAll), theme)),
+  showMainTab('vault', [quiet(t('newButton'), t('addLogin'), () => editView(null)), syncBtn],
     h('header', {}, q), h('p', { id: 'status', className: 'err', role: 'status' }), sections,
     h('footer', {},
       h('label', { className: 'check', title: t('neverLockHint') }, neverLock, t('neverLock')),
       h('span', {},
         stillLocked > 0 && h('button', { className: 'link', onclick: unlockView }, t('lockedCount', stillLocked)),
-        h('button', { className: 'link', onclick: accountsView }, multi ? t('vaultCount', accounts.length) : t('vaults')))));
+        h('button', { className: 'link', onclick: accountsView }, multi ? t('vaultCount', accounts.length) : t('manageVaults')))));
   draw();
   q.focus();
 }
-
-const genPassword = () => {
-  const cs = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_';
-  return Array.from(crypto.getRandomValues(new Uint32Array(20)), (n) => cs[n % cs.length]).join('');
-};
 
 function editView(item) {
   if (mode === 'save') return closeSave();
@@ -981,7 +1036,21 @@ function editView(item) {
     field(t('nameLabel'), name), field(t('username'), user),
     field(t('password'), h('div', { className: 'inline' }, pass,
       h('button', { type: 'button', onclick: () => (pass.type = pass.type === 'password' ? 'text' : 'password') }, t('show')),
-      h('button', { type: 'button', onclick: () => ((pass.value = genPassword()), (pass.type = 'text')) }, t('generate')))),
+      h('button', { type: 'button', onclick: e => run(e.currentTarget, err, async () => {
+        const account = unlocked()[0];
+        if (!account) throw new Error(t('vaultClosedDuringSave'));
+        const key = keys[account.id];
+        const previous = pass.value;
+        const { generate } = await import('./generator.js');
+        if (!pass.isConnected || keys[account.id] !== key || pass.value !== previous) return;
+        const value = generate('password', st.generatorPreferences?.password);
+        const entry = { id: crypto.randomUUID(), value, mode: 'password', createdAt: Date.now(), copied: false };
+        generatorHistory(account, key).addHistory(entry).catch(() => {
+          if (pass.isConnected) err.textContent = t('genHistoryWriteError');
+        });
+        pass.value = value;
+        pass.type = 'text';
+      }) }, t('generate')))),
     field(t('totpLabel'), totp), field(t('urls'), uris), field(t('notes'), notes),
     h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: vaultView }, t('cancel')), item && !readOnly && del), err);
   showView(title(item ? t('editLogin') : t('addLogin')), item && accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
@@ -1013,6 +1082,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const removed = [...new Set(Object.entries(changes).filter(([k, v]) => /:key$/.test(k) && v.newValue === undefined)
     .map(([k]) => k.slice(0, k.lastIndexOf(':'))))];
   if (!removed.length) return;
+  generatorState = undefined;
   for (const id of removed) { delete keys[id]; delete lists[id]; }
   merge();
   if (pk) answer(CANCEL);

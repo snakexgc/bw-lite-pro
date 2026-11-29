@@ -1,6 +1,5 @@
 // Service worker: passkey requests, the toolbar badge, the autofill shortcut, the in-page login menu and the
-// "save this login?" offer. It reads the vaults the popup has opened (session storage); writing stays in the
-// extension-owned save confirmation and passkey windows.
+// "save this login?" offer. It also stores local generator history for the popup.
 import * as bw from './bw.js';
 import { fillTab, findFillSites, loginsBySite } from './autofill.js';
 import { withStateLock } from './coord.js';
@@ -10,6 +9,13 @@ const http = (url) => /^https?:\/\//i.test(url || '');
 const https = (url) => /^https:\/\//i.test(url || '');
 const accountId = (id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id);
 const requestId = (id) => typeof id === 'string' && id.length > 0 && id.length < 200;
+const sessionKeyBytes = (encoded) => {
+  if (typeof encoded !== 'string') return null;
+  try {
+    const key = bw.unb64(encoded);
+    return key.length === 64 ? key : null;
+  } catch { return null; }
+};
 
 // --- vault state, cached until anything in storage changes -------------------
 
@@ -26,14 +32,11 @@ async function build() {
   const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
   const neverSave = Array.isArray(stored.neverSave) ? stored.neverSave.filter((h) => typeof h === 'string') : [];
   const s = await session.get(accounts.flatMap((a) => [`${a.id}:key`, `${a.id}:list`]));
-  const validSessionKey = (key) => {
-    try { return typeof key === 'string' && bw.unb64(key).length === 64; } catch { return false; }
-  };
   const items = [];
   let open = 0;
   for (const a of accounts) {
     let list = s[`${a.id}:list`];
-    if (list && !validSessionKey(s[`${a.id}:key`])) {
+    if (list && !sessionKeyBytes(s[`${a.id}:key`])) {
       // A list without its key is a stale half of a lock/removal. Never expose it.
       await session.remove([`${a.id}:list`, `${a.id}:key`]).catch(() => {});
       list = null;
@@ -48,7 +51,7 @@ async function build() {
           const latest = (await local.get('accounts')).accounts?.find((x) => x?.id === a.id);
           if (!latest?.persistKey || latest.persistKey !== a.persistKey || stateVersion !== version) return null;
           const current = await session.get([`${a.id}:key`, `${a.id}:list`]);
-          if (validSessionKey(current[`${a.id}:key`]) && current[`${a.id}:list`]) return current[`${a.id}:list`];
+          if (sessionKeyBytes(current[`${a.id}:key`]) && current[`${a.id}:list`]) return current[`${a.id}:list`];
           const { [`${a.id}:index4`]: index } = await local.get(`${a.id}:index4`);
           if (!index) return null;
           const persistKey = bw.unb64(latest.persistKey);
@@ -114,6 +117,7 @@ async function badge(tabId, url) {
 }
 let redraw;
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && Object.keys(changes).every(k => k === 'generatorPreferences' || k.endsWith(':generatorHistory'))) return;
   const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:list$/.test(k));
   if (!relevant) return; // save/passkey hand-off records do not change the cached vault
   if (area === 'local' && Object.keys(changes).join() === 'used') { // a fill's timestamp only reorders: no rebuild, no redraw
@@ -323,6 +327,53 @@ const validPasskeyOptions = (kind, o) => {
     && (!o.allowCredentials || (Array.isArray(o.allowCredentials) && o.allowCredentials.every(validDescriptor)));
 };
 
+// A toolbar popup goes away as soon as it loses focus. Its messages enter the
+// shared account lock here so an accepted write can finish after the popup closes.
+async function generatorHistory(request, sender) {
+  if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')
+    || (sender.frameId !== undefined && sender.frameId !== 0)) return null;
+  const { accountId: id, protectedKey, op, entry, id: entryId, status } = request;
+  if (!accountId(id) || !['add', 'list', 'mark', 'clear'].includes(op)) return null;
+  if (op === 'add' && (!requestId(entry?.id) || !['password', 'passphrase', 'username'].includes(entry.mode)
+    || typeof entry.value !== 'string' || !entry.value.length || entry.value.length > 1024
+    || !Number.isSafeInteger(entry.createdAt) || !Number.isFinite(new Date(entry.createdAt).getTime()))) return null;
+  if (op === 'mark' && (!requestId(entryId) || (status !== true && status !== null))) return null;
+
+  return withStateLock(async () => {
+    const slot = `${id}:generatorHistory`, keySlot = `${id}:key`;
+    const localKeys = op === 'clear' ? ['accounts'] : ['accounts', slot];
+    const [stored, open] = await Promise.all([local.get(localKeys), session.get(keySlot)]);
+    const account = stored.accounts?.find(a => a?.id === id);
+    const key = sessionKeyBytes(open[keySlot]);
+    if (!account || account.protectedKey !== protectedKey || !key) return null;
+    if (op === 'clear') {
+      await local.remove(slot);
+      return { ok: true };
+    }
+    const rows = stored[slot] ? JSON.parse(td.decode(await bw.decrypt(stored[slot], key))) : [];
+    let changed = false;
+    for (const [index, row] of rows.entries()) {
+      // The earlier migration appended id and copied to the original three fields.
+      // Native generation records have always written id first.
+      const oldOrder = JSON.stringify(Object.keys(row)) === '["value","mode","createdAt","id","copied"]';
+      if (row.id && row.copied !== undefined && !oldOrder) continue;
+      const { id: rowId, copied, ...fields } = row;
+      rows[index] = { id: rowId || crypto.randomUUID(), ...fields, copied: oldOrder && copied === true ? null : copied ?? null };
+      changed = true;
+    }
+    if (op === 'add' && !rows.some(row => row.id === entry.id)) {
+      rows.unshift({ id: entry.id, value: entry.value, mode: entry.mode, createdAt: entry.createdAt, copied: false });
+      if (rows.length > 50) rows.length = 50;
+      changed = true;
+    } else if (op === 'mark') {
+      const row = rows.find(row => row.id === entryId);
+      if (row && row.copied !== status) { row.copied = status; changed = true; }
+    }
+    if (changed) await local.set({ [slot]: await bw.encrypt(JSON.stringify(rows), key) });
+    return op === 'list' ? { ok: true, rows } : { ok: true };
+  });
+}
+
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   const senderOrigin = (() => {
     if (!sender?.tab || !Number.isInteger(sender.tab.id) || typeof sender.origin !== 'string' || typeof sender.url !== 'string') return false;
@@ -334,6 +385,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       && senderOrigin
       ? passkey(m, sender).catch(() => ({ bwliteRes: m.bwliteReq, fallback: true }))
       : Promise.resolve({ bwliteRes: m.bwliteReq, fallback: true })
+    : m?.bwliteGeneratorHistory ? generatorHistory(m.bwliteGeneratorHistory, sender)
     : m?.bwliteAuto && webSender ? inTab(sender.tab.id, () => autoLogin(sender, m.bwliteAuto))
     : m?.bwliteMenu === true && webSender ? menu(sender)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && webSender ? fillFromMenu(m.bwliteFillKey, sender)

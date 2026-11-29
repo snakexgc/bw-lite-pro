@@ -6,6 +6,8 @@ When a passkey request requires a WebAuthn related-origin check, bw lite+ reads 
 
 Your vault key and the decrypted list are kept in the browser's memory-only session storage and are removed when you lock or close the browser, unless you pick Never lock. Encrypted vault data, account settings and login tokens are stored in your browser profile.
 
+The generator runs locally. This browser profile stores the last 50 generated passwords, passphrases and usernames, including email aliases. The extension records each result’s copy status as copied, not copied or unknown. The history is encrypted with the key of the first unlocked vault in your priority order. Clearing the history or removing that vault deletes its local history. The email address, domain and website you enter as generator settings stay in popup memory. Generated aliases can include those details.
+
 The extension has no analytics, tracking, advertising, or telemetry. The developer does not collect, sell, or share user data from the extension.
 
 The extension checks the current page for login fields. On a saved HTTPS origin it can automatically fill one matching login from an unlocked vault. You can disable automatic filling in Vaults or pick a login manually. Submitting a login, registration or password change can produce a save offer. The extension also handles passkey requests from that site.

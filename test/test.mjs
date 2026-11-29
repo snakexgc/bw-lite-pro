@@ -320,7 +320,7 @@ globalThis.chrome = {
     onUpdated: { addListener: (fn) => tabUpdates.push(fn) }, onRemoved: { addListener: () => {} },
   },
   windows: { create: async (o) => createdWindows.push(o), update: async () => {} },
-  runtime: { onMessage: { addListener: (fn) => runtimeListeners.push(fn) } },
+  runtime: { id: 'fixture', getURL: path => 'chrome-extension://fixture/' + path, onMessage: { addListener: (fn) => runtimeListeners.push(fn) } },
   scripting: { executeScript: async () => [] },
 };
 await import(`../background.js?offline=${Date.now()}`);
@@ -332,6 +332,51 @@ const sendRuntime = (message, sender = { tab: { id: 1 }, url: 'https://one.examp
     if (ret !== true && !answered) resolve(undefined);
   }
 });
+{
+  const popup = { id: chrome.runtime.id, url: chrome.runtime.getURL('popup.html') };
+  const account = { id: 'history', protectedKey: 'fixture-wrapped-key' };
+  const key = crypto.getRandomValues(new Uint8Array(64));
+  const slot = 'history:generatorHistory';
+  const history = (op, fields = {}, sender = popup) => sendRuntime({
+    bwliteGeneratorHistory: { accountId: account.id, protectedKey: account.protectedKey, op, ...fields },
+  }, sender);
+  const entry = { id: 'event-1', value: 'fixture-password', mode: 'password', createdAt: 1 };
+  await localStore.set({ accounts: [account, { id: 'without-wrapper' }] });
+  await sessionStore.set({ 'history:key': bw.b64(key), 'without-wrapper:key': bw.b64(key), 'removed:key': bw.b64(key) });
+  const web = { ...popup, tab: { id: 1 }, frameId: 0, url: 'https://one.example/' };
+  for (const sender of [web, { ...popup, frameId: 3 }, { ...popup, id: 'other' },
+    { ...popup, url: chrome.runtime.getURL('other.html') }, { ...popup, url: popup.url + '#save=abc' }]) {
+    assert.equal(await history('list', {}, sender), null, 'only the top-level generator popup may read history');
+    assert.equal(await history('add', { entry }, sender), null);
+  }
+  assert.equal(await history('list', { protectedKey: 'previous-wrapped-key' }), null);
+  assert.equal(await history('list', { accountId: 'removed' }), null);
+  assert.deepEqual(await history('list', { accountId: 'without-wrapper', protectedKey: undefined }), { ok: true, rows: [] });
+  assert.equal(await history('add', { entry: { ...entry, value: 7 } }), null);
+  assert.equal(await history('mark', { id: entry.id, status: 'unknown' }), null);
+  assert.equal(await history('unknown'), null);
+  assert.equal(localStore.data.has(slot), false);
+  const [added, marked, listed] = await Promise.all([
+    history('add', { entry }), history('mark', { id: entry.id, status: true }),
+    history('list', {}, { ...popup, frameId: 0, tab: { id: 1 } }),
+  ]);
+  assert.deepEqual(added, { ok: true });
+  assert.deepEqual(marked, { ok: true });
+  assert.deepEqual(listed, { ok: true, rows: [{ ...entry, copied: true }] }, 'read follows accepted writes in order');
+  const cipher = localStore.data.get(slot);
+  assert.match(cipher, /^2\./);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(await bw.decrypt(cipher, key))), listed.rows);
+  await sessionStore.remove('history:key');
+  assert.equal(await history('clear'), null, 'a stale popup may not erase a locked vault’s history');
+  await sessionStore.set({ 'history:key': 'not-a-vault-key' });
+  assert.equal(await history('list'), null);
+  assert.equal(localStore.data.get(slot), cipher);
+  await sessionStore.set({ 'history:key': bw.b64(key) });
+  await Promise.all([history('clear'), history('mark', { id: entry.id, status: null })]);
+  assert.deepEqual(await history('list'), { ok: true, rows: [] });
+  assert.equal(localStore.data.has(slot), false, 'late copy after clear does not recreate history');
+  await sessionStore.remove(['history:key', 'without-wrapper:key', 'removed:key']);
+}
 const accountA = { id: 'a', label: 'A' }, accountB = { id: 'b', label: 'B' };
 await localStore.set({ accounts: [accountA, accountB] });
 const testSessionKey = bw.b64(new Uint8Array(64));
@@ -998,6 +1043,7 @@ assert.equal(inpageSource.includes('attachShadow({ mode: \'closed\' })'), true, 
 assert.match(inpageSource, /addEventListener\('click', async \(e\) => \{[^}]*elementFromPoint/, 'a menu click fills only when it hit the visible menu');
 
 await import('./test-capture.mjs');
+await import('./test-generator.mjs');
 if (!process.argv.includes('--integration')) process.exit(0);
 
 // Registration is not part of the extension; done here with the same primitives.
@@ -1128,5 +1174,6 @@ if (process.argv.includes('--browser')) {
     readVault: async () => bw.decryptVault(await bw.api(s, '/sync'), r.userKey) });
   await import('./test-locales-browser.mjs');
   await import('./test-vault-browser.mjs');
+  await import('./test-generator-browser.mjs');
   await import('./test-forms-browser.mjs');
 }

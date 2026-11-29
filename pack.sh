@@ -12,8 +12,13 @@ manifest() { # manifest <js mutating m> <out file>
   node -e 'const fs = require("fs"), m = JSON.parse(fs.readFileSync("manifest.json", "utf8")); eval(process.argv[1]); fs.writeFileSync(process.argv[2], JSON.stringify(m, null, 2) + "\n")' "$1" "$2"
 }
 name=bw-lite-pro
-rm -rf dist && mkdir -p "dist/$name"
-cp -R manifest.json popup.html popup.css popup.js theme.js bw.js background.js bridge.js page.js kee-forms.js kee-capture.js inpage.js kee-auto.js autofill.js coord.js icons i18n _locales vendor LICENSE "dist/$name/"
+if [ -L dist ]; then echo 'dist must be a regular directory' >&2; exit 1; fi
+mkdir -p dist
+# The local Windows helper and its unpacked Chrome build also live in dist.
+rm -rf "dist/$name" dist/chrome dist/firefox
+find dist -maxdepth 1 -type f -name "$name-[0-9]*.zip" ! -name '*-chrome-unpacked.zip' ! -name '*-source.zip' -exec rm -f {} +
+mkdir -p "dist/$name"
+cp -R manifest.json popup.html popup.css popup.js generator.css generator.js generator-view.js theme.js bw.js background.js bridge.js page.js kee-forms.js kee-capture.js inpage.js kee-auto.js autofill.js coord.js icons i18n _locales vendor LICENSE "dist/$name/"
 rm "dist/$name/vendor/psl.sh" "dist/$name/vendor/public_suffix_list.dat" # psl.sh builds public_suffix_list.js from the .dat; only the .js is loaded
 (cd dist && zip -qrX "$name-$v.zip" "$name")
 cp -R "dist/$name" dist/chrome && manifest 'delete m.key' dist/chrome/manifest.json
