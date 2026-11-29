@@ -26,7 +26,7 @@ Download the package for your browser from this fork’s [Releases](https://gith
 
 ## Security
 
-Your master password stays in the extension. Your browser profile stores encrypted vault data, account details and login tokens. By default, locking the vault or quitting the browser clears its key and decrypted logins from session memory. **Never lock** keeps the key in your profile across restarts. The extension has not had an independent security review. [Privacy](PRIVACY.md) · [Security policy](SECURITY.md)
+Your master password stays in the extension. Your browser profile stores encrypted vault data, account details and login tokens. By default, locking the vault or quitting the browser clears its key and searchable login summaries from session memory. **Never lock** keeps the key in your profile across restarts. The extension has not had an independent security review. [Privacy](PRIVACY.md) · [Security policy](SECURITY.md)
 
 ## Development
 

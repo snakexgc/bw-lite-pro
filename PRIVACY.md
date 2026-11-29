@@ -4,7 +4,7 @@ bw lite+ connects to the Bitwarden or Vaultwarden server you sign in to for auth
 
 When a passkey request requires a WebAuthn related-origin check, bw lite+ reads the public `/.well-known/webauthn` document from the domain for which the passkey was requested. The extension uses the document to verify that the requesting site is allowed to use a passkey for that domain. The HTTPS request omits cookies and the page referrer.
 
-Your vault key and the decrypted list are kept in the browser's memory-only session storage and are removed when you lock or close the browser, unless you pick Never lock. Encrypted vault data, account settings and login tokens are stored in your browser profile.
+While a vault is unlocked, extension session memory holds its key and a searchable list of names, usernames, saved URLs, and indicators such as whether a login has a password or an authenticator code. Passwords, authenticator seeds, custom field values, notes and passkey private keys are decrypted from individual vault items as needed. Locking clears the key and list from extension storage. Your browser profile stores encrypted vault items and an encrypted search index, account settings and login tokens. Choosing **Never lock** also stores a usable vault key in your profile so the vault can reopen after a browser restart.
 
 The generator runs locally. This browser profile stores the last 50 generated passwords, passphrases and usernames, including email aliases. The extension records each result’s copy status as copied, not copied or unknown. The history is encrypted with the key of the first unlocked vault in your priority order. Clearing the history or removing that vault deletes its local history. The email address, domain and website you enter as generator settings stay in popup memory. Generated aliases can include those details.
 
@@ -12,6 +12,6 @@ Send encrypts the share name, text, file name, file contents and private notes i
 
 The extension has no analytics, tracking, advertising, or telemetry. The developer does not collect, sell, or share user data from the extension.
 
-The extension checks the current page for login fields. On a saved HTTPS origin it can automatically fill one matching login from an unlocked vault. You can disable automatic filling in Vaults or pick a login manually. Submitting a login, registration or password change can produce a save offer. The extension also handles passkey requests from that site.
+The extension checks the current page for login fields. On a saved HTTPS origin it can automatically fill one matching login from an unlocked vault. You can disable automatic filling in Vaults or pick a login manually. Submitting a login, registration or password change can produce a save offer. The submitted password is temporarily held in extension session storage for the confirmation window. The offer can be accepted for up to one minute. The extension also handles passkey requests from that site.
 
 The fork’s [issue tracker for general questions](https://github.com/snakexgc/bw-lite-pro/issues) is currently disabled.

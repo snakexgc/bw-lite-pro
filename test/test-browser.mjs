@@ -151,7 +151,7 @@ export async function browserChecks({ server, email, secondEmail, masterPassword
     await vaultPage.locator('#sync').click();
     await vaultPage.getByRole('button', { name: 'sync', exact: true }).waitFor();
     assert.ok(await vaultPage.evaluate(async id => Object.entries(await chrome.storage.session.get(null))
-      .some(([k, v]) => k.endsWith(':list') && JSON.parse(v).some(i => i.id === id && i.reprompt)), updated[0].id));
+      .some(([k, v]) => k.endsWith(':summary') && JSON.parse(v).some(i => i.id === id && i.reprompt)), updated[0].id));
     await vaultPage.close();
     await page.goto(origin + '/change');
     await page.locator('#old').fill('fixture-changed');

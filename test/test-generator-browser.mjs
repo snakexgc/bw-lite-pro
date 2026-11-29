@@ -242,7 +242,7 @@ async function checkToolbarLayout(driver) {
     const items = Array.from({ length: 50 }, (_, i) => ({ a: 'fixture', id: String(i), name: 'Entry ' + i,
       username: 'member-' + i, password: 'fixture-password', uris: ['https://site-' + i + '.example.test/'] }));
     const history = items.map(item => ({ value: 'Synthetic passphrase ' + item.id, mode: 'passphrase', createdAt: Date.now() }));
-    await chrome.storage.session.set({ 'fixture:list': JSON.stringify(items) });
+    await chrome.storage.session.set({ 'fixture:summary': JSON.stringify(items.map(bw.toVaultSummary)) });
     await chrome.storage.local.set({ 'fixture:generatorHistory': await bw.encrypt(JSON.stringify(history), bw.unb64(key)) });
   });
   popup = await open();

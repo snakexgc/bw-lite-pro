@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as bw from '../bw.js';
+import { clearLegacyLists, readVaultIndex, readVaultItem, writeVaultSummary } from '../vault-cache.js';
 import { mutateAccounts, withStateLock } from '../coord.js';
 import { fillTab, findFillSites, loginsBySite } from '../autofill.js';
 
@@ -379,25 +380,33 @@ const sendRuntime = (message, sender = { tab: { id: 1 }, url: 'https://one.examp
 }
 const accountA = { id: 'a', label: 'A' }, accountB = { id: 'b', label: 'B' };
 await localStore.set({ accounts: [accountA, accountB] });
-const testSessionKey = bw.b64(new Uint8Array(64));
-await sessionStore.set({ 'a:key': testSessionKey, 'a:list': '{bad', 'b:key': testSessionKey, 'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'u', password: 'p', uris: ['https://two.example'] }]) });
-const warn = console.warn;
-console.warn = () => {};
+const testVaultKey = new Uint8Array(64), testSessionKey = bw.b64(testVaultKey);
+async function seedBackgroundItems(id, entries) {
+  const profile = { organizations: [] };
+  const enc = value => value ? bw.encrypt(value, testVaultKey) : null;
+  const ciphers = await Promise.all(entries.map(async entry => ({
+    id: entry.id, revisionDate: '2026-01-01T00:00:00Z', type: 1, name: await enc(entry.name || entry.id),
+    reprompt: entry.reprompt ? 1 : 0, login: { username: await enc(entry.username), password: await enc(entry.password),
+      totp: await enc(entry.totp), uris: await Promise.all(entry.uris.map(async (uri, n) => ({ uri: await enc(uri), match: entry.m?.[n] }))) },
+  })));
+  await localStore.set({ [`${id}:profile`]: profile, [`${id}:ids`]: ciphers.map(c => c.id),
+    ...Object.fromEntries(ciphers.map(c => [`${id}:c:${c.id}`, c])) });
+  const list = (await bw.listVault({ profile, ciphers }, testVaultKey)).map(i => ({ ...i, a: id }));
+  await sessionStore.set({ [`${id}:key`]: testSessionKey, [`${id}:summary`]: JSON.stringify(list) });
+}
+await sessionStore.set({ 'a:key': testSessionKey, 'a:summary': '{bad' });
+await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'u', password: 'p', uris: ['https://two.example'] }]);
 const menu = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://two.example/login' });
-console.warn = warn;
 assert.equal(menu[0].username, 'u', 'one corrupt account must not hide another account');
 await localStore.set({ accounts: [accountA, accountB, { id: 'c', label: 'C' }] });
-await sessionStore.set({ 'c:list': JSON.stringify([{ id: 'c1', name: 'C', username: 'leak', password: 'p', uris: ['https://two.example'] }]) });
+await sessionStore.set({ 'c:summary': JSON.stringify([{ a: 'c', id: 'c1', name: 'C', username: 'leak', uris: ['https://two.example'] }]) });
 const noStaleList = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.ok(!noStaleList.some((i) => i.username === 'leak'), 'a list without its session key is never exposed');
 await localStore.set({
   'a:eq': [['one.example', 'shared.example']], 'b:eq': [['two.example', 'other.example']],
 });
-await sessionStore.set({
-  'a:key': testSessionKey,
-  'a:list': JSON.stringify([{ id: 'a1', name: 'A', username: 'a', password: 'p', uris: ['https://one.example'] }]),
-  'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'b', password: 'p', uris: ['https://two.example'] }]),
-});
+await seedBackgroundItems('a', [{ id: 'a1', name: 'A', username: 'a', password: 'p', uris: ['https://one.example'] }]);
+await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'b', password: 'p', uris: ['https://two.example'] }]);
 const perAccountMenu = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://shared.example/login' });
 assert.deepEqual(perAccountMenu.map((i) => i.username), ['a'], 'equivalent domains stay scoped to their account');
 {
@@ -423,7 +432,7 @@ assert.deepEqual(perAccountMenu.map((i) => i.username), ['a'], 'equivalent domai
     await localStore.remove('used');
   }
 }
-await sessionStore.set({ 'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'b', password: 'p', totp: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7', uris: ['https://two.example'] }]) });
+await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'b', password: 'p', totp: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7', uris: ['https://two.example'] }]);
 const badTotpFill = await sendRuntime({ bwliteFillKey: 'b:b1' }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.equal(badTotpFill.password, 'p', 'bad TOTP does not suppress password fill');
 assert.equal(badTotpFill.code, null, 'bad TOTP is omitted from the clipboard payload');
@@ -431,6 +440,66 @@ const autoPage = { tab: { id: 1 }, frameId: 0, url: 'https://two.example/home', 
 const automatic = (sender, kind = 'login', passwordOnly = false) => sendRuntime({ bwliteAuto: { href: sender.url, kind, passwordOnly } }, sender);
 assert.deepEqual(await automatic(autoPage), { username: 'b', password: 'p' });
 assert.deepEqual(await automatic(autoPage, 'username'), { username: 'b', password: '' });
+{
+  const json = sessionStore.data.get('b:summary'), accounts = localStore.data.get('accounts');
+  await localStore.set({ 'b:index5': await bw.encrypt(json, testVaultKey),
+    accounts: accounts.map(a => a.id === 'b' ? { ...a, persistKey: testSessionKey } : a) });
+  await sessionStore.remove(['b:summary', 'b:key']);
+  const set = sessionStore.set.bind(sessionStore);
+  let refused = 0;
+  sessionStore.set = async values => {
+    if ('b:summary' in values) { refused++; throw new Error('Session storage quota exceeded'); }
+    return set(values);
+  };
+  try {
+    assert.equal((await automatic(autoPage)).password, 'p', 'a large never-lock vault restores its key and can fill without a session list');
+    assert.equal(sessionStore.data.get('b:key'), testSessionKey);
+    assert.equal(sessionStore.data.has('b:summary'), false);
+    const attempts = refused;
+    assert.ok(attempts > 0);
+    assert.equal((await automatic(autoPage)).password, 'p');
+    assert.equal(refused, attempts, 'the next fill reuses the worker summary when the session cache is full');
+  } finally {
+    sessionStore.set = set;
+    await localStore.set({ accounts });
+    await sessionStore.set({ 'b:summary': json });
+  }
+}
+{
+  const get = localStore.get.bind(localStore);
+  const rawReads = [];
+  localStore.get = async keys => {
+    rawReads.push(...[keys].flat().filter(key => typeof key === 'string' && key.includes(':c:')));
+    return get(keys);
+  };
+  try {
+    await sendRuntime({ bwliteMenu: true }, autoPage);
+    await automatic(autoPage, 'username');
+    assert.deepEqual(rawReads, [], 'suggestions and a username-only form use only list metadata');
+    assert.equal((await automatic(autoPage)).password, 'p');
+    assert.deepEqual(rawReads, ['b:c:b1'], 'quick-fill opens only the selected encrypted login');
+    localStore.get = async keys => {
+      const result = await get(keys);
+      if ([keys].flat().includes('b:c:b1')) await sessionStore.remove('b:key');
+      return result;
+    };
+    assert.equal(await automatic(autoPage), null, 'locking while reading a cipher revokes the pending password');
+    localStore.get = get;
+    await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'b', password: 'p', uris: ['https://two.example'] }]);
+    const accounts = localStore.data.get('accounts');
+    try {
+      localStore.get = async keys => {
+        const result = await get(keys);
+        if ([keys].flat().includes('b:c:b1')) localStore.data.set('accounts', accounts.filter(a => a.id !== 'b'));
+        return result;
+      };
+      assert.equal(await automatic(autoPage), null, 'account removal revokes delivery before the storage notification arrives');
+    } finally { localStore.data.set('accounts', accounts); }
+  } finally {
+    localStore.get = get;
+    await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'b', password: 'p', uris: ['https://two.example'] }]);
+  }
+}
 {
   const slot = 'pending:1', credential = { username: 'b', password: 'p' };
   const step = { at: Date.now(), frameId: 0, origin: autoPage.origin, username: 'different', registration: false };
@@ -478,7 +547,7 @@ await localStore.set({ autoFill: true });
 const autoEntry = { id: 'one', username: 'u', password: 'p', uris: ['https://two.example'] };
 for (const entries of [[{ ...autoEntry, reprompt: true }], [autoEntry, { ...autoEntry, id: 'two' }],
   [{ ...autoEntry, uris: ['https://login.two.example'] }], [{ ...autoEntry, m: [5] }]]) {
-  await sessionStore.set({ 'b:list': JSON.stringify(entries) });
+  await seedBackgroundItems('b', entries);
   assert.equal(await automatic(autoPage), null);
 }
 await Promise.all([
@@ -530,7 +599,7 @@ assert.equal(createdWindows.length, windowsBeforeL3 + 2, 'unknown transports and
 for (const k of sessionStore.data.keys()) if (k.startsWith('pk:')) sessionStore.data.delete(k);
 const before = sentTabs.length;
 await sendRuntime({ bwliteSubmit: { username: 'alice', password: '' } }, { tab: { id: 7 }, url: 'https://one.example/login' });
-await sessionStore.set({ 'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'bob', password: 'old', uris: ['https://two.example'] }]) });
+await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'bob', password: 'old', uris: ['https://two.example'] }]);
 await sendRuntime({ bwliteSubmit: { username: '', password: 'secret' } }, { tab: { id: 7 }, url: 'https://two.example/login' });
 await tabUpdates[0](7, { status: 'complete' }, { id: 7, url: 'https://two.example/home', status: 'complete' });
 assert.ok(sentTabs.length > before, 'the current-origin login can create a save offer');
@@ -559,7 +628,7 @@ assert.equal(sessionStore.data.get(`save:${subKey}`).origin, 'https://login.two.
 assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, frameId: 0, url: 'https://two.example/home' })).opened, true,
   'the save offer opens from another page of the same site');
 assert.equal(await sendRuntime({ bwliteBarReady: true }, landed), null, 'opened offers do not reappear');
-await sessionStore.set({ 'b:list': JSON.stringify([autoEntry, { ...autoEntry, id: 'two', username: 'second', password: 'old2' }]) });
+await seedBackgroundItems('b', [autoEntry, { ...autoEntry, id: 'two', username: 'second', password: 'old2' }]);
 const saveSender = { ...autoPage, tab: { id: 10 } };
 const submit = data => sendRuntime({ bwliteSubmit: data }, saveSender);
 await submit({ username: '', previousPassword: 'old2', password: 'replacement' });
@@ -582,7 +651,7 @@ assert.equal(sessionStore.data.get(`save:${separate}`).username, '', 'a login st
 await submit({ username: '', previousPassword: 'old2', password: 'p' });
 const samePasswordAsOther = await sendRuntime({ bwliteBarReady: true }, saveSender);
 assert.equal(sessionStore.data.get(`save:${samePasswordAsOther}`).id, 'two');
-await sessionStore.set({ 'b:list': JSON.stringify([{ ...autoEntry, name: 'Mailbox', uris: ['https://mail.two.example'] }]) });
+await seedBackgroundItems('b', [{ ...autoEntry, name: 'Mailbox', uris: ['https://mail.two.example'] }]);
 await submit({ username: 'u', password: 'registered', registration: true });
 const registrationKey = await sendRuntime({ bwliteBarReady: true }, saveSender);
 assert.equal(sessionStore.data.get(`save:${registrationKey}`)?.kind, 'add', 'registering on a sibling origin preserves the existing account');
@@ -610,7 +679,7 @@ assert.equal(sessionStore.data.get(`save:${registrationKey}`)?.kind, 'add', 'reg
 }
 await submit({ username: 'u', password: 'p', registration: true });
 assert.ok(await sendRuntime({ bwliteBarReady: true }, saveSender), 'even identical credentials on another origin can belong to a separate registration');
-await sessionStore.set({ 'b:list': JSON.stringify([autoEntry]) });
+await seedBackgroundItems('b', [autoEntry]);
 await submit({ username: 'u', password: 'p', registration: true });
 assert.equal(await sendRuntime({ bwliteBarReady: true }, saveSender), null, 'an identical registration on the saved origin is already stored');
 assert.ok(sentTabs.some(([, message]) => message.bwliteBarClosed === registrationKey), 'superseding a same-document save invalidates its visible review');
@@ -754,7 +823,8 @@ function makePopup(hash, initial = {}, options = {}) {
   };
   const context = {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
-    bw: bwHarness, fillTab: options.fillTab || (async () => false), loginsBySite,
+    bw: bwHarness, clearLegacyLists, readVaultIndex, writeVaultSummary, readVaultItem: options.readVaultItem || readVaultItem,
+    fillTab: options.fillTab || (async () => false), loginsBySite,
     prepareManualFill: async () => null, fillManualSelection: async () => false,
     findFillSites: async tab => [{ href: tab.url, focused: false }], withStateLock, mutateAccounts,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
@@ -779,14 +849,22 @@ assert.equal(listenerPopup.closed, true, 'deleting the passkey hand-off cancels 
 assert.equal(listenerPopup.sent.at(-1)[1].bwliteRes, 'request');
 
 let passkeyCalls = 0;
+const popupSummary = items => JSON.stringify(items.map(bw.toVaultSummary));
+const encryptPopupField = value => bw.encrypt(value, bw.unb64(popupKey));
 const passkeyAccount = popupAccount('acct', 'Vault');
 const passkeyItem = popupList('acct', { id: 'cipher', passkeys: [{ rpId: 'example.com', credentialId: 'b64.AAEC', userName: 'user' }] });
+const cipherCredential = Object.fromEntries(await Promise.all(Object.entries({ ...passkeyItem[0].passkeys[0], keyValue: 'test-signing-material' })
+  .map(async ([name, value]) => [name, await encryptPopupField(value)])));
 const passkeyPopup = makePopup('#pk=use', {
-  local: { accounts: [passkeyAccount] },
+  local: { accounts: [passkeyAccount], 'acct:c:cipher': { id: 'cipher', type: 1, login: { fido2Credentials: [cipherCredential] } } },
   session: {
-    'acct:key': popupKey, 'acct:list': JSON.stringify(passkeyItem), 'pk:use': { ...pkRequest, id: 'use-request' },
+    'acct:key': popupKey, 'acct:summary': popupSummary(passkeyItem), 'pk:use': { ...pkRequest, id: 'use-request' },
   },
-}, { bw: { passkeyGet: async () => (passkeyCalls++, { id: 'credential-result' }) } });
+}, { bw: { passkeyGet: async credential => {
+  assert.equal(credential.keyValue, 'test-signing-material');
+  passkeyCalls++;
+  return { id: 'credential-result' };
+} } });
 await passkeyPopup.api.start();
 const findButton = (node, text) => {
   if (node?.tagName === 'BUTTON' && node.textContent === text) return node;
@@ -803,9 +881,10 @@ assert.equal(chinesePopup.context.errorText(new Error('Server detail')), 'Server
 
 let searchFills = 0;
 const imePopup = makePopup('', {
-  local: { accounts: [{ ...popupAccount('acct'), lastSync: Date.now() }] },
-  session: { 'acct:key': popupKey, 'acct:list': JSON.stringify(popupList('acct', { name: '邮箱' })) },
-}, { catalog: chinese, fillTab: async () => { searchFills++; return false; } });
+  local: { accounts: [{ ...popupAccount('acct'), lastSync: Date.now() }],
+    'acct:c:acct-item': { id: 'acct-item', type: 1, login: { password: await encryptPopupField('pass') } } },
+  session: { 'acct:key': popupKey, 'acct:summary': popupSummary(popupList('acct', { name: '邮箱' })) },
+}, { catalog: chinese, fillTab: async (_, item) => { assert.equal(item.password, 'pass'); searchFills++; return false; } });
 await imePopup.api.start();
 const imeSearch = imePopup.context.document.getElementById('search');
 imeSearch.value = '邮箱';
@@ -830,7 +909,7 @@ assert.equal(JSON.stringify(expiryPk.sent.at(-1)[2]), '{"frameId":0}','no docume
 // A create excluded by a bw lite+ passkey still offers the security key; a locked second vault offers unlock.
 const excludePk = makePopup('#pk=exclude', {
   local: { accounts: [passkeyAccount, popupAccount('locked')] },
-  session: { 'acct:key': popupKey, 'acct:list': JSON.stringify(passkeyItem), 'pk:exclude': { ...pkRequest, kind: 'create',
+  session: { 'acct:key': popupKey, 'acct:summary': popupSummary(passkeyItem), 'pk:exclude': { ...pkRequest, kind: 'create',
     options: { challenge: 'c', rp: { name: 'x' }, user: { id: 'u', name: 'u' }, pubKeyCredParams: [],
       excludeCredentials: [{ id: bw.b64u(bw.credIdBytes('b64.AAEC')), type: 'public-key' }] } } },
 });
@@ -844,11 +923,11 @@ const textOf = (node) => `${node?.textContent || ''} ${(node?.children || []).ma
 const findById = (node, id) => node?.id === id ? node : (node?.children || []).reduce((f, c) => f || findById(c, id), null);
 for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now() - 60e3, false]]) {
   let syncCalls = 0;
-  const fresh = [{ id: 'fresh-item', name: 'Login', username: 'fresh-user', password: 'p', uris: ['https://example.com'] }];
+  const fresh = [{ id: 'fresh-item', name: 'Login', username: 'fresh-user', hasPassword: true, uris: ['https://example.com'] }];
   const popup = makePopup('', {
     local: { accounts: [{ ...popupAccount('acct', 'Vault'), lastSync }] },
-    session: { 'acct:key': popupKey, 'acct:list': JSON.stringify(popupList('acct')) },
-  }, { bw: { api: async (_, path) => (path === '/sync' && syncCalls++, { ciphers: [], profile: {}, domains: {} }), decryptVault: async () => fresh } });
+    session: { 'acct:key': popupKey, 'acct:summary': popupSummary(popupList('acct')) },
+  }, { bw: { api: async (_, path) => (path === '/sync' && syncCalls++, { ciphers: [], profile: {}, domains: {} }), listVault: async () => fresh } });
   await popup.api.start();
   const search = findById(popup.app, 'search');
   search.value = 'fresh'; search.listeners.input(); // typing while the sync runs
@@ -886,10 +965,9 @@ const protectedRaw = { id: protectedItem.id, type: 1, revisionDate: '1', repromp
 const writes = [];
 const protectPopup = ({ expires = Date.now() + 10_000, unlock = async value => value === 'correct' ? new Uint8Array(64) : null } = {}) => makePopup('#save=protected-review', {
   local: { accounts: [protectedAccount], 'protected:profile': { privateKey: 'fixture' }, [`protected:c:${protectedItem.id}`]: protectedRaw },
-  session: { 'protected:key': popupKey, 'protected:list': JSON.stringify([protectedItem]),
+  session: { 'protected:key': popupKey, 'protected:summary': popupSummary([protectedItem]),
     'save:protected-review': { ...saveBase, kind: 'update', id: protectedItem.id, a: protectedAccount.id, rev: '1', expires } },
 }, { bw: {
-  decryptVault: async ({ ciphers: [raw] }) => [{ ...protectedItem, raw, reprompt: raw.reprompt === 1, rev: raw.revisionDate }],
   unlock,
   saveCipher: async (_s, _key, item, value) => { writes.push([item.id, value.password]); return protectedRaw; },
 } });
@@ -942,7 +1020,7 @@ assert.ok(expiringReview.closed && writes.length === 1, 'an offer expiring durin
 const listenerSave = makePopup('#save=listener', {
   local: { accounts: [popupAccount('save')] },
   session: { 'save:listener': { ...saveBase, expires: Date.now() + 10_000 }, 'save:key': popupKey,
-    'save:list': JSON.stringify(popupList('save')) },
+    'save:summary': popupSummary(popupList('save')) },
 }, { tabs: [{ id: 99, url: 'chrome-extension://other/popup.html' }] });
 await listenerSave.api.start();
 await listenerSave.session.set({ 'unrelated:key': 'still-open' });
@@ -954,7 +1032,7 @@ assert.equal(listenerSave.parentMessages.length, 0, 'save windows never use page
 const expirySave = makePopup('#save=expiry', {
   local: { accounts: [popupAccount('expiry')] },
   session: { 'save:expiry': { ...saveBase, tabId: 9, expires: Date.now() + 15 }, 'expiry:key': popupKey,
-    'expiry:list': JSON.stringify(popupList('expiry')) },
+    'expiry:summary': popupSummary(popupList('expiry')) },
 }, { tabs: [{ id: 99, url: 'chrome-extension://other/popup.html' }] });
 await expirySave.api.start();
 await new Promise((resolve) => setTimeout(resolve, 35));
@@ -973,7 +1051,7 @@ const loginCalls = [];
 const reloginPopup = makePopup('', { local: { accounts: [{ ...popupAccount('acct', 'Vault'), protectedKey: 'old-pk' }], deviceId: 'dev' } }, { bw: {
   login: async (...args) => (loginCalls.push(args), { kdf: { kdf: 0, kdfIterations: 1 }, protectedKey: 'new-pk', userKey: new Uint8Array(64),
     tokens: { access: 't', refresh: 'r', expires: Date.now() + 3600e3 }, twoFactorToken: loginCalls.length === 1 ? 'remember-me' : undefined }),
-  api: async () => ({ ciphers: [], profile: {}, domains: {} }), decryptVault: async () => [] } });
+  api: async () => ({ ciphers: [], profile: {}, domains: {} }) } });
 const relogin = async () => {
   reloginPopup.api.loginView();
   const form = reloginPopup.app.children[1];
@@ -994,7 +1072,9 @@ assert.equal(reloginPopup.session.data.get('acct:key'), popupKey, 'the vault ope
 // Re-prompt logins ask for the master password before the password is copied; a policy-hidden password has no copy button.
 const buttonsOf = (node, text) => [...(node?.tagName === 'BUTTON' && node.textContent === text ? [node] : []), ...(node?.children || []).flatMap((c) => buttonsOf(c, text))];
 const rpItems = [{ ...popupList('rp')[0], id: 'r', username: 'ruser', reprompt: true }, { ...popupList('rp')[0], id: 'v', username: 'vuser', viewPassword: false }];
-const rpPopup = makePopup('', { local: { accounts: [{ ...popupAccount('rp'), lastSync: Date.now() }] }, session: { 'rp:key': popupKey, 'rp:list': JSON.stringify(rpItems) } },
+const rpPopup = makePopup('', { local: { accounts: [{ ...popupAccount('rp'), lastSync: Date.now() }],
+  'rp:c:r': { type: 1, id: 'r', reprompt: 1, login: { password: await encryptPopupField('pass') } } },
+  session: { 'rp:key': popupKey, 'rp:summary': popupSummary(rpItems) } },
   { bw: { unlock: async (pw) => new Uint8Array(64).fill(pw === 'right' ? 0 : 1) } });
 await rpPopup.api.start();
 const copied = [];
@@ -1005,14 +1085,35 @@ assert.equal(buttonsOf(rpPopup.app, 'pass').length, 0, 'viewPassword: false hide
 rpSearch.value = 'ruser'; rpSearch.listeners.input();
 const passButtons = buttonsOf(rpPopup.app, 'pass');
 assert.equal(passButtons.length, 1);
-passButtons[0].onclick({ target: passButtons[0] });
+passButtons[0].onclick({ currentTarget: passButtons[0] });
 const rpForm = rpPopup.app.children[1];
 for (const pw of ['wrong', 'right']) {
   rpForm.children[0].children[0].value = pw;
-  rpForm.listeners.submit({ preventDefault() {} });
-  await new Promise((r) => setTimeout(r, 5));
+  await rpForm.listeners.submit({ preventDefault() {} });
   assert.deepEqual(copied, pw === 'right' ? ['pass'] : [], `copies only after the right master password (${pw})`);
 }
+
+// A lock in a second popup revokes a password read already in flight.
+let startedRead, finishRead;
+const readingPassword = new Promise(resolve => { startedRead = resolve; });
+const racePopup = makePopup('', {
+  local: { accounts: [{ ...popupAccount('race'), lastSync: Date.now() }] },
+  session: { 'race:key': popupKey, 'race:summary': popupSummary(popupList('race')) },
+}, { readVaultItem: async (_local, _summary, _key, purpose) => {
+  assert.equal(purpose, 'password');
+  startedRead();
+  return new Promise(resolve => { finishRead = resolve; });
+} });
+await racePopup.api.start();
+const staleCopies = [];
+racePopup.context.navigator.clipboard.writeText = async text => staleCopies.push(text);
+const raceButton = buttonsOf(racePopup.app, 'pass')[0];
+const copyingFromClosedVault = raceButton.onclick({ currentTarget: raceButton });
+await readingPassword;
+await racePopup.session.remove('race:key');
+finishRead({ password: 'stale password' });
+await copyingFromClosedVault;
+assert.deepEqual(staleCopies, [], 'a late decrypt cannot write to clipboard after lock');
 console.log('popup storage, passkey, account, save-window, and move checks ok');
 // page.js: the credential it hands the page takes the toJSON that @github/webauthn-json assigns (in strict mode).
 {
@@ -1045,6 +1146,7 @@ assert.match(inpageSource, /addEventListener\('click', async \(e\) => \{[^}]*ele
 await import('./test-capture.mjs');
 await import('./test-generator.mjs');
 await import('./test-send.mjs');
+await (await import('./test-vault-summary.mjs')).vaultSummaryChecks();
 if (!process.argv.includes('--integration')) process.exit(0);
 
 // Registration is not part of the extension; done here with the same primitives.

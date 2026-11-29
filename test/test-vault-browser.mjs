@@ -34,18 +34,38 @@ async function openSitePopup(context, worker) {
   return popup;
 }
 
-async function checkLargeVault(context, worker, popupUrl) {
-  await worker.evaluate(async last => {
-    const entries = Array.from({ length: 386 }, (_, i) => {
-      const id = String(i).padStart(3, '0');
-      return { a: 'personal', id, name: `Account ${id}`, username: `user-${id}`, password: 'fixture', uris: [`https://site-${id}.test/`] };
-    });
-    const seed = 'JBSWY3DPEHPK3PXP';
-    entries[0].totp = seed;
-    await chrome.storage.session.set({ 'personal:list': JSON.stringify([...entries, { ...last, totp: seed }]), 'team:list': '[]' });
-  }, items[0]);
+// Exercise both the encrypted records used by fill and the lightweight list used by search.
+async function seedLogins({ entries, legacy }) {
+  const bw = await import('./bw.js');
+  for (const id of ['personal', 'team']) {
+    const items = entries.filter(item => item.a === id);
+    const key = bw.unb64((await chrome.storage.session.get(id + ':key'))[id + ':key']);
+    const enc = value => value ? bw.encrypt(value, key) : null;
+    const raws = await Promise.all(items.map(async item => ({
+      id: item.id, type: 1, revisionDate: item.rev, viewPassword: item.viewPassword,
+      reprompt: item.reprompt ? 1 : 0, name: await enc(item.name),
+      login: { username: await enc(item.username), password: await enc(item.password), totp: await enc(item.totp),
+        uris: await Promise.all(item.uris.map(async (uri, i) => ({ uri: await enc(uri), match: item.m?.[i] }))) },
+    })));
+    const list = JSON.stringify(legacy ? items : items.map(bw.toVaultSummary));
+    await chrome.storage.local.set({ [id + ':ids']: items.map(i => i.id), [id + ':profile']: { privateKey: '' },
+      [id + (legacy ? ':index4' : ':index5')]: await bw.encrypt(list, key),
+      ...Object.fromEntries(raws.map(raw => [id + ':c:' + raw.id, raw])) });
+    await chrome.storage.session.set({ [id + (legacy ? ':list' : ':summary')]: list });
+  }
+}
+
+async function checkLargeVault(context, popupUrl) {
+  const entries = Array.from({ length: 386 }, (_, i) => {
+    const id = String(i).padStart(3, '0');
+    return { a: 'personal', id, name: `Account ${id}`, username: `user-${id}`, password: 'fixture', uris: [`https://site-${id}.test/`] };
+  });
+  const seed = 'JBSWY3DPEHPK3PXP';
+  entries[0].totp = seed;
   const page = await context.newPage();
   await page.goto(popupUrl);
+  await page.evaluate(seedLogins, { entries: [...entries, { ...items[0], totp: seed }] });
+  await page.reload();
   const search = page.locator('#search');
   await search.waitFor();
   assert.equal(await region(page, 'All items').locator('.section-count').innerText(), '387');
@@ -104,28 +124,27 @@ try {
   const popup = await context.newPage();
   await popup.goto(popupUrl);
   await popup.getByRole('button', { name: 'Log in', exact: true }).waitFor();
-  await popup.evaluate(async items => {
+  await popup.evaluate(async () => {
     const bw = await import('./bw.js');
     const key = crypto.getRandomValues(new Uint8Array(64));
-    const entry = items[0];
-    const raw = {
-      id: entry.id, type: 1, name: await bw.encrypt(entry.name, key),
-      login: {
-        username: await bw.encrypt(entry.username, key), password: await bw.encrypt(entry.password, key),
-        uris: await Promise.all(entry.uris.map(async uri => ({ uri: await bw.encrypt(uri, key) }))),
-      },
-    };
     await chrome.storage.local.set({
       accounts: ['personal', 'team'].map(id => ({ id, label: id === 'team' ? 'Engineering team vault' : 'Personal',
         email: `${id}@example.test`, server: 'https://vault.example.test', lastSync: Date.now() })),
-      'personal:profile': { privateKey: '' }, [`personal:c:${entry.id}`]: raw, autoFill: false,
+      autoFill: false,
     });
     for (const id of ['personal', 'team']) {
-      await chrome.storage.session.set({ [`${id}:key`]: bw.b64(key), [`${id}:list`]: JSON.stringify(items.filter(i => i.a === id)) });
+      await chrome.storage.session.set({ [`${id}:key`]: bw.b64(key) });
     }
-  }, items);
+  });
+  await popup.evaluate(seedLogins, { entries: items, legacy: true });
   await popup.reload();
   await popup.locator('#search').waitFor();
+  assert.ok(await popup.evaluate(async () => {
+    const bw = await import('./bw.js');
+    const cache = await chrome.storage.session.get(null);
+    return ['personal', 'team'].every(id => !(id + ':list' in cache)
+      && bw.isVaultList(JSON.parse(cache[id + ':summary'])) && !cache[id + ':summary'].includes('fixture-password'));
+  }), 'upgrading offline replaces legacy plaintext lists with summaries for both accounts');
   const workspace = popup.locator('.login-card').filter({ has: popup.getByText(items[0].username, { exact: true }) });
   assert.equal(await workspace.count(), 1, 'logins for the same workspace share a card');
   assert.ok(await workspace.getByText('Example Workspace', { exact: true }).isVisible(), 'the saved name identifies the accounts sharing these sites');
@@ -213,7 +232,7 @@ try {
   await popup.evaluate(() => { navigator.clipboard.writeText = async text => { window.copiedValue = text; }; });
   for (const [action, expected] of [['Copy username', items[0].username], ['Copy password', login.password]]) {
     await workspace.getByTitle(action, { exact: true }).click();
-    assert.equal(await popup.evaluate(() => window.copiedValue), expected);
+    await popup.waitForFunction(value => window.copiedValue === value, expected);
   }
   await workspace.getByTitle('Edit', { exact: true }).click();
   assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), items[0].username);
@@ -226,6 +245,17 @@ try {
   const site = await context.newPage();
   await worker.evaluate(() => chrome.storage.local.set({ autoFill: true }));
   await site.goto(portal);
+  const storeAccess = await worker.evaluate(async href => {
+    const [tab] = await chrome.tabs.query({ url: href });
+    const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: async () => {
+      return Promise.all(['local', 'session'].map(async area => {
+        try { await chrome.storage[area].get('non-sensitive-test-key'); return true; }
+        catch { return false; }
+      }));
+    } });
+    return frame.result;
+  }, portal);
+  assert.deepEqual(storeAccess, [false, false], 'ordinary content scripts cannot read either extension vault store');
   const fillPopup = await openSitePopup(context, worker);
   const suggestions = region(fillPopup, 'Autofill suggestions');
   const all = region(fillPopup, 'All items');
@@ -267,7 +297,7 @@ try {
   assert.equal(await user.inputValue(), 'studio-member');
   assert.equal(await password.inputValue(), 'studio-fixture');
   assert.equal(await site.frameLocator('iframe').locator('[type="password"]').inputValue(), '', 'manual selection fills the top-level form');
-  assert.deepEqual(await worker.evaluate(async () => JSON.parse((await chrome.storage.session.get('team:list'))['team:list'])
+  assert.deepEqual(await worker.evaluate(async () => JSON.parse((await chrome.storage.session.get('team:summary'))['team:summary'])
     .find(i => i.id === 'studio').uris), ['https://studio.sample.test/login']);
 
   await site.reload();
@@ -295,9 +325,12 @@ try {
   await stalePopup.close();
   const changedPopup = await reviewStudio();
   const changeStudio = patch => worker.evaluate(async fields => {
-    const key = 'team:list';
+    const key = 'team:summary';
     const cached = JSON.parse((await chrome.storage.session.get(key))[key]);
     Object.assign(cached.find(item => item.id === 'studio'), fields);
+    const rawKey = 'team:c:studio', raw = (await chrome.storage.local.get(rawKey))[rawKey];
+    await chrome.storage.local.set({ [rawKey]: { ...raw, revisionDate: fields.rev, viewPassword: fields.viewPassword,
+      reprompt: fields.reprompt ? 1 : 0 } });
     await chrome.storage.session.set({ [key]: JSON.stringify(cached) });
   }, patch);
   await changeStudio({ rev: '2026-11-02T00:00:00Z', viewPassword: false });
@@ -312,7 +345,7 @@ try {
   await protectedPopup.getByLabel('Master password for Studio dashboard', { exact: true }).waitFor();
   assert.equal(await password.inputValue(), '', 'consenting to the destination still requires the saved master-password re-prompt');
   await protectedPopup.close();
-  await checkLargeVault(context, worker, popupUrl);
+  await checkLargeVault(context, popupUrl);
 } finally {
   await context.close();
 }

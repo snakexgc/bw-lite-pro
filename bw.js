@@ -65,11 +65,21 @@ export const stretch = async (mk) => concat(await hmac(mk, concat(te.encode('enc
 // Imported CryptoKeys per key object: a vault decrypt reuses the same few keys thousands of times.
 const keyCache = new WeakMap();
 function cryptoKeys(key) {
-  if (!keyCache.has(key)) keyCache.set(key, Promise.all([
-    subtle.importKey('raw', key.slice(0, 32), 'AES-CBC', false, ['encrypt', 'decrypt']),
-    subtle.importKey('raw', key.slice(32), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']),
-  ]));
+  if (!keyCache.has(key)) {
+    const bytes = key instanceof Uint8Array ? key : new Uint8Array(key);
+    keyCache.set(key, Promise.all([
+      subtle.importKey('raw', bytes.subarray(0, 32), 'AES-CBC', false, ['encrypt', 'decrypt']),
+      subtle.importKey('raw', bytes.subarray(32), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']),
+    ]));
+  }
   return keyCache.get(key);
+}
+
+// The caller owns this buffer and has finished using it (for example, a locked account).
+export function clearKey(key) {
+  if (!key) return;
+  keyCache.delete(key);
+  key.fill(0);
 }
 
 export async function decrypt(s, key) {
@@ -80,7 +90,12 @@ export async function decrypt(s, key) {
   if (!(await subtle.verify('HMAC', hmacKey, mac, concat(iv, ct)))) throw protocolError('macMismatch', 'MAC mismatch');
   return new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv }, aes, ct));
 }
-const decStr = async (s, key) => (s ? td.decode(await decrypt(s, key)) : '');
+async function decStr(s, key) {
+  if (!s) return '';
+  const bytes = await decrypt(s, key);
+  try { return td.decode(bytes); }
+  finally { bytes.fill(0); }
+}
 
 async function encryptParts(data, key) {
   if (typeof data === 'string') data = te.encode(data);
@@ -99,12 +114,6 @@ export async function encrypt(data, key) {
 export async function encryptFile(data, key) {
   const { iv, ct, mac } = await encryptParts(data, key);
   return new Blob([Uint8Array.of(2), iv, mac, ct], { type: 'application/octet-stream' });
-}
-
-async function rsaDecrypt(s, pkcs8) {
-  if (!s.startsWith('4.')) throw protocolError('unsupportedOrgKey', `Unsupported org key type ${s[0]}`, s[0]);
-  const k = await subtle.importKey('pkcs8', pkcs8, { name: 'RSA-OAEP', hash: 'SHA-1' }, false, ['decrypt']);
-  return new Uint8Array(await subtle.decrypt({ name: 'RSA-OAEP' }, k, unb64(s.slice(2))));
 }
 
 // --- API ----------------------------------------------------------------
@@ -217,35 +226,144 @@ export async function api(s, path, method = 'GET', body, authorize) {
 
 // --- vault --------------------------------------------------------------
 
-// ponytail: logins only; secure notes, cards and identities are skipped.
 const collator = new Intl.Collator();
-// prev: Map of id -> earlier result; entries whose revisionDate is unchanged are reused instead of decrypted again.
-export async function decryptVault(sync, userKey, prev) {
-  const priv = sync.profile.privateKey && (await decrypt(sync.profile.privateKey, userKey));
-  const orgKeys = {};
-  for (const o of sync.profile.organizations || []) if (o.key) orgKeys[o.id] = await rsaDecrypt(o.key, priv);
-  const out = await Promise.all(sync.ciphers.filter((c) => c.type === 1 && !c.deletedDate).map(async (c) => {
+const PUBLIC_PASSKEY_FIELDS = ['credentialId', 'rpId', 'userName'];
+const summaryFlags = ['note', 'hasPassword', 'hasTotp', 'hasFields', 'reprompt', 'viewPassword'];
+const summaryFields = new Set(['id', 'rev', 'a', 'name', 'username', 'uris', 'm', 'passkeys', ...summaryFlags]);
+const isString = value => typeof value === 'string';
+const optionalString = value => value == null || isString(value);
+
+function isSummary(item) {
+  return !!item && Object.keys(item).every(key => summaryFields.has(key)) && isString(item.id) && !!item.id
+    && optionalString(item.rev) && optionalString(item.a) && isString(item.name) && isString(item.username)
+    && Array.isArray(item.uris) && item.uris.every(isString)
+    && (item.m == null || (Array.isArray(item.m) && item.m.length === item.uris.length && item.m.every(v => v == null || Number.isSafeInteger(v))))
+    && summaryFlags.every(k => item[k] == null || typeof item[k] === 'boolean')
+    && (item.passkeys == null || (Array.isArray(item.passkeys) && item.passkeys.every(p => p
+      && Object.keys(p).every(k => PUBLIC_PASSKEY_FIELDS.includes(k)) && PUBLIC_PASSKEY_FIELDS.every(k => isString(p[k])))));
+}
+export const isVaultList = items => Array.isArray(items) && items.every(isSummary);
+
+// Project legacy rows explicitly. Never spread a full login into list or session state.
+export function toVaultSummary(item) {
+  const result = {
+    id: item.id, rev: item.rev, name: item.name ?? '', username: item.username ?? '', uris: item.uris,
+    m: item.m, note: !!(item.notes || item.note) || undefined, hasPassword: !!(item.password || item.hasPassword) || undefined,
+    hasTotp: !!(item.totp || item.hasTotp) || undefined, hasFields: !!(item.fields?.length || item.hasFields) || undefined,
+    reprompt: item.reprompt || undefined, viewPassword: item.viewPassword === false ? false : undefined,
+    passkeys: item.passkeys?.map(p => Object.fromEntries(PUBLIC_PASSKEY_FIELDS.map(k => [k, p[k] ?? '']))),
+  };
+  if (item.a != null) result.a = item.a;
+  if (!isSummary(result)) throw protocolError('invalidVaultCache', 'Invalid vault cache');
+  return result;
+}
+
+// These keys are shared only within the current operation. Most individual fills
+// use a personal login, which needs neither the profile RSA key nor any organization key.
+function cipherKeyResolver(profile, userKey) {
+  let privateKey;
+  const orgKeys = new Map();
+  async function orgKey(id) {
+    const wrapped = profile?.organizations?.find(o => o.id === id)?.key;
+    if (!wrapped?.startsWith('4.')) throw protocolError('unsupportedOrgKey', 'Missing or unsupported org key', wrapped?.[0] ?? '');
+    privateKey ??= decrypt(profile.privateKey, userKey).then(async bytes => {
+      try { return await subtle.importKey('pkcs8', bytes, { name: 'RSA-OAEP', hash: 'SHA-1' }, false, ['decrypt']); }
+      finally { bytes.fill(0); }
+    });
+    return new Uint8Array(await subtle.decrypt({ name: 'RSA-OAEP' }, await privateKey, unb64(wrapped.slice(2))));
+  }
+  return async c => {
+    let key = userKey;
+    if (c.organizationId) {
+      if (!orgKeys.has(c.organizationId)) orgKeys.set(c.organizationId, orgKey(c.organizationId));
+      key = await orgKeys.get(c.organizationId);
+    }
+    return c.key ? decrypt(c.key, key) : key;
+  };
+}
+
+function readPasskeys(login, key, fields) {
+  if (!login.fido2Credentials?.length) return undefined;
+  return Promise.all(login.fido2Credentials.map(async f =>
+    Object.fromEntries(await Promise.all(fields.map(async k => [k, await decStr(f[k], key)])))));
+}
+
+const fillable = f => f && (f.type === 0 || f.type === 1);
+function readFields(c, key) {
+  if (!c.fields?.length) return undefined;
+  return Promise.all(c.fields.filter(fillable).map(async f => {
+    const [name, value] = await Promise.all([decStr(f.name, key), decStr(f.value, key)]);
+    return { type: f.type, name, value };
+  }));
+}
+
+async function readLogin(c, key, purpose) {
+  const l = c.login || {};
+  const base = { id: c.id, rev: c.revisionDate, reprompt: c.reprompt === 1 || undefined,
+    viewPassword: c.viewPassword === false ? false : undefined };
+  if (purpose === 'password' || purpose === 'totp') return { ...base, [purpose]: await decStr(l[purpose], key) };
+  if (purpose === 'passkey') return { ...base, passkeys: await readPasskeys(l, key, PASSKEY_FIELDS) };
+  if (purpose === 'fill') {
+    const [username, password, totp, fields] = await Promise.all([
+      decStr(l.username, key), decStr(l.password, key), decStr(l.totp, key), readFields(c, key),
+    ]);
+    return { ...base, username, password, totp, fields };
+  }
+  if (purpose !== 'summary' && purpose !== 'full') throw new Error('Unknown login operation');
+  const [name, username, uris, passkeys] = await Promise.all([
+    decStr(c.name, key), decStr(l.username, key), Promise.all((l.uris || []).map(u => decStr(u.uri, key))),
+    readPasskeys(l, key, purpose === 'summary' ? PUBLIC_PASSKEY_FIELDS : PASSKEY_FIELDS),
+  ]);
+  const m = l.uris?.some(u => u.match != null) ? l.uris.map(u => u.match) : undefined;
+  const display = { ...base, name, username, uris, m, passkeys };
+  if (purpose === 'summary') {
+    const summary = { ...display, note: !!c.notes || undefined, hasPassword: !!l.password || undefined,
+      hasTotp: !!l.totp || undefined, hasFields: c.fields?.some(fillable) || undefined };
+    if (!isSummary(summary)) throw protocolError('invalidVaultCache', 'Invalid vault cache');
+    return summary;
+  }
+  const [notes, password, totp, fields] = await Promise.all([
+    decStr(c.notes, key), decStr(l.password, key), decStr(l.totp, key), readFields(c, key),
+  ]);
+  return { ...display, raw: c, key, notes, password, totp, fields };
+}
+
+export async function decryptLogin(raw, profile, userKey, purpose = 'full') {
+  if (!raw || raw.type !== 1 || raw.deletedDate) throw protocolError('loginIncomplete', 'Login is missing or deleted');
+  const key = await cipherKeyResolver(profile, userKey)(raw);
+  try { return await readLogin(raw, key, purpose); }
+  finally { if (purpose !== 'full' && key !== userKey) clearKey(key); }
+}
+
+async function readVault(sync, userKey, prev, purpose) {
+  const resolveKey = cipherKeyResolver(sync.profile, userKey);
+  async function read(c) {
     const cached = prev?.get(c.id);
-    if (cached && cached.rev === c.revisionDate && (!c.fields?.length || Array.isArray(cached.fields))) return cached;
+    if (cached && cached.id === c.id && cached.rev != null && cached.rev === c.revisionDate
+      && !!cached.reprompt === (c.reprompt === 1) && (cached.viewPassword === false) === (c.viewPassword === false)) {
+      if (purpose === 'summary' ? isSummary(cached) : cached.raw && cached.key && (!c.fields?.length || Array.isArray(cached.fields))) return cached;
+    }
+    let key;
     try {
-      const key = c.key ? await decrypt(c.key, orgKeys[c.organizationId] || userKey) : orgKeys[c.organizationId] || userKey;
-      const l = c.login || {};
-      const [name, notes, username, password, totp, ...uris] = await Promise.all(
-        [c.name, c.notes, l.username, l.password, l.totp, ...(l.uris || []).map((u) => u.uri)].map((x) => decStr(x, key)));
-      const passkeys = l.fido2Credentials?.length ? await Promise.all(l.fido2Credentials.map(async (f) =>
-        Object.fromEntries(await Promise.all(PASSKEY_FIELDS.map(async (k) => [k, await decStr(f[k], key)]))))) : undefined;
-      const m = l.uris?.some((u) => u.match != null) ? l.uris.map((u) => u.match) : undefined; // per-URI match type, when any is set
-      // Only named text and hidden custom fields participate in an explicitly requested fill.
-      const fields = c.fields?.length ? await Promise.all(c.fields.filter((f) => f && (f.type === 0 || f.type === 1))
-        .map(async (f) => ({ type: f.type, name: await decStr(f.name, key), value: await decStr(f.value, key) }))) : undefined;
-      return { id: c.id, rev: c.revisionDate, raw: c, key, name, notes, username, password, totp, uris, m, passkeys, fields,
-        reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined }; // undefined keeps the cached JSON small
+      key = await resolveKey(c);
+      return await readLogin(c, key, purpose);
     } catch (e) {
       console.warn('Skipping undecryptable item', c.id, e);
+    } finally {
+      if (purpose === 'summary' && c.key) clearKey(key);
     }
-  }));
+  }
+  const logins = sync.ciphers.filter(c => c && c.type === 1 && !c.deletedDate);
+  const out = [];
+  // Avoid queuing thousands of native crypto operations and temporary buffers in a single UI turn.
+  for (let offset = 0; offset < logins.length; offset += 64) {
+    out.push(...await Promise.all(logins.slice(offset, offset + 64).map(read)));
+  }
   return out.filter(Boolean).sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.username, b.username));
 }
+
+export const listVault = (sync, userKey, prev) => readVault(sync, userKey, prev, 'summary');
+export const decryptVault = (sync, userKey, prev) => readVault(sync, userKey, prev, 'full');
 
 // item: a decryptVault() entry to edit, or null to create. Starts from the synced (still encrypted) cipher so
 // fields this client doesn't show (custom fields, passkeys, attachments, history) are sent back untouched.

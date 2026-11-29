@@ -34,8 +34,8 @@ export function loginsBySite(items, sites, equiv, rank, used) {
     if (!byUrl.has(site.href)) byUrl.set(site.href, forSite(items, site.href, equiv, rank, used));
     const fields = site.fields;
     for (const item of byUrl.get(site.href)) {
-      const compatible = !fields || (fields.username && item.username) || (fields.password && item.password)
-        || (fields.otp && item.totp) || (fields.custom && item.fields?.length);
+      const compatible = !fields || (fields.username && item.username) || (fields.password && (item.hasPassword || item.password))
+        || (fields.otp && (item.hasTotp || item.totp)) || (fields.custom && (item.hasFields || item.fields?.length));
       if (compatible && !found.has(item)) found.set(item, site);
     }
   }
@@ -45,7 +45,7 @@ export function loginsBySite(items, sites, equiv, rank, used) {
 // Probing sends availability flags only. Values and custom field names go to the chosen document.
 const probeFill = (target, item, hasOtp, manualSelection = false) => chrome.scripting.executeScript({
   target,
-  args: [!!item.username, !!item.password, !!hasOtp, !!item.fields?.length, manualSelection],
+  args: [!!item.username, !!(item.hasPassword || item.password), !!hasOtp, !!(item.hasFields || item.fields?.length), manualSelection],
   func: (...flags) => globalThis.bwliteProbeFill(...flags),
 });
 
@@ -92,7 +92,7 @@ export async function prepareManualFill(tab, site, item) {
   const target = { tabId, frameIds: [0] };
   try {
     await chrome.scripting.executeScript({ target, files: ['kee-forms.js', 'inpage.js'] });
-    const [frame] = await probeFill(target, item, item.totp, true);
+    const [frame] = await probeFill(target, item, item.hasTotp || item.totp, true);
     if (frame?.frameId !== 0 || frame.result?.manualSelection !== true || frame.result.href !== href || !frame.result.token
       || (site.documentId && frame.documentId !== site.documentId) || (tab.documentId && frame.documentId !== tab.documentId)) return null;
     const selection = Object.freeze({ tabId, windowId, frameId: 0, href, documentId: frame.documentId, token: frame.result.token,

@@ -108,8 +108,8 @@ for (const locale of cases) {
       const session = {};
       for (const account of accounts) {
         session[`${account.id}:key`] = key;
-        session[`${account.id}:list`] = JSON.stringify([{
-          a: account.id, id: 'example', name: 'Account $1', username: `example-${account.id}`, password: 'fixture',
+        session[`${account.id}:summary`] = JSON.stringify([{
+          a: account.id, id: 'example', name: 'Account $1', username: `example-${account.id}`, hasPassword: true,
           uris: [`https://${account.id}.example.test/login`],
         }]);
       }

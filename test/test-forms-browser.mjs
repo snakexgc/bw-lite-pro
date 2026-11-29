@@ -259,14 +259,23 @@ test('a matching login fills a no-form signup only after a popup or field-menu s
   t.after(() => context.close());
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const origin = 'https://registration.example.test';
-  await worker.evaluate(async origin => {
+  const setup = await context.newPage();
+  await setup.goto(new URL('popup.html', worker.url()).href);
+  // Let the first-run popup finish initializing storage before installing the fixture.
+  await setup.getByRole('button', { name: 'Log in', exact: true }).waitFor();
+  await setup.evaluate(async origin => {
+    const bw = await import('./bw.js');
+    const key = crypto.getRandomValues(new Uint8Array(64));
     const item = { id: 'one', a: 'test', name: 'Example account', username: 'Alice@example.test', password: 'saved-password',
       totp: 'JBSWY3DPEHPK3PXP', uris: [origin] };
     await chrome.storage.local.set({ accounts: [{ id: 'test', email: 'fixture@example.test', label: 'Fixture',
-      server: 'https://vault.example.test', lastSync: Date.now() }], autoFill: true });
-    await chrome.storage.session.set({ 'test:key': btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(64)))),
-      'test:list': JSON.stringify([item]) });
+      server: 'https://vault.example.test', lastSync: Date.now() }], autoFill: true,
+      'test:c:one': { id: item.id, type: 1, name: await bw.encrypt(item.name, key),
+        login: { username: await bw.encrypt(item.username, key), password: await bw.encrypt(item.password, key),
+          totp: await bw.encrypt(item.totp, key), uris: [{ uri: await bw.encrypt(origin, key) }] } } });
+    await chrome.storage.session.set({ 'test:key': bw.b64(key), 'test:summary': JSON.stringify([bw.toVaultSummary(item)]) });
   }, origin);
+  await setup.close();
   await context.route(origin + '/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
     body: route.request().url().endsWith('/sign-up/') ? signup : '<form><input autocomplete="username">' + current + '<button>Sign in</button></form>' }));
   const site = await context.newPage();

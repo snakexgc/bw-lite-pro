@@ -1,4 +1,5 @@
 import * as bw from './bw.js';
+import { clearLegacyLists, readVaultIndex, readVaultItem, writeVaultSummary } from './vault-cache.js';
 import { fillTab, findFillSites, loginsBySite, prepareManualFill, fillManualSelection } from './autofill.js';
 import { withStateLock, mutateAccounts } from './coord.js';
 import { t, errorText } from './i18n/messages.js';
@@ -6,14 +7,13 @@ import { t, errorText } from './i18n/messages.js';
 document.documentElement.lang = t('interfaceLanguage');
 const app = document.getElementById('app');
 const local = chrome.storage.local, session = chrome.storage.session; // session = memory only, gone when the browser quits
-const td = new TextDecoder();
 const collator = new Intl.Collator();
 
 // accounts: ordered list (the order is the autofill priority) of
 //   { id, server, email, label, kdf, protectedKey, tokens, lastSync, persistKey? }
-// Per account in local storage: `${id}:index4` (encrypted list; entries carry passkeys, match types, note flag), `${id}:ids`,
+// Per account in local storage: `${id}:index5` (encrypted search metadata), `${id}:ids`,
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
-// Per account in session storage: `${id}:key` and `${id}:list` (decrypted list, so an open is a read + JSON.parse).
+// Session storage holds the unlock key and searchable summaries. Read secrets from the selected cipher.
 let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '';
 // Opened by background.js for a page: #pk=<key> a passkey request or #save=<key>
 // an extension-owned save confirmation window. pk / sv are hand-offs from session storage.
@@ -38,15 +38,17 @@ const field = (label, el) => h('label', {}, label, el);
 const brand = () => h('span', { className: 'brand' }, 'bw lite+');
 const title = (text) => h('h1', {}, text, themeButton());
 const newId = () => crypto.randomUUID().slice(0, 8);
-const strip = ({ raw, key, notes, ...listFields }) => (notes ? { ...listFields, note: true } : listFields);
-const validList = (items) => Array.isArray(items) && items.every((i) => i && typeof i.id === 'string' && Array.isArray(i.uris)
-  && i.uris.every((u) => typeof u === 'string') && (!i.passkeys || Array.isArray(i.passkeys)));
 const keyBytes = (encoded) => {
   try {
     const key = typeof encoded === 'string' ? bw.unb64(encoded) : null;
     return key?.length === 64 ? key : null;
   } catch { return null; }
 };
+function dropAccountKey(id) {
+  if (keys[id]) bw.clearKey(keys[id]);
+  delete keys[id];
+  delete lists[id];
+}
 const validAccount = (a) => {
   if (!a || !/^[\w-]{1,64}$/.test(a.id) || typeof a.server !== 'string' || typeof a.email !== 'string') return false;
   try { return /^https?:$/i.test(new URL(a.server).protocol); } catch { return false; }
@@ -141,10 +143,12 @@ async function run(btn, err, fn) {
 }
 
 async function start() {
+  if (window !== top) return mode === 'save' ? closeSave() : undefined;
   let s;
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'generatorPreferences', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
-    session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
+    mode === 'pk' || mode === 'save' ? session.get(`${mode}:${modeKey}`) : {}, chrome.tabs.query({ active: true, currentWindow: true })]);
+  await clearLegacyLists(session, normalizedAccounts(st.accounts).map(a => a.id));
   if (mode === 'pk') {
     if (!(pk = s[`pk:${modeKey}`])) return window.close();
     if (!['create', 'get'].includes(pk.kind) || typeof pk.id !== 'string' || !Number.isInteger(pk.tabId)
@@ -169,11 +173,11 @@ async function start() {
     // be active now, and never allow a web page to frame this view.
     if (!Number.isInteger(sv.tabId) || window !== top) return closeSave();
     tab = { id: sv.tabId, url: sv.origin };
-  } else if (window !== top) return; // a web page framing the full popup gets nothing
+  }
   pageUrl = /^https?:\/\//i.test(tab?.url) ? tab.url : null;
   host = pageUrl && new URL(pageUrl).hostname;
   if (!mode && pageUrl) tabSites = await findFillSites(tab);
-  if (!st.accounts && st.protectedKey) s = await migrate();
+  if (!st.accounts && st.protectedKey) await migrate();
   const rawAccounts = st.accounts;
   accounts = normalizedAccounts(rawAccounts);
   // Persisted keys are restored under the same state lock as lock/removal.
@@ -182,11 +186,10 @@ async function start() {
   await withStateLock(async () => {
     const latest = normalizedAccounts((await local.get('accounts')).accounts);
     adoptAccounts(latest);
-    const currentSession = await session.get(null);
+    const currentSession = await session.get(accounts.map(a => `${a.id}:key`));
     for (const a of accounts) {
       const sessionKey = keyBytes(currentSession[`${a.id}:key`]);
-      const persisted = keyBytes(a.persistKey);
-      const key = sessionKey || persisted;
+      const key = sessionKey || keyBytes(a.persistKey);
       if (!key) continue;
       keys[a.id] = key;
       if (!sessionKey) await session.set({ [`${a.id}:key`]: bw.b64(key) });
@@ -203,7 +206,7 @@ async function start() {
   if (fileSendRequest) history.replaceState(null, '', chrome.runtime.getURL('popup.html'));
   if (!accounts.length) return loginView();
   if (!unlocked().length) return unlockView();
-  const problems = await loadVaults(s);
+  const problems = await loadVaults();
   await loadEquiv();
   openUnlockedView();
   if (problems) status(problems);
@@ -214,7 +217,7 @@ async function start() {
 async function migrate() {
   return withStateLock(async () => {
     const latest = await local.get(['accounts', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey', 'deviceId', 'neverLock']);
-    if (Array.isArray(latest.accounts)) return session.get(null);
+    if (Array.isArray(latest.accounts)) return;
     const a = { id: newId(), server: latest.server, email: latest.email, label: latest.email, kdf: latest.kdf,
       protectedKey: latest.protectedKey, tokens: latest.tokens };
     if (latest.neverLock && latest.persistKey) a.persistKey = latest.persistKey;
@@ -222,7 +225,6 @@ async function migrate() {
     await local.clear();
     await local.set(st);
     await session.clear();
-    return {};
   });
 }
 
@@ -242,6 +244,7 @@ async function setKey(a, key) {
       else delete copy.persistKey;
       return copy;
     });
+    if (keys[a.id] && keys[a.id] !== key) dropAccountKey(a.id);
     keys[a.id] = key;
     await local.set({ accounts: next });
     adoptAccounts(next);
@@ -249,15 +252,14 @@ async function setKey(a, key) {
   });
 }
 
-async function setList(a, items, persist = true) {
+async function setList(a, items) {
   if (acct(a.id) !== a || !keys[a.id]) return;
-  if (!validList(items)) throw new Error(t('invalidVaultCache'));
-  lists[a.id] = items;
+  if (!bw.isVaultList(items)) throw new Error(t('invalidVaultCache'));
   const list = JSON.stringify(items);
-  await Promise.all([
-    session.set({ [`${a.id}:list`]: list }),
-    persist && local.set({ [`${a.id}:index4`]: await bw.encrypt(list, keys[a.id]) }),
-  ]);
+  await local.set({ [`${a.id}:index5`]: await bw.encrypt(list, keys[a.id]) });
+  // A vault that exceeds the browser's session quota can still search and fill from the disk index.
+  await writeVaultSummary(session, a.id, list);
+  lists[a.id] = items;
 }
 
 function merge() {
@@ -266,38 +268,18 @@ function merge() {
 }
 
 // Loads every unlocked account that isn't loaded yet; one failing account doesn't block the others.
-async function loadVaults(s = {}) {
+async function loadVaults() {
   const todo = unlocked().filter((a) => !lists[a.id]);
-  const res = await Promise.allSettled(todo.map((a) => accountTask(a, () => loadAccount(a, s)).then((r) => r === 'sync' && syncAccount(a))));
+  const res = await Promise.allSettled(todo.map((a) => accountTask(a, () => loadAccount(a)).then((r) => r === 'sync' && syncAccount(a))));
   merge();
   return failures(todo, res);
 }
 
-async function loadAccount(a, s) {
+async function loadAccount(a) {
   if (acct(a.id) !== a || !keys[a.id]) return;
-  const cachedKey = s[`${a.id}:key`];
-  if (s[`${a.id}:list`] && keyBytes(cachedKey) && bw.b64(keys[a.id]) === cachedKey) {
-    try {
-      const cached = JSON.parse(s[`${a.id}:list`]);
-      if (validList(cached)) return (lists[a.id] = cached);
-    } catch {}
-    await session.remove(`${a.id}:list`);
-  } else if (s[`${a.id}:list`]) {
-    await session.remove([`${a.id}:list`, `${a.id}:key`]);
-  }
-  const { [`${a.id}:index4`]: index } = await local.get(`${a.id}:index4`);
-  if (!index) {
-    await local.remove([`${a.id}:index`, `${a.id}:index2`, `${a.id}:index3`]);
-    return 'sync'; // loadVaults syncs it after the lock is released
-  }
-  try {
-    const cached = JSON.parse(td.decode(await bw.decrypt(index, keys[a.id])));
-    if (!validList(cached)) throw new Error(t('invalidVaultCache'));
-    await setList(a, cached, false);
-  } catch {
-    await local.remove([`${a.id}:index`, `${a.id}:index2`, `${a.id}:index3`, `${a.id}:index4`]);
-    return 'sync'; // loadVaults syncs it after the lock is released
-  }
+  const cached = await latestList(a, true);
+  if (!cached) return 'sync'; // loadVaults syncs it after the lock is released
+  lists[a.id] = cached;
 }
 
 const loadEquiv = async () => {
@@ -320,7 +302,7 @@ async function syncAccountNow(a, sync) {
   const p = `${a.id}:`;
   if (acct(a.id) !== a || !keys[a.id]) return;
   const prev = new Map((Array.isArray(lists[a.id]) ? lists[a.id] : []).map((i) => [i.id, i]));
-  const items = (await bw.decryptVault(sync, keys[a.id], prev)).map((i) => ({ ...strip(i), a: a.id }));
+  const items = (await bw.listVault(sync, keys[a.id], prev)).map((i) => ({ ...i, a: a.id }));
   if (acct(a.id) !== a || !keys[a.id]) return;
   const ids = sync.ciphers.map((c) => c.id), keep = new Set(ids);
   const stored = await local.get(`${p}ids`);
@@ -449,6 +431,7 @@ function loginView() {
           if (retrying) err.textContent = t('invalidVerificationCode');
           return;
         }
+        pw.value = '';
         resetVerification();
         const fields = { kdf: r.kdf, protectedKey: r.protectedKey, tokens: r.tokens, ...(r.twoFactorToken && { twoFactorToken: r.twoFactorToken }) };
         const a = old || { id: newId(), server: srv, email: mail, label: label.value.trim() || mail, ...fields };
@@ -480,6 +463,7 @@ function unlockView() {
         const opened = await Promise.all(todo.map((a) =>
           bw.unlock(pw.value, a.email, a.kdf, a.protectedKey).then((k) => setKey(a, k)).then(() => true, (e) => e)));
         if (!opened.includes(true)) throw new Error([...new Set(opened.map((e) => errorText(e)))].join('\n'));
+        pw.value = '';
         const problems = await loadVaults();
         openUnlockedView();
         if (problems) status(problems);
@@ -543,14 +527,13 @@ async function removeAccount(a) {
     const next = latest.filter((x) => x.id !== a.id);
     await local.set({ accounts: next });
     adoptAccounts(next);
-    delete keys[a.id];
-    delete lists[a.id];
+    dropAccountKey(a.id);
     const stored = await local.get(`${p}ids`);
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
     try {
-      await local.remove([`${p}index`, `${p}index2`, `${p}index3`, `${p}index4`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
+      await local.remove([`${p}index`, `${p}index2`, `${p}index3`, `${p}index4`, `${p}index5`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
     } finally {
-      await session.remove([`${p}key`, `${p}list`]);
+      await session.remove([`${p}key`, `${p}summary`, `${p}list`]);
     }
     const { used = {} } = await local.get('used');
     await local.set({ used: Object.fromEntries(Object.entries(used || {}).filter(([k]) => !k.startsWith(`${a.id}:`))) });
@@ -568,8 +551,7 @@ async function lockAll() {
     // A single global lock avoids deadlocks between two windows locking the
     // same accounts in different orders.
     adoptAccounts(latest);
-    keys = Object.create(null);
-    lists = Object.create(null);
+    for (const id of Object.keys(keys)) dropAccountKey(id);
     vault = [];
     const next = latest.map((a) => { const copy = { ...a }; delete copy.persistKey; return copy; });
     await local.set({ accounts: next }); // first, so background cannot reopen a persisted key in between
@@ -583,26 +565,38 @@ async function fullItem(a, raw) {
   if (!a || !keys[a.id] || !raw || typeof raw !== 'object') throw new Error(t('loginUnavailable'));
   const { [`${a.id}:profile`]: profile } = await local.get(`${a.id}:profile`);
   if (!profile || typeof profile !== 'object' || typeof profile.privateKey !== 'string') throw new Error(t('profileMissing'));
-  const [item] = await bw.decryptVault({ profile, ciphers: [raw] }, keys[a.id]);
-  if (!item) throw new Error(t('decryptLoginFailed'));
+  const item = await bw.decryptLogin(raw, profile, keys[a.id]);
   return { ...item, a: a.id };
 }
 
-async function latestList(a) {
-  const s = await session.get([`${a.id}:key`, `${a.id}:list`]);
-  if (s[`${a.id}:key`] === bw.b64(keys[a.id]) && typeof s[`${a.id}:list`] === 'string') {
+async function latestList(a, restoreSession = false) {
+  const slot = `${a.id}:summary`;
+  const stored = (await session.get(slot))[slot];
+  if (stored != null) {
     try {
-      const cached = JSON.parse(s[`${a.id}:list`]);
-      if (validList(cached)) return cached;
+      const cached = JSON.parse(stored);
+      if (bw.isVaultList(cached) && cached.every(i => i.a === a.id)) return cached;
     } catch {}
+    await session.remove(slot);
   }
-  return Array.isArray(lists[a.id]) ? lists[a.id] : [];
+  const fromDisk = await readVaultIndex(local, a.id, keys[a.id]);
+  if (restoreSession && fromDisk) await writeVaultSummary(session, a.id, JSON.stringify(fromDisk));
+  return fromDisk;
 }
 
-// The list only holds what it shows; editing needs the raw cipher and its key.
-async function loadItem(i) {
-  const k = `${i.a}:c:${i.id}`;
-  return fullItem(acct(i.a), (await local.get(k))[k]);
+async function keyIsCurrent(id, key) {
+  if (!key || keys[id] !== key) return false;
+  const slot = `${id}:key`;
+  const active = (await session.get(slot))[slot];
+  return keys[id] === key && active === bw.b64(key);
+}
+
+async function loadItem(i, purpose = 'full') {
+  const key = keys[i.a], before = viewVersion;
+  if (!await keyIsCurrent(i.a, key) || before !== viewVersion) throw new Error(t('vaultLockedForFill'));
+  const item = await readVaultItem(local, i, key, purpose);
+  if (!await keyIsCurrent(i.a, key) || before !== viewVersion) throw new Error(t('loginUnavailable'));
+  return item;
 }
 const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i)));
 
@@ -616,8 +610,13 @@ function repromptView(i, next) {
     onsubmit: (e) => {
       e.preventDefault();
       return run(btn, err, async () => {
+        const before = viewVersion;
         const k = a && keys[a.id] && await bw.unlock(pw.value, a.email, a.kdf, a.protectedKey);
-        if (!k || !keys[a.id] || bw.b64(k) !== bw.b64(keys[a.id])) throw new Error(t('wrongMasterPassword'));
+        try {
+          if (!k || !await keyIsCurrent(a.id, keys[a.id]) || bw.b64(k) !== bw.b64(keys[a.id])) throw new Error(t('wrongMasterPassword'));
+        } finally { if (k) bw.clearKey(k); }
+        if (viewVersion !== before) return;
+        pw.value = '';
         if (mode !== 'save') vaultView();
         await next();
       });
@@ -634,8 +633,11 @@ async function storeCipher(a, raw) {
   const stored = await local.get(`${p}ids`);
   const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
   await local.set({ [`${p}c:${raw.id}`]: raw, [`${p}ids`]: ids.includes(raw.id) ? ids : [...ids, raw.id] });
-  const base = await latestList(a);
-  await setList(a, [...base.filter((i) => i.id !== raw.id), strip(await fullItem(a, raw))].sort(byName));
+  const base = (await latestList(a)) ?? [];
+  const { [`${p}profile`]: profile } = await local.get(`${p}profile`);
+  const [summary] = await bw.listVault({ profile, ciphers: [raw] }, keys[a.id]);
+  if (!summary) throw new Error(t('decryptLoginFailed'));
+  await setList(a, [...base.filter((i) => i.id !== raw.id), { ...summary, a: a.id }].sort(byName));
   merge();
 }
 
@@ -650,15 +652,17 @@ async function deleteItem(item) {
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
     await local.remove(`${p}c:${item.id}`);
     await local.set({ [`${p}ids`]: ids.filter((id) => id !== item.id) });
-    await setList(a, (await latestList(a)).filter((i) => i.id !== item.id));
+    await setList(a, ((await latestList(a)) ?? []).filter((i) => i.id !== item.id));
     merge();
     vaultView();
   });
 }
 
-async function saveItem(a, item, value, authorize = async () => true) {
+async function saveItem(a, item, value, permitted = async () => true) {
   let saved = false;
   if (acct(a.id) !== a || !keys[a.id]) return saved;
+  const key = keys[a.id];
+  const authorize = async () => acct(a.id) === a && await permitted() && await keyIsCurrent(a.id, key);
   if (item && (!item.raw || item.raw.edit === false)) throw new Error(item?.raw?.edit === false ? t('readOnlyLogin') : t('loginUnavailable'));
   // Keep the revision captured when the edit form opened. Reloading a newer
   // raw cipher here would turn a concurrent edit into an overwrite instead
@@ -666,18 +670,15 @@ async function saveItem(a, item, value, authorize = async () => true) {
   if (!await authorize()) return saved;
   let raw;
   try {
-    raw = await bw.saveCipher(sess(a), keys[a.id], item, value, authorize); // outside the lock, like syncAccount
+    raw = await bw.saveCipher(sess(a), key, item, value, authorize); // outside the lock, like syncAccount
   } catch (e) {
     if (/\(409\)/.test(e?.message || '')) throw new Error(t('loginChanged'));
     throw e;
   }
   await accountTask(a, async () => {
     if (!await authorize()) return;
-    const sessionKey = await session.get(`${a.id}:key`);
-    if (acct(a.id) === a && keys[a.id] && sessionKey[`${a.id}:key`] === bw.b64(keys[a.id])) {
-      await storeCipher(a, raw);
-      saved = true;
-    }
+    await storeCipher(a, raw);
+    saved = true;
   });
   return saved;
 }
@@ -698,30 +699,32 @@ async function fill(item, write, failureMessage = 'noLoginForm', verified = fals
   const key = keys[item.a];
   if (!key) return status(t('vaultLockedForFill'));
   if (item.reprompt && !verified) return repromptView(item, () => fill(item, write, failureMessage, true));
-  let code = null;
-  if (item.totp) code = (await bw.totp(item.totp).catch(() => null))?.code;
-  const guard = async () => {
-    const current = await session.get(`${item.a}:key`);
-    return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
-  };
-  const kind = await write(code, guard).catch((e) => status(errorText(e)));
-  if (!kind) return kind === false && status(t(failureMessage));
-  if (!await guard()) return status(t('vaultLockedDuringFill'));
-  await markUsed(item); // before the clipboard, which can throw and leave the fill unrecorded
-  if (code && kind !== 'register') await navigator.clipboard.writeText(code);
-  window.close();
+  const before = viewVersion;
+  const guard = () => before === viewVersion && keyIsCurrent(item.a, key);
+  try {
+    const selected = await loadItem(item, 'fill');
+    const code = selected.totp ? (await bw.totp(selected.totp).catch(() => null))?.code : null;
+    const kind = await write(selected, code, guard);
+    if (!kind) return status(t(failureMessage));
+    if (!await guard()) return status(t('vaultLockedDuringFill'));
+    await markUsed(item);
+    if (code && kind !== 'register' && await guard()) await navigator.clipboard.writeText(code);
+    window.close();
+  } catch (error) { status(errorText(error)); }
 }
 
-let renderTimer, totpObserver;
+let renderTimer, totpObserver, viewVersion = 0;
 const visibleTotps = new Set();
 
 function clearListWork() {
   clearTimeout(renderTimer);
   totpObserver?.disconnect();
+  for (const button of visibleTotps) button._hide();
   visibleTotps.clear();
 }
 
 function showView(...nodes) {
+  viewVersion++;
   clearListWork();
   delete app.dataset.mainTab;
   app.replaceChildren(...nodes);
@@ -844,19 +847,55 @@ async function sendView(accountId = sendAccountId, initialType) {
 }
 
 function totpButton(item) {
-  const b = h('button', { className: 'quiet totp', title: t('copyTotp'), onclick: async () => copy(b, (await bw.totp(item.totp)).code) }, t('totpLabel'));
+  // Retain a displayed code until its interval ends; the seed only lives during derivation.
+  let displayCode, pending, retryAt = 0;
+  const currentCode = async () => {
+    const key = keys[item.a];
+    const { totp } = await loadItem(item, 'totp');
+    const now = Date.now();
+    const { code, remaining } = await bw.totp(totp, now);
+    if (!await keyIsCurrent(item.a, key)) throw new Error(t('vaultLockedForFill'));
+    return { code, expires: Math.floor(now / 1000) + remaining };
+  };
+  const copyCode = async () => {
+    await navigator.clipboard.writeText((await currentCode()).code);
+    if (!b.isConnected) return status(t('copied'));
+    b.textContent = t('copied');
+    setTimeout(() => {
+      if (b.textContent !== t('copied')) return;
+      b.textContent = t('totpLabel');
+      if (visibleTotps.has(b)) b._tick();
+    }, 1000);
+  };
+  const b = h('button', { className: 'quiet totp', title: t('copyTotp'), onclick: () =>
+    item.reprompt ? repromptView(item, copyCode) : copyCode().catch(e => status(errorText(e))) }, t('totpLabel'));
+  if (item.reprompt) return b;
   const copied = t('copied');
   b._tick = async () => {
-    if (b.textContent === copied) return;
-    const label = await bw.totp(item.totp).then(result => t('totpRemaining', result.code, result.remaining), () => t('badTotp'));
-    if (visibleTotps.has(b) && b.textContent !== copied) b.textContent = label;
+    if (pending || b.textContent === copied || Date.now() < retryAt) return;
+    if (!displayCode || displayCode.expires <= Math.floor(Date.now() / 1000)) {
+      pending = true;
+      try {
+        const fresh = await currentCode();
+        if (!visibleTotps.has(b) || !b.isConnected) return;
+        displayCode = fresh;
+      } catch {
+        if (visibleTotps.has(b)) {
+          b.textContent = t('badTotp');
+          retryAt = Date.now() + 30_000;
+        }
+        return;
+      } finally { pending = false; }
+    }
+    if (b.textContent !== copied) b.textContent = t('totpRemaining', displayCode.code, displayCode.expires - Math.floor(Date.now() / 1000));
   };
+  b._hide = () => { displayCode = undefined; retryAt = 0; b.textContent = t('totpLabel'); };
   totpObserver ??= new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) {
       if (isIntersecting && target.isConnected) {
         visibleTotps.add(target);
         target._tick();
-      } else visibleTotps.delete(target);
+      } else { visibleTotps.delete(target); target._hide(); }
     }
   });
   totpObserver.observe(b);
@@ -912,15 +951,14 @@ async function reviewManualFill(item, site, button) {
     return;
   }
   const cancel = h('button', { type: 'button', onclick: vaultView }, t('cancel'));
-  const write = async (code, guard) => {
+  const write = async (selected, code, guard) => {
     const account = acct(item.a);
-    if (!account || !await guard()) return false;
-    // Sync or another popup may have changed the entry during review or master-password verification.
-    const current = (await latestList(account)).find(i => i.a === item.a && i.id === item.id);
+    const list = account && await accountTask(account, latestList);
+    const current = list?.find(i => i.id === item.id);
     if (!current) throw new Error(t('loginUnavailable'));
     if (current.rev !== item.rev || current.viewPassword === false || !!current.reprompt !== !!item.reprompt
       || (!current.rev && JSON.stringify(current) !== JSON.stringify(item))) throw new Error(t('loginChanged'));
-    return fillManualSelection(selection, current, code, guard);
+    return fillManualSelection(selection, selected, code, guard);
   };
   const once = h('button', { type: 'button', className: 'primary', onclick: () => {
     vaultView();
@@ -962,7 +1000,7 @@ function vaultView() {
   const siteFor = loginsBySite(vault, tabSites, i => equiv.get(i.a), rank, st.used);
   const here = [...siteFor.keys()];
   const topSite = tabSites.find(site => site.frameId === 0 && site.href === pageUrl);
-  const fillHere = item => fill(item, (code, guard) => fillTab(tab.id, item, equiv.get(item.a), code, guard, siteFor.get(item)));
+  const fillHere = item => fill(item, (selected, code, guard) => fillTab(tab.id, selected, equiv.get(item.a), code, guard, siteFor.get(item)));
   let top;
   const q = h('input', {
     id: 'search', type: 'search', placeholder: t('searchAllLogins'), value: query,
@@ -976,7 +1014,7 @@ function vaultView() {
       h('span', { className: 'login-username', title: i.username }, i.username || t('noUsername')),
       siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(pageUrl).origin
         && h('small', {}, new URL(siteFor.get(i).href).host),
-      (i.totp || i.passkeys || i.note) && h('small', {}, i.totp && totpButton(i), i.passkeys && h('span', {}, t('passkey')),
+      (i.hasTotp || i.passkeys || i.note) && h('small', {}, i.hasTotp && totpButton(i), i.passkeys && h('span', {}, t('passkey')),
         i.note && h('button', { className: 'quiet tag', title: t('openNote'), onclick: () => openEdit(i).catch((e) => status(errorText(e))) }, t('note')))),
     h('div', { className: 'actions' },
       (siteFor.has(i) || (topSite && i.viewPassword !== false)) && h('button', {
@@ -984,8 +1022,12 @@ function vaultView() {
         onclick: e => siteFor.has(i) ? fillHere(i) : reviewManualFill(i, topSite, e.currentTarget).catch(e => status(errorText(e))),
       }, t('fill')),
       i.username && quiet(t('userButton'), t('copyUsername'), (e) => copy(e.target, i.username)),
-      i.password && i.viewPassword !== false && quiet(t('passwordButton'), t('copyPassword'),
-        (e) => (i.reprompt ? repromptView(i, () => copy(e.target, i.password).then(() => status(t('passwordCopied')))) : copy(e.target, i.password))),
+      i.hasPassword && i.viewPassword !== false && quiet(t('passwordButton'), t('copyPassword'), e => {
+        const button = e.currentTarget;
+        const copyPassword = async () => copy(button, (await loadItem(i, 'password')).password);
+        return i.reprompt ? repromptView(i, () => copyPassword().then(() => status(t('passwordCopied'))))
+          : copyPassword().catch(error => status(errorText(error)));
+      }),
       quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e))))));
   const draw = () => {
     clearListWork();
@@ -1138,11 +1180,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const has = (key) => Object.prototype.hasOwnProperty.call(changes, key);
   if (mode === 'save' && has(`save:${modeKey}`) && changes[`save:${modeKey}`].newValue === undefined) return closeSave();
   if (mode === 'pk' && has(`pk:${modeKey}`) && changes[`pk:${modeKey}`].newValue === undefined) return answer(CANCEL);
-  const removed = [...new Set(Object.entries(changes).filter(([k, v]) => /:key$/.test(k) && v.newValue === undefined)
+  const removed = [...new Set(Object.entries(changes).filter(([k, v]) => /:key$/.test(k)
+    && (v.newValue === undefined || (keys[k.slice(0, -4)] && v.newValue !== bw.b64(keys[k.slice(0, -4)]))))
     .map(([k]) => k.slice(0, k.lastIndexOf(':'))))];
   if (!removed.length) return;
   generatorState = undefined;
-  for (const id of removed) { delete keys[id]; delete lists[id]; }
+  for (const id of removed) dropAccountKey(id);
   merge();
   if (pk) answer(CANCEL);
   else if (mode === 'save') closeSave();
@@ -1214,7 +1257,10 @@ function passkeyView() {
     const rows = mine.filter((m) => !o.allowCredentials?.length || allow.has(m.id)).map(({ i, p }) =>
       pkRow(p.userName || i.username || t('noUsername'), `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
         action(t('use'), true, async () => {
-          const result = await bw.passkeyGet(p, o, origin);
+          const selected = await loadItem(i, 'passkey');
+          const credential = selected.passkeys?.find(c => c.credentialId === p.credentialId && c.rpId?.toLowerCase() === rpId);
+          if (!pk || !credential) return answer(CANCEL);
+          const result = await bw.passkeyGet(credential, o, origin);
           if (!await authorized(i.a)) return answer(CANCEL);
           await markUsed(i);
           answer({ result });
@@ -1232,12 +1278,12 @@ function passkeyView() {
     const v = item ? { ...item, passkey }
       : { name: o.rp.name || rpId, username: o.user.name || '', password: '', totp: '', notes: '', uris: [origin], passkey };
     if (!pk) return; // timed out or cancelled meanwhile: never store a passkey the site won't receive
-    if (!await saveItem(a, item, v)) return answer(CANCEL);
+    if (!await saveItem(a, item, v, () => !!pk)) return answer(CANCEL);
     if (!await authorized(a)) return answer(CANCEL);
     answer({ result });
   };
   // existing logins for the site that have no passkey yet
-      const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
+  const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
     pkRow(i.username || t('noUsername'), `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
       action(t('saveHere'), false, async () => save(acct(i.a), await loadItem(i)))));
   const target = multi && h('select', {}, unlocked().map((a) => h('option', { value: a.id }, a.label)));
@@ -1265,26 +1311,29 @@ function saveView() {
       if (!valid()) return close();
       const a = acct(offer.a || (target ? target.value : unlocked()[0]?.id));
       if (!a || !keys[a.id]) return close();
-      const item = entry ? await loadItem(offer) : null;
+      const rawSlot = `${a.id}:c:${offer.id}`;
+      const raw = entry ? (await local.get(rawSlot))[rawSlot] : null;
       if (!valid()) return close();
-      if (item && (item.id !== entry.id || item.rev !== offer.rev)) throw new Error(t('loginChanged'));
+      if (entry && (!raw || raw.id !== entry.id || raw.deletedDate || raw.revisionDate !== offer.rev || raw.edit === false))
+        throw new Error(t('loginChanged'));
       const authorize = async () => {
         const key = `${a.id}:key`, handoff = `save:${modeKey}`;
         const state = await session.get([key, handoff]);
         if (!valid() || !keys[a.id] || state[key] !== bw.b64(keys[a.id]) || state[handoff]?.expires !== expires) return false;
-        if (item) {
-          const rawKey = `${a.id}:c:${item.id}`;
-          const raw = (await local.get(rawKey))[rawKey];
-          if (!raw || raw.deletedDate || raw.edit === false || raw.revisionDate !== item.rev || raw.reprompt !== item.raw.reprompt) return false;
+        if (entry) {
+          const latest = (await local.get(rawSlot))[rawSlot];
+          if (!latest || latest.deletedDate || latest.edit === false || latest.revisionDate !== offer.rev || latest.reprompt !== raw.reprompt) return false;
         }
         return valid();
       };
       const write = async () => {
+        if (!await authorize()) return close();
+        const item = entry ? await fullItem(a, raw) : null;
         await saveItem(a, item, item ? { ...item, password }
           : { name: new URL(origin).hostname, username, password, totp: '', notes: '', uris: [origin] }, authorize);
         close();
       };
-      if (item?.reprompt) return repromptView(item, write);
+      if (entry && (entry.reprompt || raw.reprompt === 1)) return repromptView(entry, write);
       await write();
     }),
   }, kind === 'add' ? t('save') : t('update'));

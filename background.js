@@ -3,6 +3,7 @@
 import * as bw from './bw.js';
 import { fillTab, findFillSites, loginsBySite } from './autofill.js';
 import { withStateLock } from './coord.js';
+import { clearLegacyLists, readVaultIndex, readVaultItem, writeVaultSummary } from './vault-cache.js';
 
 const local = chrome.storage.local, session = chrome.storage.session, td = new TextDecoder();
 const http = (url) => /^https?:\/\//i.test(url || '');
@@ -17,84 +18,110 @@ const sessionKeyBytes = (encoded) => {
   } catch { return null; }
 };
 
-// --- vault state, cached until anything in storage changes -------------------
+// Only extension pages and the worker need access to the account and vault stores.
+for (const store of [local, session]) {
+  store.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => {});
+}
+
+// Remove old plaintext lists even when the user never opens the toolbar after updating.
+let cleaning;
+function clearOldSession() {
+  return cleaning ??= local.get('accounts')
+    .then(({ accounts }) => clearLegacyLists(session, (Array.isArray(accounts) ? accounts : []).map(a => a?.id).filter(accountId)))
+    .catch(error => { cleaning = undefined; throw error; });
+}
+// A vault read retries any transient storage failure.
+void clearOldSession().catch(() => {});
+chrome.runtime.onInstalled?.addListener(() => { void clearOldSession().catch(() => {}); });
+
+// --- vault state, shared by badges, filling and the passkey picker -------------------
 
 let state, building, stateVersion = 0, usedWrite = Promise.resolve();
-// One build shared by every caller: a storage change has every tab's badge ask at once.
 async function vault() {
   return state || (building ??= build().finally(() => (building = null)));
 }
 async function build() {
-  const version = stateVersion;
-  const stored = await local.get(['accounts', 'used', 'neverSave', 'autoFill']);
-  const seen = new Set();
-  const accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
-  const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
-  const neverSave = Array.isArray(stored.neverSave) ? stored.neverSave.filter((h) => typeof h === 'string') : [];
-  const s = await session.get(accounts.flatMap((a) => [`${a.id}:key`, `${a.id}:list`]));
-  const items = [];
-  let open = 0;
-  for (const a of accounts) {
-    let list = s[`${a.id}:list`];
-    if (list && !sessionKeyBytes(s[`${a.id}:key`])) {
-      // A list without its key is a stale half of a lock/removal. Never expose it.
-      await session.remove([`${a.id}:list`, `${a.id}:key`]).catch(() => {});
-      list = null;
-    }
-    try {
-      let parsed;
-      if (!list && a.persistKey) { // Never lock, browser restarted: open the encrypted list as the popup would
-        list = await withStateLock(async () => {
-          // A popup can lock or remove this account while decrypt is suspended.
-          // Re-read the account under the same lock and publish only while its
-          // current persisted key still authorizes the restore.
-          const latest = (await local.get('accounts')).accounts?.find((x) => x?.id === a.id);
-          if (!latest?.persistKey || latest.persistKey !== a.persistKey || stateVersion !== version) return null;
-          const current = await session.get([`${a.id}:key`, `${a.id}:list`]);
-          if (sessionKeyBytes(current[`${a.id}:key`]) && current[`${a.id}:list`]) return current[`${a.id}:list`];
-          const { [`${a.id}:index4`]: index } = await local.get(`${a.id}:index4`);
-          if (!index) return null;
-          const persistKey = bw.unb64(latest.persistKey);
-          if (persistKey.length !== 64) throw new Error('bad persisted vault key');
-          const text = td.decode(await bw.decrypt(index, persistKey));
-          parsed = JSON.parse(text);
-          if (!Array.isArray(parsed)) throw new Error('cached list is not an array');
-          const currentLatest = (await local.get('accounts')).accounts?.find((x) => x?.id === a.id);
-          if (currentLatest?.persistKey !== latest.persistKey || stateVersion !== version) return null;
-          await session.set({ [`${a.id}:list`]: text, [`${a.id}:key`]: latest.persistKey });
-          return text;
-        });
+  await clearOldSession();
+  // All writers share this lock. In particular, a cold restore must never publish an
+  // old key/summary after a lock or account removal in another extension window.
+  const snapshot = await withStateLock(async () => {
+    const version = stateVersion;
+    const stored = await local.get(['accounts', 'used', 'neverSave', 'autoFill']);
+    const seen = new Set();
+    const records = Array.isArray(stored.accounts) ? stored.accounts.filter(a => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
+    const accounts = records.map(({ id, label, server, protectedKey }) => ({ id, label, server, protectedKey }));
+    const [s, eq] = await Promise.all([
+      session.get(accounts.flatMap(a => [`${a.id}:key`, `${a.id}:summary`])),
+      local.get(accounts.map(a => `${a.id}:eq`)),
+    ]);
+    const items = [];
+    let open = 0, retry = false;
+    for (const { id, persistKey } of records) {
+      const keySlot = `${id}:key`, slot = `${id}:summary`;
+      const sessionKey = sessionKeyBytes(s[keySlot]);
+      const key = sessionKey || sessionKeyBytes(persistKey);
+      if (!key) {
+        if (s[slot] != null || s[keySlot] != null) await session.remove([slot, keySlot]);
+        continue;
       }
-      if (list) {
-        parsed ||= JSON.parse(list);
-        if (!Array.isArray(parsed)) throw new Error('cached list is not an array');
-        open++, items.push(...parsed.filter((i) => i && Array.isArray(i.uris) && i.uris.every((u) => typeof u === 'string')
-          && (!i.passkeys || Array.isArray(i.passkeys))).map((i) => ({ ...i, a: a.id })));
-      }
-    } catch (e) {
-      console.warn('Skipping corrupt cached vault', a.id, e);
-      await session.remove([`${a.id}:list`, `${a.id}:key`]).catch(() => {});
+      try {
+        let list;
+        if (sessionKey && typeof s[slot] === 'string') {
+          try { list = JSON.parse(s[slot]); } catch { /* Restore the encrypted index below. */ }
+        }
+        if (!bw.isVaultList(list) || !list.every(item => item.a === id)) {
+          list = await readVaultIndex(local, id, key);
+          if (!list) {
+            if (s[slot] != null) await session.remove(slot);
+            continue;
+          }
+          if (!sessionKey) await session.set({ [keySlot]: bw.b64(key) });
+          await writeVaultSummary(session, id, JSON.stringify(list));
+        }
+        open++;
+        for (const item of list) items.push(item);
+      } catch {
+        // One damaged vault must not hide the other accounts or log their data.
+        retry = true;
+        if (s[slot] != null) await session.remove(slot);
+      } finally { key.fill(0); }
     }
-  }
-  // Recheck the session snapshot while holding the same lock as popup lock and
-  // removal. A key/list can be revoked after the first read but before this
-  // state is published; in that case discard the build and retry.
-  const stable = await withStateLock(async () => {
-    if (version !== stateVersion) return false;
-    const rawLatest = (await local.get('accounts')).accounts;
-    const seenLatest = new Set();
-    const latestAccounts = Array.isArray(rawLatest) ? rawLatest.filter((a) => accountId(a?.id) && !seenLatest.has(a.id) && seenLatest.add(a.id)) : [];
-    if (!Array.isArray(latestAccounts) || latestAccounts.length !== accounts.length
-      || accounts.some((a, i) => latestAccounts[i]?.id !== a.id || latestAccounts[i]?.persistKey !== a.persistKey)) return false;
-    const current = await session.get(accounts.flatMap((a) => [`${a.id}:key`, `${a.id}:list`]));
-    return accounts.every((a) => current[`${a.id}:key`] === s[`${a.id}:key`] && current[`${a.id}:list`] === s[`${a.id}:list`]);
+    if (version !== stateVersion) return null;
+    const order = new Map(accounts.map((a, i) => [a.id, i]));
+    return { accounts, items, open, retry,
+      used: stored.used && typeof stored.used === 'object' ? stored.used : {},
+      neverSave: Array.isArray(stored.neverSave) ? stored.neverSave.filter(h => typeof h === 'string') : [],
+      autoFill: stored.autoFill !== false, rank: id => order.get(id),
+      equiv: new Map(accounts.map(a => [a.id, bw.equivalents(eq[`${a.id}:eq`])])),
+      version,
+    };
   });
-  if (!stable) return build();
-  const eq = await local.get(accounts.map((a) => `${a.id}:eq`));
-  const rank = (id) => accounts.findIndex((a) => a.id === id);
-  if (version !== stateVersion) return build();
-  const equiv = new Map(accounts.map((a) => [a.id, bw.equivalents(eq[`${a.id}:eq`])]))
-  return (state = { accounts, used, neverSave, autoFill: stored.autoFill !== false, items, open, equiv, rank });
+  if (!snapshot || snapshot.version !== stateVersion) return build();
+  if (!snapshot.retry) state = snapshot;
+  return snapshot;
+}
+
+// Hold the decryption key only while servicing this selection. Guard asynchronous
+// decryption and the final delivery against a lock, sync or account removal.
+async function readSelected(item, purpose, vault) {
+  const version = vault.version;
+  if (version !== stateVersion) return null;
+  const account = vault.accounts.find(a => a.id === item.a);
+  if (!account) return null;
+  const slot = `${item.a}:key`;
+  const encoded = (await session.get(slot))[slot];
+  const key = sessionKeyBytes(encoded);
+  if (!key || version !== stateVersion) return null;
+  const current = async () => {
+    if (version !== stateVersion) return false;
+    const [stored, open] = await Promise.all([local.get('accounts'), session.get(slot)]);
+    return version === stateVersion && open[slot] === encoded &&
+      stored.accounts?.some(a => a.id === item.a && a.server === account.server && a.protectedKey === account.protectedKey);
+  };
+  try {
+    const data = await readVaultItem(local, item, key, purpose);
+    return await current() ? { data, current } : null;
+  } finally { key.fill(0); }
 }
 const forSite = (v, url) => bw.forSite(v.items, url, (i) => v.equiv.get(i.a), v.rank, v.used);
 const markUsed = (i, version = null) => {
@@ -118,7 +145,7 @@ async function badge(tabId, url) {
 let redraw;
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && Object.keys(changes).every(k => k === 'generatorPreferences' || k.endsWith(':generatorHistory'))) return;
-  const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:list$/.test(k));
+  const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:summary$/.test(k));
   if (!relevant) return; // save/passkey hand-off records do not change the cached vault
   if (area === 'local' && Object.keys(changes).join() === 'used') { // a fill's timestamp only reorders: no rebuild, no redraw
     const used = changes.used.newValue;
@@ -140,7 +167,7 @@ chrome.action.setBadgeBackgroundColor({ color: '#555' });
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'autofill' || !http(tab?.url)) return;
   const v = await vault();
-  const version = stateVersion;
+  const version = v.version;
   const sites = await findFillSites(tab);
   const found = loginsBySite(v.items.filter(i => !i.reprompt), sites, i => v.equiv.get(i.a), v.rank, v.used);
   const first = found.entries().next().value;
@@ -150,9 +177,10 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (!site.focused && origin !== new URL(tab.url).origin && [...found.values()].some(s => new URL(s.href).origin !== origin)) {
     return chrome.action.openPopup().catch(() => {}); // let the user choose between different providers
   }
-  if (version !== stateVersion) return;
-  const code = item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null;
-  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, site) && version === stateVersion) await markUsed(item, version);
+  const selected = await readSelected(item, 'fill', v).catch(() => null);
+  if (!selected) return;
+  const code = selected.data.totp ? (await bw.totp(selected.data.totp).catch(() => null))?.code || null : null;
+  if (await fillTab(tab.id, selected.data, v.equiv.get(item.a), code, selected.current, site) && version === stateVersion) await markUsed(item, version);
 });
 
 function hasSavedOrigin(item, url) {
@@ -170,7 +198,7 @@ function hasSavedOrigin(item, url) {
 async function autoLogin(sender, request) {
   if (sender.frameId !== 0 || !https(sender.url) || sender.url !== request.href
     || !['login', 'username'].includes(request.kind)) return null;
-  const v = await vault(), version = stateVersion;
+  const v = await vault(), version = v.version;
   if (!v.autoFill) return null;
   const candidates = forSite(v, sender.url);
   if (candidates.length !== 1 || candidates[0].reprompt) return null;
@@ -185,7 +213,12 @@ async function autoLogin(sender, request) {
   if (passwordStep && step && !step.key && step.frameId === sender.frameId && step.origin === new URL(sender.url).origin
     && typeof step.username === 'string' && step.username && step.at <= Date.now() && Date.now() - step.at < 60e3
     && (step.registration || step.username !== item.username)) return null;
-  return { username: item.username, password: request.kind === 'login' ? item.password : '' };
+  if (request.kind === 'username') return { username: item.username, password: '' };
+  const selected = await readSelected(item, 'password', v);
+  if (!selected) return null;
+  const currentTab = await chrome.tabs.get(sender.tab.id).catch(() => null);
+  if (currentTab?.url !== sender.url || currentTab.pendingUrl || !await selected.current()) return null;
+  return { username: item.username, password: selected.data.password };
 }
 
 // Keep the username step and the latest save offer across worker suspension and navigation.
@@ -200,6 +233,21 @@ function inTab(tabId, fn) {
 }
 async function discardPending(tabId, pending) {
   await session.remove(pending?.key ? [`pending:${tabId}`, `save:${pending.key}`] : `pending:${tabId}`);
+}
+// A lock may have finished in another window before its storage change event
+// reaches the worker. Serialize the final check and the save handoff with it.
+function storeOfferState(v, values, target) {
+  return withStateLock(async () => {
+    if (v.version !== stateVersion) return false;
+    const accounts = target ? v.accounts.filter(a => a.id === target.a) : v.accounts;
+    const [current, open] = await Promise.all([
+      local.get('accounts'), session.get(accounts.map(a => `${a.id}:key`)),
+    ]);
+    if (v.version !== stateVersion || !accounts.some(a => sessionKeyBytes(open[`${a.id}:key`]) &&
+      current.accounts?.some(other => other.id === a.id && other.server === a.server && other.protectedKey === a.protectedKey))) return false;
+    await session.set(values);
+    return true;
+  });
 }
 async function submitted(sender, credentials) {
   let { username, password, previousPassword } = credentials;
@@ -218,25 +266,34 @@ async function submitted(sender, credentials) {
     await discardPending(tabId, old);
     if (old.key) await chrome.tabs.sendMessage(tabId, { bwliteBarClosed: old.key }, { frameId: 0 }).catch(() => {});
   }
-  const v = await vault(), version = stateVersion;
+  const v = await vault(), version = v.version;
   if (!v.open || v.neverSave.includes(page.hostname)) return;
-  if (!password) return session.set({ [slot]: { at: now, username, origin, frameId: sender.frameId, registration } });
+  if (!password) return storeOfferState(v, { [slot]: { at: now, username, origin, frameId: sender.frameId, registration } });
+  if (registration && previousPassword) return;
 
   const logins = forSite(v, sender.url);
-  const sameUser = (i) => !username || i.username?.toLowerCase() === username.toLowerCase();
-  if (registration && logins.some(i => (i.username || '') === username && i.password === password && hasSavedOrigin(i, sender.url))) return;
-  const same = registration ? [] : logins.filter(sameUser).filter((i) => !previousPassword || previousPassword === i.password);
-  // Several matching accounts, or an unrecognized old password, cannot identify a change target.
-  if (same.some((i) => i.password === password) || same.length > 1 || (previousPassword && same.length !== 1)) return;
-  const target = same[0];
+  // Filter by site and username before comparing passwords. Without an old
+  // password, multiple matches cannot yield a safe update target.
+  const candidates = registration ? logins.filter(i => (i.username || '') === username && hasSavedOrigin(i, sender.url))
+    : logins.filter(i => !username || i.username?.toLowerCase() === username.toLowerCase());
+  if (!registration && !previousPassword && candidates.length > 1) return;
+  let target;
+  for (const item of candidates) {
+    const selected = await readSelected(item, 'password', v);
+    if (!selected) return;
+    const saved = selected.data.password;
+    if (!registration && previousPassword && previousPassword !== saved) continue;
+    if (password === saved) return;
+    if (registration) continue;
+    if (target) return;
+    target = item;
+  }
+  if (previousPassword && !target) return;
   const offer = target ? { kind: 'update', a: target.a, id: target.id, rev: target.rev, username: target.username } : { kind: 'add', username };
   const key = crypto.randomUUID();
   const pending = { at: now, domain, key };
-  await withStateLock(async () => {
-    if (version !== stateVersion) return;
-    await session.set({ [slot]: pending, [`save:${key}`]: { ...offer, password, origin, domain, tabId, expires: now + 60e3 } });
-  });
-  if (version !== stateVersion) return;
+  const saved = await storeOfferState(v, { [slot]: pending, [`save:${key}`]: { ...offer, password, origin, domain, tabId, expires: now + 60e3 } }, target);
+  if (!saved || version !== stateVersion) return;
   const current = await chrome.tabs.get(tabId).catch(() => null);
   if (http(current?.url) && bw.baseDomain(new URL(current.url).hostname) === domain) {
     await chrome.tabs.sendMessage(tabId, { bwliteBar: key }, { frameId: 0 }).catch(() => {});
@@ -413,16 +470,15 @@ async function menu(sender) {
 
 async function fillFromMenu(k, sender) {
   const v = await vault();
-  const version = stateVersion;
+  const version = v.version;
   const item = v.items.find((i) => `${i.a}:${i.id}` === k);
   if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, sender.url, v.equiv.get(item.a))) return null;
-  if (!await markUsed(item, version)) return null;
-  const beforeCode = await session.get(`${item.a}:key`);
-  if (!beforeCode[`${item.a}:key`]) return null;
-  const code = item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null;
-  const afterCode = await session.get(`${item.a}:key`);
-  if (version !== stateVersion || afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
-  return { username: item.username, password: item.password, code, fields: item.fields };
+  const selected = await readSelected(item, 'fill', v);
+  if (!selected) return null;
+  const { username, password, totp, fields } = selected.data;
+  const code = totp ? (await bw.totp(totp).catch(() => null))?.code || null : null;
+  if (!await markUsed(item, version) || !await selected.current()) return null;
+  return { username, password, code, fields };
 }
 
 // --- passkeys: check the request and open a bw lite+ window for it; that window (popup.js passkeyView) answers the
@@ -441,14 +497,15 @@ async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentI
   if (page.origin !== origin || !https(origin)
     || (bw.isPublicSuffix(rpId) && !(host === 'localhost' && rpId === 'localhost'))) return fallback;
   if (!(host === rpId || host.endsWith(`.${rpId}`)) && !(await relatedOrigins(rpId, origin))) return fallback;
-  const version = stateVersion;
-  if (!(await mayAnswer(kind, rpId))) return fallback;
+  const v = await vault(), version = v.version;
+  if (!mayAnswer(v, kind, rpId)) return fallback;
   if (version !== stateVersion) return fallback;
   const key = crypto.randomUUID();
   // One window per tab; the lock makes check-and-set atomic against a page firing many requests at once. The window
   // closes itself at `expires` (page.js uses the same clamp plus slack), so a stale record frees the tab.
   const busy = await withStateLock(async () => {
-    if (Object.entries(await session.get(null)).some(([k, r]) => k.startsWith('pk:') && r?.tabId === tab.id && r.expires > Date.now())) return true;
+    const requests = session.getKeys ? (await session.getKeys()).filter(k => k.startsWith('pk:')) : null;
+    if (Object.entries(await session.get(requests)).some(([k, r]) => k.startsWith('pk:') && r?.tabId === tab.id && r.expires > Date.now())) return true;
     await session.set({ [`pk:${key}`]: { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId,
       expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3) } });
   });
@@ -473,8 +530,7 @@ async function relatedOrigins(rpId, origin) {
 
 // No vaults: leave passkeys to the browser. Sign-in: skip the window when every vault is open and none has a
 // passkey for the site (e.g. it wants a security key).
-async function mayAnswer(kind, rpId) {
-  const v = await vault();
+function mayAnswer(v, kind, rpId) {
   if (kind === 'create' || !v.accounts.length) return v.accounts.length > 0;
   return v.open < v.accounts.length || v.items.some((i) => i.passkeys?.some((p) => typeof p.rpId === 'string' && p.rpId.toLowerCase() === rpId));
 }
