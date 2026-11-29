@@ -29,6 +29,24 @@ export function mutateAccounts(local, mutate) {
   });
 }
 
+// A refreshed token replaces only the matching account and token generation.
+export function vaultApiSession(account, updateAccounts, onConflict) {
+  const { id, server, protectedKey } = account;
+  let expected = account.tokens;
+  return { server, tokens: expected, onTokens: async tokens => {
+    await updateAccounts(list => {
+      const current = list.find(row => row.id === id);
+      if (!current || current.server !== server || current.protectedKey !== protectedKey ||
+          current.tokens?.access !== expected?.access || current.tokens?.refresh !== expected?.refresh) {
+        onConflict?.(list);
+        throw Object.assign(new Error('Login changed'), { messageId: 'loginChanged', messageArgs: [] });
+      }
+      return list.map(row => row === current ? { ...row, tokens } : row);
+    });
+    expected = tokens;
+  } };
+}
+
 // The caller holds the state lock across this read and any migration write.
 export async function readAccountsWithoutLegacyTrust(local) {
   const { accounts } = await local.get('accounts');

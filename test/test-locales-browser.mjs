@@ -7,12 +7,14 @@ const english = { lang: 'en', login: 'Log in', save: 'Save', vaults: 'Vaults (2)
   server: 'Server', email: 'Email', password: 'Master password', authenticatorCode: 'Authenticator code',
   emailCode: 'Email code', switchMethod: 'Switch method', resendCode: 'Resend code',
   suggestions: 'Autofill suggestions', all: 'All items', results: 'Search results', fill: 'Fill', fillOnce: 'Fill once', cancel: 'Cancel',
+  back: 'Back', discard: 'Discard',
   description: 'Minimal unofficial', command: 'Fill the top login for this site' };
 const cases = [
   { browser: 'zh-CN', lang: 'zh-CN', login: '登录', save: '保存', vaults: '密码库 (2)',
     server: '服务器', email: '邮箱', password: '主密码', authenticatorCode: '身份验证器验证码',
     emailCode: '邮箱验证码', switchMethod: '切换方式', resendCode: '重发验证码',
     suggestions: '自动填充建议', all: '所有项目', results: '搜索结果', fill: '填充', fillOnce: '填充一次', cancel: '取消',
+    back: '返回', discard: '丢弃',
     description: '轻量级非官方', command: '填充此网站的首选登录项' },
   { browser: 'en-US', ...english },
   { browser: 'fr', ...english },
@@ -124,9 +126,6 @@ for (const locale of cases) {
           uris: [`https://${account.id}.example.test/login`],
         }]);
       }
-      const tab = await chrome.tabs.getCurrent();
-      session['save:layout'] = { kind: 'add', username: 'example', password: 'fixture', origin: 'https://example.invalid',
-        tabId: tab.id, expires: Date.now() + 60_000 };
       await chrome.storage.local.set({ accounts });
       await chrome.storage.session.set(session);
     });
@@ -162,11 +161,56 @@ for (const locale of cases) {
     await sitePopup.close();
     await site.close();
 
+    await worker.evaluate(() => chrome.storage.session.set({
+      saveQueue: ['layout', 'layout-two'],
+      'save:layout': { kind: 'add', accountIds: ['one', 'two'], name: 'Example sign-in', username: 'example',
+        password: 'fixture', origin: 'https://example.invalid', url: 'https://example.invalid/login' },
+      'save:layout-two': { kind: 'add', accountIds: ['one'], name: 'Another sign-in', username: 'other',
+        password: 'second fixture', origin: 'https://another.invalid', url: 'https://another.invalid/login' },
+    }));
     const save = await context.newPage();
-    await save.goto(`${url}#save=layout`);
+    await save.goto(url);
+    await save.locator('#search').waitFor();
+    const bubbles = save.locator('.pending-login-bubble');
+    const other = save.getByRole('button', { name: /Another sign-in.*other/ });
+    await other.waitFor();
+    assert.equal(await bubbles.count(), 2);
+    assert.equal(await save.locator('#pending-login').count(), 0);
+    await checkWidth(save);
+    const savedCard = save.getByRole('region', { name: locale.all, exact: true }).locator('.login-card').first();
+    const appearance = card => card.evaluate(el => {
+      const style = getComputedStyle(el);
+      const lines = ['.login-name', '.login-uri', '.login-username'].map(selector => {
+        const textStyle = getComputedStyle(el.querySelector(selector));
+        return [textStyle.fontSize, textStyle.fontWeight, textStyle.color];
+      });
+      return [style.backgroundColor, style.border, style.borderRadius, style.padding, lines];
+    });
+    const savedStyle = await appearance(savedCard);
+    assert.deepEqual(await appearance(other), savedStyle);
+    await other.hover();
+    assert.deepEqual(await appearance(other), savedStyle, 'hover keeps the saved-card appearance');
+    await other.click();
+    assert.equal(await save.locator('#save-password').inputValue(), 'second fixture');
+    const actions = save.locator('#pending-login .review-actions button');
+    assert.deepEqual((await actions.allTextContents()).sort(), [locale.back, locale.save, locale.discard].sort());
+    const sameRow = await actions.evaluateAll(buttons => {
+      const rects = buttons.map(b => b.getBoundingClientRect());
+      return rects.every(r => r.width > 0) && Math.max(...rects.map(r => r.top)) < Math.min(...rects.map(r => r.bottom));
+    });
+    assert.ok(sameRow, 'Back, Save and Discard are visible together on one row');
+    await save.locator('#save-name').fill('Changed second name');
+    await save.getByRole('button', { name: locale.back, exact: true }).click();
+    await save.getByRole('button', { name: /Changed second name.*other/ }).click();
+    assert.equal(await save.locator('#save-name').inputValue(), 'Changed second name');
+    await save.getByRole('button', { name: locale.discard, exact: true }).click();
+    await save.locator('#search').waitFor();
+    await save.getByRole('button', { name: /Example sign-in.*example/ }).click();
     await save.getByRole('button', { name: locale.save, exact: true }).waitFor();
-    assert.equal(await save.locator('.bar .brand').innerText(), manifest.name);
-    assert.equal(await save.locator('select option').count(), 2);
+    assert.equal(await save.locator('#save-name').inputValue(), 'Example sign-in');
+    assert.equal(await save.locator('#save-password').getAttribute('type'), 'password');
+    assert.equal(await save.locator('#save-url').inputValue(), 'https://example.invalid/login');
+    assert.equal(await save.locator('#save-account option').count(), 2);
     await checkWidth(save);
   } finally {
     await context.close();

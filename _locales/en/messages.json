@@ -384,8 +384,12 @@
   "genNumberRange": {
     "message": "Enter a whole number from $MIN$ to $MAX$.",
     "placeholders": {
-      "min": { "content": "$1" },
-      "max": { "content": "$2" }
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
     }
   },
   "genInvalidOptions": {
@@ -541,7 +545,9 @@
   "openWebsite": {
     "message": "Open $URL$ in a new tab",
     "placeholders": {
-      "url": { "content": "$1" }
+      "url": {
+        "content": "$1"
+      }
     }
   },
   "passkey": {
@@ -766,6 +772,38 @@
   "update": {
     "message": "Update"
   },
+  "saveLogin": {
+    "message": "Save login"
+  },
+  "updateLogin": {
+    "message": "Update login"
+  },
+  "loginWebsite": {
+    "message": "Website"
+  },
+  "hidePassword": {
+    "message": "Hide"
+  },
+  "nameRequired": {
+    "message": "Enter a name for this login."
+  },
+  "discardLogin": {
+    "message": "Discard"
+  },
+  "neverSaveSite": {
+    "message": "Never save for this site"
+  },
+  "pendingDraftFailed": {
+    "message": "Couldn’t keep your changes. Save before closing this panel."
+  },
+  "pendingLogins": {
+    "message": "Pending logins ($COUNT$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
   "neverSaveHint": {
     "message": "Never offer to save logins for $HOST$",
     "placeholders": {
@@ -774,58 +812,17 @@
       }
     }
   },
-  "neverSave": {
-    "message": "Never"
+  "pendingCommitFailed": {
+    "message": "Couldn’t save this login. Check your vault and try again."
   },
-  "notNow": {
-    "message": "Not now"
+  "pendingCacheRetry": {
+    "message": "The server saved this login. Finish updating the local vault copy."
   },
-  "askSaveLogin": {
-    "message": "Save the login on $HOST$?",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
+  "finishPendingSave": {
+    "message": "Update local vault"
   },
-  "askSaveUserLogin": {
-    "message": "Save the login for $USER$ on $HOST$?",
-    "placeholders": {
-      "user": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      }
-    }
-  },
-  "askUpdatePassword": {
-    "message": "Update the password for $USER$ on $HOST$?",
-    "placeholders": {
-      "user": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      }
-    }
-  },
-  "askUpdateLogin": {
-    "message": "Update the password for this login on $HOST$?",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
-  },
-  "saveBar": {
-    "message": "bw lite+ found a login to save."
-  },
-  "reviewSave": {
-    "message": "Review save"
-  },
-  "dismiss": {
-    "message": "Dismiss"
+  "pendingSaveUnconfirmed": {
+    "message": "The save was sent. Sync your vault and check the login before discarding this review."
   },
   "invalidVaultCache": {
     "message": "Vault cache is invalid"
@@ -874,7 +871,14 @@
   },
   "verifyPasskeyVault": {
     "message": "Enter the master password for $VAULT$ to use a passkey on $SITE$",
-    "placeholders": { "vault": { "content": "$1" }, "site": { "content": "$2" } }
+    "placeholders": {
+      "vault": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
   },
   "forgetTwoFactor": {
     "message": "Forget two-step login on this device"
@@ -980,5 +984,110 @@
   },
   "invalidTotpPeriod": {
     "message": "Bad TOTP period"
+  },
+  "rvUp": {
+    "message": "Move up"
+  },
+  "rvDown": {
+    "message": "Move down"
+  },
+  "rvRemove": {
+    "message": "Remove"
+  },
+  "rvAddWebsite": {
+    "message": "Add website"
+  },
+  "rvText": {
+    "message": "Text"
+  },
+  "rvHidden": {
+    "message": "Hidden"
+  },
+  "rvBoolean": {
+    "message": "Checkbox"
+  },
+  "rvLinked": {
+    "message": "Linked"
+  },
+  "rvCustom": {
+    "message": "Custom fields"
+  },
+  "rvAddField": {
+    "message": "Add custom field"
+  },
+  "rvFieldName": {
+    "message": "Field name"
+  },
+  "rvFieldType": {
+    "message": "Field type"
+  },
+  "rvTrue": {
+    "message": "Checked"
+  },
+  "rvLinkedTo": {
+    "message": "Linked to"
+  },
+  "rvValue": {
+    "message": "Value"
+  },
+  "rvPersonal": {
+    "message": "My vault"
+  },
+  "rvOrganization": {
+    "message": "Organization"
+  },
+  "rvNoFolder": {
+    "message": "No folder"
+  },
+  "rvCurrentFolder": {
+    "message": "Current folder"
+  },
+  "rvCollections": {
+    "message": "Collections"
+  },
+  "rvNoCollections": {
+    "message": "No writable collections. Sync the vault or choose a different owner."
+  },
+  "rvRestrictedCollection": {
+    "message": "Existing restricted collection"
+  },
+  "rvConfirmTransfer": {
+    "message": "Transfer this personal item to the organization. This cannot be undone."
+  },
+  "rvOwner": {
+    "message": "Owner"
+  },
+  "rvFolder": {
+    "message": "Folder"
+  },
+  "rvDetails": {
+    "message": "Authenticator, notes and security"
+  },
+  "rvFavorite": {
+    "message": "Favorite"
+  },
+  "rvReprompt": {
+    "message": "Require master password again"
+  },
+  "rvRemovePasskey": {
+    "message": "Remove the saved passkey when updating"
+  },
+  "rvPasskeyCreated": {
+    "message": "Passkey created"
+  },
+  "rvFiling": {
+    "message": "Owner, collections and folder"
+  },
+  "rvBack": {
+    "message": "Back to vault"
+  },
+  "rvUnlockDetails": {
+    "message": "Unlock additional fields"
+  },
+  "invalidLoginLocation": {
+    "message": "The folder, owner or collections have changed. Sync the vault and select them again."
+  },
+  "legacyAttachmentShare": {
+    "message": "Migrate the legacy attachments before transferring this item to an organization."
   }
 }

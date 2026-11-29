@@ -1,9 +1,12 @@
 // Service worker: passkey requests, the toolbar badge, the autofill shortcut, the in-page login menu and the
-// "save this login?" offer. It also stores local generator history for the popup.
+// pending login reviews. It also stores local generator history for the popup.
 import * as bw from './bw.js';
 import { fillTab, findFillSites, loginsBySite } from './autofill.js';
 import { readAccountsWithoutLegacyTrust, withStateLock } from './coord.js';
 import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from './vault-cache.js';
+import { enqueuePendingSave, restorePendingSaves, revokePendingSaves, updatePendingDraft } from './pending-saves.js';
+import { setSaveReminder } from './icons/save-reminder.js';
+import { commitPendingSave } from './save-commit.js';
 
 const local = chrome.storage.local, session = chrome.storage.session, td = new TextDecoder();
 const http = (url) => /^https?:\/\//i.test(url || '');
@@ -103,7 +106,7 @@ async function build() {
 
 // Hold the decryption key only while servicing this selection. Guard asynchronous
 // decryption and the final delivery against a lock, sync or account removal.
-async function readSelected(item, purpose, vault) {
+async function readSelected(item, purpose, vault, automatic = false) {
   const version = vault.version;
   if (version !== stateVersion) return null;
   const account = vault.accounts.find(a => a.id === item.a);
@@ -114,7 +117,7 @@ async function readSelected(item, purpose, vault) {
   if (!key || version !== stateVersion) return null;
   const current = async () => {
     if (version !== stateVersion) return false;
-    const [stored, open, valid] = await Promise.all([local.get('accounts'), session.get(slot), vaultItemIsCurrent(local, item)]);
+    const [stored, open, valid] = await Promise.all([local.get('accounts'), session.get(slot), vaultItemIsCurrent(local, item, automatic)]);
     return valid && version === stateVersion && open[slot] === encoded &&
       stored.accounts?.some(a => a.id === item.a && a.server === account.server && a.protectedKey === account.protectedKey);
   };
@@ -143,7 +146,37 @@ async function badge(tabId, url) {
   await chrome.action.setBadgeText({ tabId, text: n ? String(n) : '' }).catch(() => {});
 }
 let redraw;
+let reminderRevision = 0;
+async function refreshSaveReminder() {
+  const revision = ++reminderRevision;
+  const { saveQueue = [], seenSaveIds = [] } = await session.get(['saveQueue', 'seenSaveIds']);
+  const seen = new Set(seenSaveIds);
+  const unseen = saveQueue.some(id => !seen.has(id));
+  if (revision === reminderRevision) await setSaveReminder(unseen);
+}
+// Focus and tab events can wake a suspended background context. A toolbar
+// remains visible in an unfocused window, so neither event acknowledges it.
+const reconcileSaveReminder = () => { void refreshSaveReminder().catch(() => {}); };
+chrome.windows?.onFocusChanged?.addListener(reconcileSaveReminder);
+chrome.tabs.onActivated?.addListener(reconcileSaveReminder);
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && (changes.saveQueue || changes.seenSaveIds)) reconcileSaveReminder();
+  // Signing out or replacing an account also revokes its outstanding reviews.
+  const revoked = new Set(), blockedHosts = new Set();
+  if (area === 'local' && changes.accounts) {
+    const { oldValue, newValue } = changes.accounts;
+    for (const a of Array.isArray(oldValue) ? oldValue : []) {
+      if (a?.id && !(Array.isArray(newValue) && newValue.some(b => b?.id === a.id && b.server === a.server && b.protectedKey === a.protectedKey))) revoked.add(a.id);
+    }
+  } else if (area === 'session') {
+    for (const [slot, change] of Object.entries(changes)) {
+      if (slot.endsWith(':key') && change.oldValue && change.oldValue !== change.newValue) revoked.add(slot.slice(0, -4));
+    }
+  }
+  if (area === 'local' && Array.isArray(changes.neverSave?.newValue)) {
+    for (const host of changes.neverSave.newValue) blockedHosts.add(host);
+  }
+  if (revoked.size || blockedHosts.size) void revokePendingSaves(session, revoked, blockedHosts).catch(() => {});
   if (area === 'local' && Object.keys(changes).every(k => k === 'generatorPreferences' || k.endsWith(':generatorHistory'))) return;
   const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:summary6$/.test(k));
   if (!relevant) return; // save/passkey hand-off records do not change the cached vault
@@ -161,8 +194,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }), 300);
 });
 chrome.action.setBadgeBackgroundColor({ color: '#555' });
+void restorePendingSaves(session, local).then(refreshSaveReminder).catch(() => {});
 
-// --- autofill shortcut (Ctrl/Cmd+Shift+L): the top login, as the popup's highlighted Fill -------------
+// --- autofill shortcut (Ctrl/Cmd+Shift+L): the top matching login, as with Enter in the popup search ---
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'autofill' || !http(tab?.url)) return;
@@ -214,18 +248,18 @@ async function autoLogin(sender, request) {
     && typeof step.username === 'string' && step.username && step.at <= Date.now() && Date.now() - step.at < 60e3
     && (step.registration || step.username !== item.username)) return null;
   if (request.kind === 'username') {
-    if (!await vaultItemIsCurrent(local, item) || version !== stateVersion ||
+    if (!await vaultItemIsCurrent(local, item, true) || version !== stateVersion ||
         (await session.get(key))[key] !== stored[key]) return null;
     return { username: item.username, password: '' };
   }
-  const selected = await readSelected(item, 'password', v);
+  const selected = await readSelected(item, 'password', v, true);
   if (!selected) return null;
   const currentTab = await chrome.tabs.get(sender.tab.id).catch(() => null);
   if (currentTab?.url !== sender.url || currentTab.pendingUrl || !await selected.current()) return null;
   return { username: item.username, password: selected.data.password };
 }
 
-// Keep the username step and the latest save offer across worker suspension and navigation.
+// Keep the username step across worker suspension and same-origin navigation.
 // Messages from successive steps in one tab must see each other's completed storage writes.
 const tabJobs = new Map();
 function inTab(tabId, fn) {
@@ -235,27 +269,30 @@ function inTab(tabId, fn) {
   tail.then(() => { if (tabJobs.get(tabId) === tail) tabJobs.delete(tabId); });
   return job;
 }
-async function discardPending(tabId, pending) {
-  await session.remove(pending?.key ? [`pending:${tabId}`, `save:${pending.key}`] : `pending:${tabId}`);
-}
 // A lock may have finished in another window before its storage change event
 // reaches the worker. Serialize the final check and the save handoff with it.
-function storeOfferState(v, values, target) {
+function storeOfferState(v, hostname, write, target) {
   return withStateLock(async () => {
     if (v.version !== stateVersion) return false;
     const accounts = target ? v.accounts.filter(a => a.id === target.a) : v.accounts;
+    const cipher = target && `${target.a}:c:${target.id}`;
     const [current, open] = await Promise.all([
-      local.get('accounts'), session.get(accounts.map(a => `${a.id}:key`)),
+      local.get(cipher ? ['accounts', 'neverSave', cipher] : ['accounts', 'neverSave']), session.get(accounts.map(a => `${a.id}:key`)),
     ]);
-    if (v.version !== stateVersion || !accounts.some(a => sessionKeyBytes(open[`${a.id}:key`]) &&
-      current.accounts?.some(other => other.id === a.id && other.server === a.server && other.protectedKey === a.protectedKey))) return false;
-    await session.set(values);
+    if (cipher && (!current[cipher] || current[cipher].edit === false || current[cipher].revisionDate !== target.rev)) return false;
+    const eligible = accounts.filter(a => sessionKeyBytes(open[`${a.id}:key`]) &&
+      current.accounts?.some(other => other.id === a.id && other.server === a.server && other.protectedKey === a.protectedKey));
+    if (v.version !== stateVersion || !eligible.length || (Array.isArray(current.neverSave) && current.neverSave.includes(hostname))) return false;
+    await write(eligible.map(a => a.id));
     return true;
   });
 }
 async function submitted(sender, credentials) {
   let { username, password, previousPassword } = credentials;
   const tabId = sender.tab.id, page = new URL(sender.url), origin = page.origin;
+  // A JavaScript submit handler can change history before the fallback sends.
+  // Only the path can come from that snapshot. The browser supplies the origin.
+  if (typeof credentials.loginPath === 'string' && credentials.loginPath.startsWith('/')) page.pathname = credentials.loginPath;
   if (typeof username !== 'string' || typeof password !== 'string' || (!password && !username)) return;
   const domain = bw.baseDomain(page.hostname);
   if (sender.frameId > 0 && (!http(sender.tab.url) || domain !== bw.baseDomain(new URL(sender.tab.url).hostname))) return;
@@ -266,16 +303,13 @@ async function submitted(sender, credentials) {
   const registration = credentials.registration === true ||
     (credentials.ambiguousPasswordStep === true && previousStep?.registration === true);
   if (previousStep && !!previousStep.registration === registration) username = previousStep.username || '';
-  if (old) {
-    await discardPending(tabId, old);
-    if (old.key) await chrome.tabs.sendMessage(tabId, { bwliteBarClosed: old.key }, { frameId: 0 }).catch(() => {});
-  }
-  const v = await vault(), version = v.version;
+  if (old) await session.remove(slot);
+  const v = await vault();
   if (!v.open || v.neverSave.includes(page.hostname)) return;
-  if (!password) return storeOfferState(v, { [slot]: { at: now, username, origin, frameId: sender.frameId, registration } });
+  if (!password) return storeOfferState(v, page.hostname, () => session.set({ [slot]: { at: now, username, origin, frameId: sender.frameId, registration } }));
   if (registration && previousPassword) return;
 
-  const logins = forSite(v, sender.url);
+  const logins = forSite(v, page.href);
   // Filter by site and username before comparing passwords. Without an old
   // password, multiple matches cannot yield a safe update target.
   const candidates = registration ? logins.filter(i => (i.username || '') === username && hasSavedOrigin(i, sender.url))
@@ -294,74 +328,19 @@ async function submitted(sender, credentials) {
     target = item;
   }
   if (previousPassword && !target) return;
-  const offer = target ? { kind: 'update', a: target.a, id: target.id, rev: target.rev, uriStamp: target.uriStamp, username: target.username } : { kind: 'add', username };
-  const key = crypto.randomUUID();
-  const pending = { at: now, domain, key };
-  const saved = await storeOfferState(v, { [slot]: pending, [`save:${key}`]: { ...offer, password, origin, domain, tabId, expires: now + 60e3 } }, target);
-  if (!saved || version !== stateVersion) return;
-  const current = await chrome.tabs.get(tabId).catch(() => null);
-  if (http(current?.url) && bw.baseDomain(new URL(current.url).hostname) === domain) {
-    await chrome.tabs.sendMessage(tabId, { bwliteBar: key }, { frameId: 0 }).catch(() => {});
-  }
-}
-
-// A newly loaded document asks for its bar as soon as its listener is installed, including
-// after a redirect. A same-document app receives the same token directly at submission.
-async function pendingBar(sender, dismissed) {
-  const tabId = sender.tab.id, slot = `pending:${tabId}`;
-  const { [slot]: pending } = await session.get(slot);
-  if (!pending?.key) return null;
-  const { [`save:${pending.key}`]: offer } = await session.get(`save:${pending.key}`);
-  if (!offer || offer.expires <= Date.now() || dismissed === pending.key
-    || (!dismissed && pending.domain !== bw.baseDomain(new URL(sender.url).hostname))) {
-    await discardPending(tabId, pending);
-    return null;
-  }
-  if (dismissed || offer.opened) return null;
-  return pending.key;
+  const offer = target ? { kind: 'update', a: target.a, id: target.id, rev: target.rev, uriStamp: target.uriStamp } : { kind: 'add' };
+  const title = typeof credentials.title === 'string' ? credentials.title.trim().slice(0, 512) : '';
+  // Capture the submitting document, even if the tab has already navigated.
+  // Query strings and fragments may carry one-time login tokens.
+  const url = origin + page.pathname;
+  await storeOfferState(v, page.hostname, accountIds => enqueuePendingSave(session, { ...offer, accountIds, at: now, tabId, origin, url,
+    name: title || page.hostname, username: username || target?.username || '', password }), target);
 }
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.url || info.status === 'complete') badge(tabId, tab.url);
   if (https(info.url)) chrome.tabs.sendMessage(tabId, { bwliteRecheck: true }, { frameId: 0 }).catch(() => {});
 });
-chrome.tabs.onRemoved.addListener((tabId) => inTab(tabId, async () => {
-  const slot = `pending:${tabId}`;
-  await discardPending(tabId, (await session.get(slot))[slot]);
-}));
-
-// The page bar only asks for review. The offer itself stays in session storage
-// and is opened in an extension window after Chrome authenticates the sender's
-// tab and origin. This keeps the password out of a web-accessible iframe.
-async function openSave(key, sender) {
-  if (!requestId(key) || !sender?.tab || !Number.isInteger(sender.tab.id) || sender.frameId !== 0
-    || typeof sender.url !== 'string' || !http(sender.url)) {
-    return { fallback: true };
-  }
-  let page;
-  try { page = new URL(sender.url); } catch { return { fallback: true }; }
-  if (typeof sender.origin === 'string' && sender.origin !== page.origin) return { fallback: true };
-  let current;
-  try { current = await chrome.tabs.get(sender.tab.id); } catch { return { fallback: true }; }
-  let currentOrigin;
-  try { currentOrigin = new URL(current?.url || '').origin; } catch { return { fallback: true }; }
-  if (current?.id !== sender.tab.id || currentOrigin !== page.origin) return { fallback: true };
-  return withStateLock(async () => {
-    const keyName = `save:${key}`;
-    const stored = await session.get(keyName);
-    const offer = stored[keyName];
-    if (!offer || offer.opened || offer.tabId !== sender.tab.id || offer.domain !== bw.baseDomain(page.hostname)
-      || !Number.isFinite(offer.expires) || offer.expires <= Date.now()) return { fallback: true };
-    const opened = { ...offer, opened: true };
-    await session.set({ [keyName]: opened });
-    try {
-      await chrome.windows.create({ url: `popup.html#save=${key}`, type: 'popup', width: 410, height: 240 });
-      return { opened: true };
-    } catch {
-      await session.set({ [keyName]: offer });
-      return { fallback: true };
-    }
-  });
-}
+chrome.tabs.onRemoved.addListener(tabId => inTab(tabId, () => session.remove(`pending:${tabId}`)));
 
 // --- messages from inpage.js / bridge.js -----------------------------------------------
 
@@ -391,9 +370,25 @@ const validPasskeyOptions = (kind, o) => {
 
 // A toolbar popup goes away as soon as it loses focus. Its messages enter the
 // shared account lock here so an accepted write can finish after the popup closes.
+const toolbarSender = sender => sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup.html')
+  && (sender.frameId === undefined || sender.frameId === 0);
+async function acknowledgeSaveReminder(sender) {
+  if (!toolbarSender(sender) || sender.tab?.id >= 0) return null;
+  if (chrome.runtime.getContexts && sender.documentId) {
+    const views = await chrome.runtime.getContexts({ contextTypes: ['POPUP'], documentIds: [sender.documentId] });
+    if (!views.length) return null;
+  }
+  // Snapshot under the queue's lock; a subsequent submission gets a fresh ID
+  // and can start its own alert without removing anything the user is reviewing.
+  await withStateLock(async () => {
+    const { saveQueue = [], seenSaveIds = [] } = await session.get(['saveQueue', 'seenSaveIds']);
+    const seen = new Set(seenSaveIds);
+    if (saveQueue.some(id => !seen.has(id))) await session.set({ seenSaveIds: saveQueue });
+  });
+  return { ok: true };
+}
 async function generatorHistory(request, sender) {
-  if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')
-    || (sender.frameId !== undefined && sender.frameId !== 0)) return null;
+  if (!toolbarSender(sender)) return null;
   const { accountId: id, protectedKey, op, entry, id: entryId, status, source } = request;
   if (source != null && (op !== 'add' || !requestId(source.id))) return null;
   if (!accountId(id) || !['add', 'list', 'mark', 'clear'].includes(op)) return null;
@@ -456,13 +451,13 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       ? passkey(m, sender).catch(() => ({ bwliteRes: m.bwliteReq, fallback: true }))
       : Promise.resolve({ bwliteRes: m.bwliteReq, fallback: true })
     : m?.bwliteGeneratorHistory ? generatorHistory(m.bwliteGeneratorHistory, sender)
+    : m?.bwliteReviewOpened === true ? acknowledgeSaveReminder(sender)
+    : m?.bwliteCommitPending && toolbarSender(sender) ? commitPendingSave(local, session, m.bwliteCommitPending)
+    : m?.bwlitePendingDraft && toolbarSender(sender) ? updatePendingDraft(session, m.bwlitePendingDraft.id, m.bwlitePendingDraft.draft).then(ok => ({ ok }))
     : m?.bwliteAuto && webSender ? inTab(sender.tab.id, () => autoLogin(sender, m.bwliteAuto))
     : m?.bwliteMenu === true && webSender ? menu(sender)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && webSender ? fillFromMenu(m.bwliteFillKey, sender)
     : m?.bwliteSubmit && webSender ? inTab(sender.tab.id, () => submitted(sender, m.bwliteSubmit)).then(() => null)
-    : (m?.bwliteBarReady || typeof m?.bwliteBarDismiss === 'string') && webSender && sender.frameId === 0
-      ? inTab(sender.tab.id, () => pendingBar(sender, m.bwliteBarDismiss))
-    : typeof m?.bwliteSaveOpen === 'string' ? openSave(m.bwliteSaveOpen, sender)
     : m?.bwliteUsed && typeof m.bwliteUsed.a === 'string' && m.bwliteUsed.a.length < 65
       && typeof m.bwliteUsed.id === 'string' && m.bwliteUsed.id.length < 200 ? markUsed(m.bwliteUsed)
     : null;

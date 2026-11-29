@@ -1,4 +1,4 @@
-// Isolated-world login writer, field menu and save bar. fillTab can also inject this into an existing tab.
+// Isolated-world login writer and field menu. fillTab can also inject this into an existing tab.
 (() => {
   if (globalThis.bwliteFill) return;
   const t = key => chrome.i18n.getMessage(key);
@@ -172,56 +172,4 @@
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
   addEventListener('scroll', closeMenu, true);
   addEventListener('resize', closeMenu);
-
-  // --- the save bar, top frame only
-  let bar, barKey, barTimer;
-  const removeBar = () => { clearTimeout(barTimer); bar?.remove(); bar = barKey = null; };
-  const button = (root, text, onclick) => {
-    const b = document.createElement('button');
-    b.textContent = text;
-    b.addEventListener('click', onclick);
-    root.append(b);
-    return b;
-  };
-  const showSave = (key) => {
-    if (typeof key !== 'string' || !/^[0-9a-f-]{20,100}$/.test(key) || window !== top || (key === barKey && bar?.isConnected)) return;
-    removeBar();
-    barKey = key;
-    const dismiss = () => {
-      removeBar();
-      chrome.runtime.sendMessage({ bwliteBarDismiss: key }).catch(() => {});
-    };
-    barTimer = setTimeout(dismiss, 60e3);
-    bar = document.createElement('bwlite-save');
-    bar.lang = t('interfaceLanguage');
-    bar.style.cssText = 'all: initial; position: fixed; top: 12px; right: 12px; z-index: 2147483647;';
-    const root = bar.attachShadow({ mode: 'closed' });
-    const style = document.createElement('style');
-    style.textContent = `
-      :host { all: initial; }
-      div { box-sizing: border-box; width: 382px; padding: 12px; background: #000; color: #fff;
-        border: 1px solid #555; font: 13px/1.4 system-ui, sans-serif; }
-      p { margin: 0 0 10px; } button { margin-right: 8px; padding: 5px 10px; cursor: pointer; }
-      @media (prefers-color-scheme: light) { div { background: #fff; color: #000; border-color: #bbb; } }`;
-    root.append(style);
-    const box = document.createElement('div');
-    const message = document.createElement('p');
-    message.textContent = t('saveBar');
-    box.append(message);
-    const review = button(box, t('reviewSave'), async (e) => {
-      if (!e.isTrusted) return;
-      review.disabled = true;
-      const result = await chrome.runtime.sendMessage({ bwliteSaveOpen: key }).catch(() => null);
-      if (result?.opened && barKey === key) removeBar();
-      else review.disabled = false;
-    });
-    button(box, '×', (e) => e.isTrusted && dismiss()).title = t('dismiss');
-    root.append(box);
-    document.documentElement.append(bar);
-  };
-  chrome.runtime.onMessage.addListener((m) => {
-    if (m?.bwliteBar) showSave(m.bwliteBar);
-    if (m?.bwliteBarClosed && m.bwliteBarClosed === barKey) removeBar();
-  });
-  if (window === top) chrome.runtime.sendMessage({ bwliteBarReady: true }).then(showSave).catch(() => {});
 })();

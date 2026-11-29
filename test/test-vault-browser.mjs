@@ -265,6 +265,21 @@ try {
   assert.ok((await suggestions.boundingBox()).y < (await all.boundingBox()).y);
   assert.equal(await suggestions.locator('.section-count').innerText(), '8');
   assert.equal(await all.locator('.section-count').innerText(), '12');
+  const fillButtons = suggestions.getByRole('button', { name: 'Fill', exact: true });
+  const labelCenters = await suggestions.locator('.actions').first().getByRole('button').evaluateAll(buttons => buttons.map(button => {
+    const range = document.createRange();
+    range.selectNodeContents(button);
+    const box = range.getBoundingClientRect();
+    return box.y + box.height / 2;
+  }));
+  assert.equal(labelCenters.length, 4);
+  assert.ok(Math.max(...labelCenters) - Math.min(...labelCenters) <= 0.5, 'the four action labels share a center line');
+  const palette = el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor];
+  const vaultPalette = await fillPopup.locator('body').evaluate(palette);
+  assert.deepEqual(await fillButtons.first().evaluate(palette), vaultPalette);
+  assert.deepEqual(await fillButtons.nth(1).evaluate(palette), vaultPalette);
+  await fillButtons.first().hover();
+  assert.deepEqual(await fillButtons.first().evaluate(palette), vaultPalette, 'hover keeps the Fill label and background colors');
   assert.ok(await suggestions.getByText(items[1].username, { exact: true }).isVisible());
   assert.ok(await all.getByText(items[1].username, { exact: true }).isVisible(), 'all items includes suggested entries too');
   assert.equal(await suggestions.getByText('studio-member', { exact: true }).count(), 0);

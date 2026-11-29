@@ -64,7 +64,7 @@
     return result;
   }
 
-  function send(root, payload) {
+  function send(root, payload, title = document.title) {
     // A custom click handler may also request a native submit. Keep the comparison
     // briefly so a second event for the gesture cannot open a second review.
     const last = recent.get(root);
@@ -72,6 +72,7 @@
       && last.previousPassword === payload.previousPassword && last.ambiguousPasswordStep === payload.ambiguousPasswordStep) return;
     recent.set(root, payload);
     setTimeout(() => { if (recent.get(root) === payload) recent.delete(root); }, 500);
+    if (payload.password && title) payload.title = title.slice(0, 512);
     chrome.runtime.sendMessage({ bwliteSubmit: payload }).catch(() => {});
   }
   function onSubmit(event) {
@@ -102,8 +103,11 @@
     }
     // A native submit will handle ordinary clicks and Enter. For JS flows that
     // intercept the event, take the values before the page clears the fields.
+    const title = document.title;
+    const path = location.pathname;
     setTimeout(() => {
-      if (event.defaultPrevented || !target.isConnected) send(form.root, payload);
+      if (payload.password && path !== location.pathname) payload.loginPath = path;
+      if (event.defaultPrevented || !target.isConnected) send(form.root, payload, title);
     }, 0);
   }
   document.addEventListener('submit', onSubmit, true);

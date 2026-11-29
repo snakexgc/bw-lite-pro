@@ -384,8 +384,12 @@
   "genNumberRange": {
     "message": "请输入 $MIN$ 到 $MAX$ 之间的整数。",
     "placeholders": {
-      "min": { "content": "$1" },
-      "max": { "content": "$2" }
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
     }
   },
   "genInvalidOptions": {
@@ -541,7 +545,9 @@
   "openWebsite": {
     "message": "在新标签页打开 $URL$",
     "placeholders": {
-      "url": { "content": "$1" }
+      "url": {
+        "content": "$1"
+      }
     }
   },
   "passkey": {
@@ -766,6 +772,38 @@
   "update": {
     "message": "更新"
   },
+  "saveLogin": {
+    "message": "保存登录项"
+  },
+  "updateLogin": {
+    "message": "更新登录项"
+  },
+  "loginWebsite": {
+    "message": "网站"
+  },
+  "hidePassword": {
+    "message": "隐藏"
+  },
+  "nameRequired": {
+    "message": "请输入登录项名称。"
+  },
+  "discardLogin": {
+    "message": "丢弃"
+  },
+  "neverSaveSite": {
+    "message": "此网站永不提示保存"
+  },
+  "pendingDraftFailed": {
+    "message": "暂存修改失败，请在关闭面板前保存。"
+  },
+  "pendingLogins": {
+    "message": "待保存的登录项（$COUNT$）",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
   "neverSaveHint": {
     "message": "以后不再提示保存 $HOST$ 的登录项",
     "placeholders": {
@@ -774,58 +812,17 @@
       }
     }
   },
-  "neverSave": {
-    "message": "永不"
+  "pendingCommitFailed": {
+    "message": "保存登录项失败。请检查密码库后再试。"
   },
-  "notNow": {
-    "message": "暂不"
+  "pendingCacheRetry": {
+    "message": "服务器已保存此登录项。请更新本地密码库副本。"
   },
-  "askSaveLogin": {
-    "message": "保存 $HOST$ 的登录项？",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
+  "finishPendingSave": {
+    "message": "更新本地密码库"
   },
-  "askSaveUserLogin": {
-    "message": "保存 $USER$ 在 $HOST$ 的登录项？",
-    "placeholders": {
-      "user": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      }
-    }
-  },
-  "askUpdatePassword": {
-    "message": "更新 $USER$ 在 $HOST$ 的密码？",
-    "placeholders": {
-      "user": {
-        "content": "$1"
-      },
-      "host": {
-        "content": "$2"
-      }
-    }
-  },
-  "askUpdateLogin": {
-    "message": "更新 $HOST$ 此登录项的密码？",
-    "placeholders": {
-      "host": {
-        "content": "$1"
-      }
-    }
-  },
-  "saveBar": {
-    "message": "bw lite+ 发现可保存的登录项。"
-  },
-  "reviewSave": {
-    "message": "查看详情"
-  },
-  "dismiss": {
-    "message": "关闭"
+  "pendingSaveUnconfirmed": {
+    "message": "保存请求已发出。请同步密码库并检查登录项，然后丢弃这条待确认记录。"
   },
   "invalidVaultCache": {
     "message": "密码库缓存无效"
@@ -874,7 +871,14 @@
   },
   "verifyPasskeyVault": {
     "message": "请输入密码库“$VAULT$”的主密码，以在 $SITE$ 使用通行密钥",
-    "placeholders": { "vault": { "content": "$1" }, "site": { "content": "$2" } }
+    "placeholders": {
+      "vault": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
   },
   "forgetTwoFactor": {
     "message": "清除此设备记住的两步验证"
@@ -980,5 +984,110 @@
   },
   "invalidTotpPeriod": {
     "message": "TOTP 周期无效"
+  },
+  "rvUp": {
+    "message": "上移"
+  },
+  "rvDown": {
+    "message": "下移"
+  },
+  "rvRemove": {
+    "message": "移除"
+  },
+  "rvAddWebsite": {
+    "message": "添加网址"
+  },
+  "rvText": {
+    "message": "文本"
+  },
+  "rvHidden": {
+    "message": "隐藏"
+  },
+  "rvBoolean": {
+    "message": "复选框"
+  },
+  "rvLinked": {
+    "message": "关联"
+  },
+  "rvCustom": {
+    "message": "自定义字段"
+  },
+  "rvAddField": {
+    "message": "添加自定义字段"
+  },
+  "rvFieldName": {
+    "message": "字段名称"
+  },
+  "rvFieldType": {
+    "message": "字段类型"
+  },
+  "rvTrue": {
+    "message": "选中"
+  },
+  "rvLinkedTo": {
+    "message": "关联到"
+  },
+  "rvValue": {
+    "message": "字段值"
+  },
+  "rvPersonal": {
+    "message": "个人密码库"
+  },
+  "rvOrganization": {
+    "message": "组织"
+  },
+  "rvNoFolder": {
+    "message": "无文件夹"
+  },
+  "rvCurrentFolder": {
+    "message": "当前文件夹"
+  },
+  "rvCollections": {
+    "message": "集合"
+  },
+  "rvNoCollections": {
+    "message": "没有可写的集合。请同步密码库或选择其他所有者。"
+  },
+  "rvRestrictedCollection": {
+    "message": "现有受限集合"
+  },
+  "rvConfirmTransfer": {
+    "message": "将这个个人项目转移给该组织。此操作无法撤销。"
+  },
+  "rvOwner": {
+    "message": "所有者"
+  },
+  "rvFolder": {
+    "message": "文件夹"
+  },
+  "rvDetails": {
+    "message": "验证器、备注与安全"
+  },
+  "rvFavorite": {
+    "message": "收藏"
+  },
+  "rvReprompt": {
+    "message": "要求重新输入主密码"
+  },
+  "rvRemovePasskey": {
+    "message": "更新时移除已保存的通行密钥"
+  },
+  "rvPasskeyCreated": {
+    "message": "通行密钥创建时间"
+  },
+  "rvFiling": {
+    "message": "所有者、集合与文件夹"
+  },
+  "rvBack": {
+    "message": "返回密码库"
+  },
+  "rvUnlockDetails": {
+    "message": "解锁更多字段"
+  },
+  "invalidLoginLocation": {
+    "message": "文件夹、所有者或集合已变更。请同步密码库并重新选择。"
+  },
+  "legacyAttachmentShare": {
+    "message": "请先迁移旧格式附件，再将项目转移到组织。"
   }
 }

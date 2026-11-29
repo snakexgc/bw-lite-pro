@@ -244,7 +244,8 @@ export async function api(s, path, method = 'GET', body, authorize) {
     s.tokens = tokens;
     await s.onTokens?.(s.tokens);
   }
-  if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+  // A pending login uses this final check to record dispatch before sending.
+  if (authorize && !await authorize(true)) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
   const multipart = body instanceof FormData;
   const r = await vaultFetch(target.href, {
     method, body: multipart ? body : body && JSON.stringify(body),
@@ -317,6 +318,8 @@ function cipherKeyResolver(profile, userKey) {
   };
 }
 
+export const loginOrganizationKey = (profile, userKey, organizationId) => cipherKeyResolver(profile, userKey)({ organizationId });
+
 function readPasskeys(login, key, fields) {
   if (!login.fido2Credentials?.length) return undefined;
   return Promise.all(login.fido2Credentials.map(async f =>
@@ -374,7 +377,7 @@ async function readLogin(c, key, purpose, profile, stamp) {
     ]);
     return { ...base, username, password, totp, fields };
   }
-  const editing = purpose === 'edit';
+  const review = purpose === 'review', editing = purpose === 'edit' || review;
   if (!editing && purpose !== 'summary' && purpose !== 'full') throw new Error('Unknown login operation');
   const [name, username, uris, passkeys] = await Promise.all([
     decStr(c.name, key), decStr(l.username, key), verifiedLoginUris(c, key, profile),
@@ -392,14 +395,25 @@ async function readLogin(c, key, purpose, profile, stamp) {
     decStr(c.notes, key), hidden ? undefined : decStr(l.password, key),
     hidden ? undefined : decStr(l.totp, key), editing ? undefined : readFields(c, key),
   ]);
-  return { ...display, raw: c, key, notes, password, totp, fields };
+  if (!review) return { ...display, raw: c, key, notes, password, totp, fields };
+  const created = l.fido2Credentials?.[0]?.creationDate;
+  const passkeyCreatedAt = typeof created === 'string' && Number.isFinite(Date.parse(created))
+    ? new Date(created).toISOString() : undefined;
+  const custom = await Promise.all((c.fields || []).map(async f => ({
+    type: f.type, name: await decStr(f.name, key), linkedId: f.linkedId ?? null,
+    value: f.type === 3 ? null : (f.type === 1 && hidden ? '' : await decStr(f.value, key)),
+  })));
+  return { ...display, raw: c, key, notes, password, totp, fields: custom, reprompt: c.reprompt === 1,
+    organizationId: c.organizationId ?? null, collectionIds: c.collectionIds || [], folderId: c.folderId ?? null,
+    favorite: !!c.favorite, autofillOnPageLoad: l.autofillOnPageLoad ?? null,
+    httpAuthenticationEnabled: l.httpAuthenticationEnabled === true, hasPasskey: !!l.fido2Credentials?.length, passkeyCreatedAt };
 }
 
 export async function decryptLogin(raw, profile, userKey, purpose = 'full') {
   if (!raw || raw.type !== 1 || raw.deletedDate) throw protocolError('loginIncomplete', 'Login is missing or deleted');
   const key = await cipherKeyResolver(profile, userKey)(raw);
   try { return await readLogin(raw, key, purpose, profile); }
-  finally { if (purpose !== 'full' && purpose !== 'edit' && key !== userKey) clearKey(key); }
+  finally { if (!['full', 'edit', 'review'].includes(purpose) && key !== userKey) clearKey(key); }
 }
 
 async function readVault(sync, userKey, prev, purpose) {
@@ -433,15 +447,51 @@ async function readVault(sync, userKey, prev, purpose) {
 export const listVault = (sync, userKey, prev) => readVault(sync, userKey, prev, 'summary');
 export const decryptVault = (sync, userKey, prev) => readVault(sync, userKey, prev, 'full');
 
+// A keyless personal item used its owner's vault key. Rotate each EncString
+// into a fresh item key before sharing. Never wrap the personal vault key for
+// the organization. This also rotates history, passkey and attachment metadata.
+async function rotateCipher(value, from, to) {
+  if (typeof value === 'string' && value.startsWith('2.') && value.includes('|')) {
+    const bytes = await decrypt(value, from);
+    try { return await encrypt(bytes, to); } finally { bytes.fill(0); }
+  }
+  if (value && typeof value === 'object') {
+    for (const field of Object.keys(value)) value[field] = await rotateCipher(value[field], from, to);
+  }
+  return value;
+}
+
 // item: a decryptVault() entry to edit, or null to create. Starts from the synced (still encrypted) cipher so
 // fields this client doesn't show (custom fields, passkeys, attachments, history) are sent back untouched.
 export async function saveCipher(s, userKey, item, v, authorize) {
   if (item?.raw?.edit === false) throw protocolError('readOnlyLogin', 'This login is read-only');
   if (item && (!item.raw || typeof item.raw !== 'object' || !item.id)) throw protocolError('loginIncomplete', 'Login data is incomplete; sync and try again');
   if (!v || !Array.isArray(v.uris)) throw protocolError('invalidLoginUrls', 'Login URLs are invalid');
-  const key = item?.key || userKey;
-  const e = (x) => (x ? encrypt(x, key) : null);
   const c = item ? structuredClone(item.raw) : { type: 1, organizationId: null, folderId: null, favorite: false, reprompt: 0, login: {} };
+  const org = v.review?.organizationId, changeOwner = !!org && !c.organizationId;
+  if (org && c.organizationId && c.organizationId !== org) throw protocolError('invalidLoginLocation', 'The selected owner is unavailable');
+  let key = item?.key || userKey, generated;
+  try {
+    if (changeOwner) {
+      if (!c.key && c.attachments?.some(a => !a.key)) throw protocolError('legacyAttachmentShare', 'This attachment must be migrated before sharing');
+      const ownerKey = await loginOrganizationKey(v.profile, userKey, org);
+      try {
+        if (!c.key) {
+          generated = crypto.getRandomValues(new Uint8Array(64));
+          if (item) await rotateCipher(c, key, generated);
+          key = generated;
+        }
+        c.key = await encrypt(key, ownerKey);
+        c.organizationId = org;
+      } finally { clearKey(ownerKey); }
+    }
+    return await writeLoginCipher(s, key, item, v, c, authorize, changeOwner);
+  } finally { clearKey(generated); }
+}
+
+async function writeLoginCipher(s, key, item, v, c, authorize, changeOwner) {
+  const e = x => x ? encrypt(x, key) : null;
+  const review = v.review || {};
   c.login ||= {};
   const now = new Date().toISOString();
   const hidden = item?.raw?.viewPassword === false;
@@ -451,6 +501,15 @@ export async function saveCipher(s, userKey, item, v, authorize) {
   }
   c.name = await e(v.name);
   c.notes = await e(v.notes);
+  if (Object.hasOwn(review, 'folderId')) c.folderId = review.folderId;
+  if (Object.hasOwn(review, 'favorite')) c.favorite = review.favorite;
+  if (Object.hasOwn(review, 'reprompt')) c.reprompt = review.reprompt ? 1 : 0;
+  if (Object.hasOwn(review, 'autofillOnPageLoad')) c.login.autofillOnPageLoad = review.autofillOnPageLoad;
+  if (Object.hasOwn(review, 'httpAuthenticationEnabled')) c.login.httpAuthenticationEnabled = review.httpAuthenticationEnabled;
+  if (review.removePasskey) c.login.fido2Credentials = [];
+  if (review.fields) c.fields = await Promise.all(review.fields.map(async f => ({
+    type: f.type, name: await e(f.name), value: f.type === 3 ? null : await e(f.value), linkedId: f.type === 3 ? f.linkedId : null,
+  })));
   c.login.username = await e(v.username);
   if (!hidden) {
     c.login.password = await e(v.password);
@@ -458,13 +517,14 @@ export async function saveCipher(s, userKey, item, v, authorize) {
   }
   // Keep encrypted URLs omitted from an older offline profile's verified view
   // when a user is saving an unrelated field. Never sign an omitted URL.
-  const sameUris = item && item.uris.length === v.uris.length && item.uris.every((uri, n) => uri === v.uris[n]);
+  const sameUris = item && !(changeOwner && !item.raw.key) && item.uris.length === v.uris.length && item.uris.every((uri, n) =>
+    uri === v.uris[n] && (!review.uris || (review.uris[n].match ?? null) === (item.m?.[n] ?? null)));
   if (!sameUris) c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
     const i = item?.uris.indexOf(u) ?? -1; // an edited URL keeps the match type of the one in its place
     return {
       uri: await encrypt(u, key),
       uriChecksum: await encrypt(b64(await sha256(u)), key), // official clients drop a URI whose checksum doesn't match
-      match: item?.uriStamp ? item.m?.[i >= 0 ? i : n] ?? null : item?.raw.login?.uris?.[i >= 0 ? i : n]?.match ?? null,
+      match: review.uris ? review.uris[n].match ?? null : item?.uriStamp ? item.m?.[i >= 0 ? i : n] ?? null : item?.raw.login?.uris?.[i >= 0 ? i : n]?.match ?? null,
     };
   }));
   // one passkey per login, as in the official clients: saving one replaces the old
@@ -474,6 +534,11 @@ export async function saveCipher(s, userKey, item, v, authorize) {
   if (c.attachments) c.attachments2 = Object.fromEntries(c.attachments.map((a) => [a.id, { fileName: a.fileName, key: a.key }]));
   delete c.attachments;
   c.encryptedFor = JSON.parse(atob(s.tokens.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; // user id from the JWT
+  if (changeOwner) {
+    if (item) c.lastKnownRevisionDate = c.revisionDate;
+    return api(s, item ? `/ciphers/${item.id}/share` : '/ciphers/create', item ? 'PUT' : 'POST',
+      { cipher: c, collectionIds: review.collectionIds }, authorize);
+  }
   if (!item) return api(s, '/ciphers', 'POST', c, authorize);
   c.lastKnownRevisionDate = c.revisionDate;
   return api(s, `/ciphers/${item.id}`, 'PUT', c, authorize);

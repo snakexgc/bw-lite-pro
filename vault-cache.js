@@ -49,6 +49,49 @@ export async function writeVaultSummary(session, id, json) {
   }
 }
 
+// Called under the shared state lock. Retire the old session summary before
+// replacing the complete disk generation, then publish its new session copy.
+export async function writeVaultList(local, session, id, key, items, changes, obsolete = []) {
+  if (!bw.isVaultList(items)) throw issue('invalidVaultCache');
+  const list = JSON.stringify(items);
+  const index = await bw.encrypt(list, key);
+  await session.remove(id + ':summary6');
+  await local.set({ ...changes, ...Object.fromEntries(obsolete.map(slot => [slot, null])),
+    [id + ':index6']: index, [id + ':generation']: crypto.randomUUID() });
+  await local.remove([...legacyIndexes(id), ...obsolete]);
+  await writeVaultSummary(session, id, list);
+}
+
+const collator = new Intl.Collator();
+export async function cacheSavedCipher(local, session, id, key, raw) {
+  const p = id + ':', slot = p + 'summary6';
+  const stored = await local.get([p + 'ids', p + 'profile']);
+  const ids = Array.isArray(stored[p + 'ids']) ? stored[p + 'ids'] : [];
+  const [summary] = await bw.listVault({ profile: cachedProfile(stored[p + 'profile']), ciphers: [raw] }, key);
+  if (!summary) throw issue('decryptLoginFailed');
+  let base;
+  const cached = (await session.get(slot))[slot];
+  if (typeof cached === 'string') {
+    try { base = JSON.parse(cached); } catch { /* Read the disk generation. */ }
+  }
+  if (!bw.isVaultList(base) || !base.every(item => item.a === id)) base = await readVaultIndex(local, id, key) ?? [];
+  const items = [...base.filter(item => item.id !== raw.id), { ...summary, a: id }].sort((a, b) =>
+    collator.compare(a.name, b.name) || collator.compare(a.username, b.username));
+  await writeVaultList(local, session, id, key, items, { [p + 'c:' + raw.id]: raw, [p + 'ids']: ids.includes(raw.id) ? ids : [...ids, raw.id] });
+  return items;
+}
+
+// A collection assignment can remove the account's last access to an item.
+// Invalidate both summaries before another background fill can reuse it.
+export async function removeInaccessibleCipher(local, session, id, cipherId) {
+  const p = id + ':', slot = p + 'c:' + cipherId;
+  const ids = (await local.get(p + 'ids'))[p + 'ids'];
+  await session.remove(p + 'summary6');
+  await local.set({ [p + 'index6']: null, [p + 'generation']: crypto.randomUUID(), [slot]: null,
+    ...(Array.isArray(ids) && { [p + 'ids']: ids.filter(value => value !== cipherId) }) });
+  await local.remove([slot, ...legacyIndexes(id)]);
+}
+
 // Called under the account's storage lock. Migrate or rebuild from local data
 // so upgrading an offline vault does not require a sync or another sign-in.
 export async function readVaultIndex(local, id, key) {
@@ -97,10 +140,16 @@ export async function readVaultIndex(local, id, key) {
 // The caller checks that its account and session are still unlocked before
 // using the result. Match the actual encrypted item's revision and policies
 // so a stale button cannot authorize an updated or restricted credential.
+export function cipherPlacement(raw) {
+  return JSON.stringify([raw.organizationId ?? null, raw.folderId ?? null, !!raw.favorite, [...(raw.collectionIds || [])].sort()]);
+}
+
 async function selectedCipher(local, summary) {
   const id = summary.a, slot = id + ':c:' + summary.id, profileSlot = id + ':profile';
   const stored = await local.get([slot, profileSlot]), raw = stored[slot];
   if (!raw || raw.id !== summary.id || raw.type !== 1 || raw.deletedDate) throw issue('loginUnavailable');
+  if (raw.partialData != null || (summary.requireShare && raw.permissions?.share === false)) throw issue('readOnlyLogin');
+  if (summary.placement && summary.placement !== cipherPlacement(raw)) throw issue('loginChanged');
   if ((summary.raw && (raw.edit === false) !== (summary.raw.edit === false)) ||
       raw.revisionDate !== summary.rev || (raw.reprompt === 1) !== !!summary.reprompt ||
       (raw.viewPassword === false) !== (summary.viewPassword === false)) throw issue('loginChanged');
@@ -110,8 +159,8 @@ async function selectedCipher(local, summary) {
   return { raw, profile };
 }
 
-export async function vaultItemIsCurrent(local, summary) {
-  try { await selectedCipher(local, summary); return true; }
+export async function vaultItemIsCurrent(local, summary, automatic = false) {
+  try { const { raw } = await selectedCipher(local, summary); return !automatic || raw.login?.autofillOnPageLoad !== false; }
   catch { return false; }
 }
 

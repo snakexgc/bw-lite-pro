@@ -10,7 +10,8 @@ html:has(main[data-main-tab]) { position: fixed; inset: 0; overflow: hidden; scr
 body:has(> main[data-main-tab]) { height: 580px; overflow: hidden; }
 main[data-main-tab] { position: fixed; inset: 0 auto 0 0; width: inherit; max-width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
 main[data-main-tab] > :not(.main-scroll) { flex: none; }
-.main-scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; margin-inline: -12px; padding: 2px 12px 6px; }
+.main-scroll, .pending-bubbles { min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; margin-inline: -12px; padding: 2px 12px 6px; }
+.main-scroll { flex: 1; min-height: 0; }
 /* The outer gutter belongs to the bar, so the pointer leaves the button before the popup edge. */
 .main-nav { display: flex; margin: 0 -12px; padding: 4px; border-top: 1px solid var(--line); background: var(--bg); }
 .main-nav button { display: grid; justify-items: center; align-content: center; gap: 2px; flex: 1; min-height: 44px; border: 0; border-radius: 5px; padding: 4px 8px; background: transparent; color: var(--muted); font-size: 11px; }
@@ -33,7 +34,7 @@ input, textarea, select { width: 100%; padding: 7px 8px; border: 1px solid var(-
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--fg); }
 button:focus-visible { outline: 1px solid var(--fg); outline-offset: 1px; }
 button { padding: 5px 9px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; white-space: nowrap; }
-button:hover:not(:disabled), button.primary { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+button:hover:not(:disabled, .login-card, .login-fill), button.primary { background: var(--fg); border-color: var(--fg); color: var(--bg); }
 button.primary:hover:not(:disabled) { background: var(--bg); color: var(--fg); }
 button:disabled { opacity: .4; cursor: default; }
 button.link { border: 0; padding: 8px 0; background: none; color: var(--muted); text-decoration: underline; }
@@ -42,6 +43,28 @@ header, .inline { display: flex; gap: 6px; align-items: center; }
 .login-code { display: grid; gap: 4px; font-size: 11px; }
 .login-code .inline { flex-wrap: wrap; }
 .login-code button { padding-block: 2px; }
+.review-password { display: grid; gap: 4px; }
+.review-password input { min-width: 0; }
+.review-footer .link { margin: 0; }
+.review-advanced, .review-fields, .review-section[open] > div, .review-list { display: grid; gap: 10px; }
+.review-advanced { border: 0; padding: 0; margin: 0; min-width: 0; }
+.review-section { border-top: 1px solid var(--line); }
+.review-section > summary { padding: 8px 0; cursor: pointer; font-weight: 600; }
+.review-section > summary:focus-visible { outline: 1px solid var(--fg); outline-offset: 1px; }
+.review-fields > .inline, .review-row .inline { align-items: end; }
+.review-fields .inline label { flex: 1; min-width: 0; }
+.review-row + .review-row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.review-row-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.review-row-actions:not(:empty) { margin-top: 5px; }
+.review-row-actions button { border: 0; padding: 2px 4px; color: var(--muted); }
+.review-list > button { justify-self: start; }
+.review-collections { display: grid; gap: 5px; }
+.review-label { font-weight: 600; }
+.review-actions { position: sticky; bottom: 0; padding-block: 7px; background: var(--bg); border-top: 1px solid var(--line); }
+.pending-logins { margin: 0 0 10px; }
+.pending-logins h2 { margin: 0 0 4px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.pending-bubbles { max-height: min(170px, 30vh); padding-bottom: 2px; }
+.pending-login-bubble { display: block; width: 100%; background: transparent; text-align: start; white-space: normal; }
 header { margin-bottom: 8px; align-items: stretch; }
 header input { flex: 1; }
 .row { display: flex; gap: 8px; align-items: center; padding: 5px 0; }
@@ -51,6 +74,7 @@ header input { flex: 1; }
 .info small, .muted { color: var(--muted); }
 .actions { display: flex; gap: 2px; align-items: center; }
 .actions button:not(.quiet) { padding: 2px 8px; margin-right: 4px; font-size: 11px; }
+.login-fill:hover:not(:disabled) { border-color: var(--muted); }
 .totp { font-variant-numeric: tabular-nums; }
 .err { color: var(--err); margin: 4px 0 0; }
 .err:empty { display: none; }
@@ -92,6 +116,7 @@ button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-dec
 .open-website:hover, .open-website:focus-visible { color: var(--fg); }
 .open-website:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
 .login-card .row { padding: 0; }
+.login-card .actions > button { display: inline-grid; place-items: center; min-height: 22px; padding-block: 3px 1px; line-height: 1; }
 .login-name + .row, .login-site + .row, .login-card .row + .row { margin-top: 3px; }
 .login-username { color: var(--muted); }
 .info small { display: flex; gap: 8px; align-items: center; }

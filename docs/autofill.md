@@ -20,8 +20,14 @@ In **Vault**, browse **All items** or search by entry name, username or saved UR
 
 ## Save or update a login
 
-After you submit a login, registration or password change, choose **Review save** when the bar appears. It can appear even if the page stays at the same URL. On a two-step form, bw lite+ can remember the username for one minute within the same tab, frame and origin.
+After you submit a login, registration or password change, the toolbar icon flashes yellow when a new entry needs review. Opening the extension stops the reminder. The **Vault** tab shows one card per pending login, with its name, website and username. Choose any card to open that entry. Click **Back** to return to the list and keep your edits. Saving or discarding also returns you to the list, where the other pending logins remain available.
 
-For a new login, choose the destination vault if several are unlocked, then click **Save**. A registration creates a new entry unless the same username and password are already saved for that origin. For an update, check the vault, entry name and saved URLs, then click **Update**. A protected entry requires your master password. **Not now** dismisses the offer. **Never** on a new-login offer turns off future save prompts for that host.
+For a new login, the name comes from the sign-in page’s title, with the hostname as a fallback. The username and masked password come from the form. The website uses the page’s address and path, omitting URL credentials, query strings and fragments. You can edit the address, add other websites and choose a vault if several are available.
+
+Expand the sections below the websites to edit the authenticator key, notes, favorite status, master-password re-prompt, owner, collections, folder or custom fields. For an update, check the existing entry and saved websites before choosing **Update**. A protected entry requires your master password to open additional fields or confirm an update.
+
+Pending logins and draft edits survive redirects, closing the login tab and reopening the popup during the same unlocked browser session. On a two-step form, bw lite+ can remember the username for one minute within the same tab, frame and origin. Choose **Never save for this site** on a new entry to silence future offers for its original host.
+
+![Login review showing the captured name, username, masked password, website and additional vault fields](../screenshots/save.png)
 
 [Back to the README](../README.md)

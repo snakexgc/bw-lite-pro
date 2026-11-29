@@ -11,7 +11,8 @@ const Element = class {
   getAttribute(key) { return this[key] ?? null; }
   matches(selector) { return selector === ':invalid' ? !!this.invalid : this.localName === 'button'; }
 };
-const context = vm.createContext({ document, navigator: { userActivation: { isActive: true } }, setTimeout,
+const location = { pathname: '/login' };
+const context = vm.createContext({ document, location, navigator: { userActivation: { isActive: true } }, setTimeout,
   Element,
   bwliteForms: { analyze(target) { return groups.get(target); } },
   chrome: { runtime: { async sendMessage(message) { messages.push(structuredClone(message.bwliteSubmit)); } } },
@@ -96,8 +97,12 @@ await drain();
 assert.equal(count(), before + 1, 'one submit can produce both a click and a submit event');
 assert.deepEqual(messages.at(-1), { username: 'dave', password: 'spa-secret' });
 const customEnter = group('login', 'erin', ['original']);
+document.title = 'Member sign-in';
 fire('keydown', customEnter.pw, { key: 'Enter', defaultPrevented: true });
 customEnter.pw.value = '';
+document.title = 'Welcome';
+location.pathname = '/account';
 await drain();
-assert.deepEqual(messages.at(-1), { username: 'erin', password: 'original' }, 'JS may clear a field in its own Enter handler');
+assert.deepEqual(messages.at(-1), { username: 'erin', password: 'original', title: 'Member sign-in', loginPath: '/login' },
+  'the title and credentials come from the submitted form, before a SPA replaces the view');
 console.log('submission capture checks ok');

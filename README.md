@@ -9,7 +9,9 @@ A lightweight Chrome and Firefox extension for Bitwarden and Vaultwarden. Add yo
   <img src="screenshots/generator.png" width="300" alt="Generator tab with a 15-character password and its character options">
 </p>
 
-Open **Vault** to see suggestions for the site you’re on. If the account you want is saved under another address, search for it and review the destination before filling. On a saved HTTPS site with one matching login, bw lite+ can fill the sign-in form as you open it. It also handles website passkeys and offers to save a login when you sign in.
+Open **Vault** to see suggestions for the site you’re on. If the account you want is saved under another address, search for it and review the destination before filling. On a saved HTTPS site with one matching login, bw lite+ can fill the sign-in form as you open it. It also handles website passkeys.
+
+The toolbar icon flashes yellow when there’s a new login to review. Open the extension to stop the reminder, then choose a bubble under **Pending logins** at the top of the vault. You can edit, save or discard each login in any order, even after the site redirects you.
 
 Open **Generator** to create a password, passphrase or username. Its history keeps the last 50 generated values and shows each result’s copy status.
 
