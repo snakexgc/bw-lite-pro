@@ -30,21 +30,43 @@ export function mutateAccounts(local, mutate) {
 }
 
 // A refreshed token replaces only the matching account and token generation.
-export function vaultApiSession(account, updateAccounts, onConflict) {
+export function vaultApiSession(account, local, updateAccounts, onConflict) {
   const { id, server, protectedKey } = account;
   let expected = account.tokens;
-  return { server, tokens: expected, onTokens: async tokens => {
+  const sameTokens = (a, b) => a?.access === b?.access && a?.refresh === b?.refresh;
+  const changed = list => {
+    onConflict?.(list);
+    return Object.assign(new Error('Login changed'), { messageId: 'loginChanged', messageArgs: [] });
+  };
+  const findAccount = list => {
+    const current = list.find(row => row?.id === id);
+    if (!current || current.server !== server || current.protectedKey !== protectedKey) throw changed(list);
+    return current;
+  };
+  const onTokens = async tokens => {
     await updateAccounts(list => {
-      const current = list.find(row => row.id === id);
-      if (!current || current.server !== server || current.protectedKey !== protectedKey ||
-          current.tokens?.access !== expected?.access || current.tokens?.refresh !== expected?.refresh) {
-        onConflict?.(list);
-        throw Object.assign(new Error('Login changed'), { messageId: 'loginChanged', messageArgs: [] });
-      }
+      const current = findAccount(list);
+      if (!sameTokens(current.tokens, expected)) throw changed(list);
       return list.map(row => row === current ? { ...row, tokens } : row);
     });
     expected = tokens;
-  } };
+  };
+  const refreshTokens = (previous, renew) => withStateLock(async () => {
+    const { accounts } = await local.get('accounts');
+    const list = Array.isArray(accounts) ? accounts : [];
+    const current = findAccount(list);
+    if (!current.tokens?.access || !current.tokens.refresh) throw changed(list);
+    if (!sameTokens(current.tokens, previous)) {
+      expected = current.tokens;
+      onConflict?.(list);
+      return current.tokens;
+    }
+    expected = current.tokens;
+    const next = await renew(current.tokens.refresh);
+    await onTokens(next);
+    return next;
+  }, `bwlite:refresh:${id}`);
+  return { server, tokens: expected, onTokens, refreshTokens };
 }
 
 // The caller holds the state lock across this read and any migration write.

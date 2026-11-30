@@ -35,7 +35,7 @@ async function checkWidth(page) {
 async function checkVerification(page, locale) {
   const server = 'https://vault.example.test';
   let logins = 0, emails = 0;
-  await page.route(`${server}/identity/accounts/prelogin`, route => route.fulfill({ json: { kdf: 0, kdfIterations: 1 } }));
+  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdf: 0, kdfIterations: 5000 } }));
   await page.route(`${server}/identity/connect/token`, route => {
     logins++;
     return route.fulfill({ status: 400, json: { TwoFactorProviders2: { '0': null, '1': {}, '7': {} } } });
@@ -121,7 +121,7 @@ for (const locale of cases) {
       const session = {};
       for (const account of accounts) {
         session[`${account.id}:key`] = key;
-        session[`${account.id}:summary6`] = JSON.stringify([{
+        session[`${account.id}:summary8`] = JSON.stringify([{
           a: account.id, id: 'example', name: 'Account $1', username: `example-${account.id}`, hasPassword: true,
           uris: [`https://${account.id}.example.test/login`],
         }]);

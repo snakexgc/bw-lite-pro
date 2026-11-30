@@ -1,5 +1,6 @@
 // Run independently with node test/test-vault-browser.mjs.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
@@ -50,9 +51,9 @@ async function seedLogins({ entries, legacy }) {
     })));
     const list = JSON.stringify(legacy ? items : items.map(bw.toVaultSummary));
     await chrome.storage.local.set({ [id + ':ids']: items.map(i => i.id), [id + ':profile']: { privateKey: '' },
-      [id + (legacy ? ':index4' : ':index6')]: await bw.encrypt(list, key),
+      [id + (legacy ? ':index4' : ':index8')]: await bw.encrypt(list, key),
       ...Object.fromEntries(raws.map(raw => [id + ':c:' + raw.id, raw])) });
-    await chrome.storage.session.set({ [id + (legacy ? ':list' : ':summary6')]: list });
+    await chrome.storage.session.set({ [id + (legacy ? ':list' : ':summary8')]: list });
   }
 }
 
@@ -114,6 +115,51 @@ async function checkLargeVault(context, popupUrl) {
   await page.close();
 }
 
+async function checkBlobEditor(context, popupUrl) {
+  const { cipher, modern } = JSON.parse(await readFile(new URL('./cipher-blob-fixture.json', import.meta.url), 'utf8'));
+  const server = 'https://blob.vault.test', popup = await context.newPage();
+  await popup.goto(popupUrl);
+  await popup.locator('#search').waitFor();
+  await popup.evaluate(async ({ cipher, modern, server }) => {
+    const bw = await import('./bw.js');
+    const [previous] = await bw.listVault({ ciphers: [{ ...cipher, key: modern.itemKey }], profile: { requireUriChecksums: true } }, bw.unb64(modern.key));
+    const old = JSON.stringify([{ ...previous, a: 'blob', uriStamp: 'blob:previous-index' }]);
+    await chrome.storage.local.set({
+      accounts: [{ id: 'blob', email: 'blob@example.test', label: 'Blob fixture', server, lastSync: Date.now(),
+        tokens: { access: 'fixture.' + btoa('{"sub":"fixture"}') + '.fixture' } }],
+      'blob:ids': [cipher.id], 'blob:profile': { requireUriChecksums: true },
+      ['blob:c:' + cipher.id]: { ...cipher, key: modern.itemKey },
+      'blob:index7': await bw.encrypt(old, bw.unb64(modern.key)),
+    });
+    await chrome.storage.session.set({ 'blob:key': modern.key, 'blob:summary7': old });
+  }, { cipher, modern, server });
+
+  let written;
+  await context.route(server + '/api/ciphers/' + cipher.id, async route => {
+    assert.equal(route.request().method(), 'PUT');
+    written = route.request().postDataJSON();
+    await route.fulfill({ json: { ...cipher, ...written, revisionDate: '2026-11-19T08:30:00Z' } });
+  });
+  await popup.reload();
+  await popup.getByText('Test Login', { exact: true }).waitFor();
+  await popup.getByTitle('Edit', { exact: true }).click();
+  assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), 'testuser@example.com');
+  await popup.locator('#save-username').fill('edited-blob-user');
+  await popup.locator('#save-password').fill('edited-blob-password');
+  await popup.getByRole('button', { name: 'Save', exact: true }).click();
+  await popup.getByText('edited-blob-user', { exact: true }).waitFor();
+  assert.equal(JSON.parse(written.data).format_version, 1);
+  assert.equal(written.login, undefined);
+  await popup.getByTitle('Edit', { exact: true }).click();
+  assert.equal(await popup.locator('#save-password').inputValue(), 'edited-blob-password');
+  await popup.getByText('Authenticator, notes and security', { exact: true }).click();
+  assert.equal(await popup.locator('#save-notes').inputValue(), 'Login notes');
+  assert.ok(await popup.getByLabel('Passkey created', { exact: true }).inputValue());
+  assert.ok(!(await popup.evaluate(async () => (await chrome.storage.session.get('blob:summary8'))['blob:summary8']))
+    .includes('edited-blob-password'));
+  await popup.close();
+}
+
 const context = await chromium.launchPersistentContext('', {
   channel: 'chromium', headless: true, locale: 'en-US', viewport: { width: 380, height: 580 },
   env: { ...process.env, LANGUAGE: 'en_US' },
@@ -144,7 +190,7 @@ try {
     const bw = await import('./bw.js');
     const cache = await chrome.storage.session.get(null);
     return ['personal', 'team'].every(id => !(id + ':list' in cache)
-      && bw.isVaultList(JSON.parse(cache[id + ':summary6'])) && !cache[id + ':summary6'].includes('fixture-password'));
+      && bw.isVaultList(JSON.parse(cache[id + ':summary8'])) && !cache[id + ':summary8'].includes('fixture-password'));
   }), 'upgrading offline replaces legacy plaintext lists with summaries for both accounts');
   const workspace = popup.locator('.login-card').filter({ has: popup.getByText(items[0].username, { exact: true }) });
   assert.equal(await workspace.count(), 1, 'logins for the same workspace share a card');
@@ -237,7 +283,8 @@ try {
   }
   await workspace.getByTitle('Edit', { exact: true }).click();
   assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), items[0].username);
-  assert.equal(await popup.getByLabel('URLs', { exact: true }).inputValue(), [longUrl, otherUrl].join('\n'));
+  assert.equal(await popup.locator('#save-url').inputValue(), longUrl);
+  assert.equal(await popup.locator('#save-url-2').inputValue(), otherUrl);
   await popup.close();
 
   const embedded = 'https://widget.partner.test/form';
@@ -313,7 +360,7 @@ try {
   assert.equal(await user.inputValue(), 'studio-member');
   assert.equal(await password.inputValue(), 'studio-fixture');
   assert.equal(await site.frameLocator('iframe').locator('[type="password"]').inputValue(), '', 'manual selection fills the top-level form');
-  assert.deepEqual(await worker.evaluate(async () => JSON.parse((await chrome.storage.session.get('team:summary6'))['team:summary6'])
+  assert.deepEqual(await worker.evaluate(async () => JSON.parse((await chrome.storage.session.get('team:summary8'))['team:summary8'])
     .find(i => i.id === 'studio').uris), ['https://studio.sample.test/login']);
 
   await site.reload();
@@ -341,7 +388,7 @@ try {
   await stalePopup.close();
   const changedPopup = await reviewStudio();
   const changeStudio = patch => worker.evaluate(async fields => {
-    const key = 'team:summary6';
+    const key = 'team:summary8';
     const cached = JSON.parse((await chrome.storage.session.get(key))[key]);
     Object.assign(cached.find(item => item.id === 'studio'), fields);
     const rawKey = 'team:c:studio', raw = (await chrome.storage.local.get(rawKey))[rawKey];
@@ -362,6 +409,7 @@ try {
   assert.equal(await password.inputValue(), '', 'consenting to the destination still requires the saved master-password re-prompt');
   await protectedPopup.close();
   await checkLargeVault(context, popupUrl);
+  await checkBlobEditor(context, popupUrl);
 } finally {
   await context.close();
 }

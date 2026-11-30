@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as bw from '../bw.js';
-import { cacheSavedCipher, clearLegacyLists, legacyIndexes, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultList, writeVaultSummary } from '../vault-cache.js';
+import { cacheSavedCipher, cipherPlacement, clearLegacyLists, legacyIndexes, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultList, writeVaultSummary } from '../vault-cache.js';
 import { mutateAccounts, readAccountsWithoutLegacyTrust, vaultApiSession, withStateLock } from '../coord.js';
 import { fillTab, findFillSites, loginsBySite } from '../autofill.js';
 import { removePendingSave } from '../pending-saves.js';
@@ -37,8 +37,8 @@ const oldFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, options) => {
     requests.push({ url, options });
-    return Response.json(url.endsWith('/accounts/prelogin') ? { kdf: 0, kdfIterations: 1 }
-      : url.endsWith('/connect/token') ? { access_token: 'fresh', expires_in: 60 } : {});
+    return Response.json(url.endsWith('/accounts/prelogin/password') ? { kdf: 0, kdfIterations: 5000 }
+      : url.endsWith('/connect/token') ? { access_token: 'fresh', expires_in: 3600 } : {});
   };
   try {
     for (const server of ['http://vault.example.test', 'http://localhost.example.test', 'http://127.0.0.1.example.test',
@@ -69,8 +69,25 @@ const oldFetch = globalThis.fetch;
     assert.deepEqual(bw.urls(session.server + '///'), { api: session.server + '/api', identity: session.server + '/identity' });
     await bw.prelogin(session.server, 'alice@example.test');
     await bw.api(session, '/sync');
-    assert.deepEqual(requests.map(r => r.url), [session.server + '/identity/accounts/prelogin',
+    assert.deepEqual(requests.map(r => r.url), [session.server + '/identity/accounts/prelogin/password',
       session.server + '/identity/connect/token', session.server + '/api/sync']);
+    assert.equal(requests[0].options.headers['Bitwarden-Client-Version'], '2026.11.0');
+    assert.equal(requests[0].options.headers['Bitwarden-Package-Type'], 'Chrome Extension');
+    assert.equal(requests[0].options.headers.Accept, 'application/json');
+    assert.equal(requests[2].options.headers.Pragma, 'no-cache');
+    await bw.api(session, '/sync', 'GET', undefined, undefined, { refreshBefore: true });
+    assert.deepEqual(requests.slice(-2).map(r => new URL(r.url).pathname), ['/warden/identity/connect/token', '/warden/api/sync']);
+    session.tokens.expires = Date.now() + 4 * 60e3;
+    await bw.api(session, '/sync');
+    assert.deepEqual(requests.slice(-2).map(r => new URL(r.url).pathname), ['/warden/identity/connect/token', '/warden/api/sync'],
+      'an ordinary API call renews a token with less than five minutes remaining');
+    await bw.api({ server: 'https://vault.bitwarden.com', tokens: { access: 'fixture-access' } }, '/sync');
+    await bw.api({ server: 'https://vault.bitwarden.eu', tokens: { access: 'fixture-access' } }, '/ciphers/item', 'PUT', { type: 1 });
+    assert.deepEqual(requests.slice(-2).map(r => r.url), [
+      'https://api.bitwarden.com/sync', 'https://api.bitwarden.eu/ciphers/item',
+    ], 'cloud APIs use their single-slash root');
+    await bw.deleteCipher(session, 'item');
+    assert.equal(requests.at(-1).options.headers.Accept, undefined, 'soft delete does not request a JSON response');
     for (const { options } of requests) {
       assert.equal(options.redirect, 'error');
       assert.equal(options.credentials, 'omit');
@@ -79,40 +96,106 @@ const oldFetch = globalThis.fetch;
   } finally { globalThis.fetch = oldFetch; }
 }
 {
+  const paths = [];
+  let preloginStatus = 404, legacyStatus = 404, iterations = 5000;
+  globalThis.fetch = async url => {
+    const { hostname, pathname } = new URL(url);
+    paths.push(pathname);
+    const status = pathname.endsWith('/password') ? preloginStatus
+      : hostname === 'identity.bitwarden.com' || pathname.startsWith('/identity/') ? legacyStatus : 200;
+    return Response.json({ kdf: 0, kdfIterations: iterations }, { status });
+  };
+  try {
+    await bw.prelogin('https://vault.example', 'login@example.test');
+    assert.deepEqual(paths.splice(0), ['/identity/accounts/prelogin/password', '/identity/accounts/prelogin', '/api/accounts/prelogin']);
+    await assert.rejects(bw.prelogin('https://vault.bitwarden.com', 'login@example.test'), { messageId: 'preloginFailed' });
+    assert.deepEqual(paths.splice(0), ['/accounts/prelogin/password']);
+    preloginStatus = 429;
+    await assert.rejects(bw.prelogin('https://vault.example', 'login@example.test'), { messageId: 'preloginFailed' });
+    assert.deepEqual(paths.splice(0), ['/identity/accounts/prelogin/password']);
+    preloginStatus = 200;
+    iterations = 4999;
+    await assert.rejects(bw.login('https://vault.example', 'login@example.test', PASSWORD, 'device'), { messageId: 'invalidPreloginKdf' });
+    assert.deepEqual(paths, ['/identity/accounts/prelogin/password'], 'a KDF downgrade sends no password grant');
+  } finally { globalThis.fetch = oldFetch; }
+}
+{
+  const account = { id: 'concurrent-refresh', server: 'https://vault.example', protectedKey: 'current',
+    tokens: { access: 'old', refresh: 'refresh-old', expires: Infinity } };
+  let accounts = [account], grants = 0;
+  const calls = [];
+  const local = {
+    get: async () => ({ accounts: structuredClone(accounts) }),
+    set: async changed => { accounts = structuredClone(changed.accounts); },
+  };
+  const session = () => vaultApiSession(account, local, update => mutateAccounts(local, update));
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('/connect/token')) {
+      grants++;
+      assert.equal(new URLSearchParams(options.body).get('refresh_token'), 'refresh-old');
+      return Response.json({ access_token: 'fresh', refresh_token: 'refresh-new', expires_in: 3600 });
+    }
+    calls.push([options.method, options.headers.Authorization]);
+    return Response.json({}, { status: options.headers.Authorization === 'Bearer fresh' ? 200 : 401 });
+  };
+  try {
+    await Promise.all([bw.api(session(), '/sync'), bw.api(session(), '/sync')]);
+    assert.equal(grants, 1, 'concurrent unauthorized reads share one rotating refresh token');
+    assert.equal(accounts[0].tokens.refresh, 'refresh-new');
+    assert.equal(calls.filter(([, auth]) => auth === 'Bearer fresh').length, 2);
+    const writes = () => calls.filter(([method]) => method === 'POST').length;
+    await assert.rejects(bw.api(session(), '/ciphers', 'POST', { type: 1 }, () => true), { messageId: 'apiFailed' });
+    assert.equal(writes(), 1, 'a rejected mutation keeps its single dispatch');
+    assert.equal(grants, 1);
+  } finally { globalThis.fetch = oldFetch; }
+}
+{
   const server = 'https://vault.example';
   const email = 'login@example.test';
   const deviceId = 'test-device';
-  const kdf = { kdf: 0, kdfIterations: 1 };
+  const kdf = { kdf: 0, kdfIterations: 5000 };
   const requests = [];
   let challenge = { TwoFactorProviders2: { '0': null, '1': { Email: 'l***@example.test' }, '7': {} } };
   globalThis.fetch = async (url, options) => {
     requests.push({ url, ...options });
-    if (url.endsWith('/accounts/prelogin')) return Response.json(kdf);
-    if (url.endsWith('/two-factor/send-email-login')) return new Response(null, { status: 204 });
+    if (url.endsWith('/accounts/prelogin/password')) return Response.json(kdf);
+    if (url.endsWith('/two-factor/send-email-login') || url.endsWith('/accounts/resend-new-device-otp'))
+      return { ok: true, status: 204, json() { assert.fail('sending verification email does not use the response body'); } };
     return Response.json(challenge, { status: 400 });
   };
   const login = (code, remember) => bw.login(server, email, PASSWORD, deviceId, code, remember);
+  const grant = () => new URLSearchParams(requests.at(-1).body);
   try {
     const required = await login(undefined, 'old-token').catch(e => e);
     assert.deepEqual(required.methods, ['2fa', 'email'], 'only supported two-step login methods are offered');
-    assert.equal(requests.at(-1).body.get('twoFactorProvider'), '5', 'try the remembered token first');
-    assert.equal(requests.at(-1).body.get('twoFactorToken'), 'old-token');
+    assert.equal(grant().get('twoFactorProvider'), '5', 'try the remembered token first');
+    assert.equal(grant().get('twoFactorToken'), 'old-token');
     assert.equal(requests.length, 2, 'opening the authenticator prompt sends no email');
-    const hash = requests.at(-1).body.get('password');
+    assert.equal(requests[0].headers['Device-Identifier'], deviceId);
+    assert.equal(requests[1].headers['Auth-Email'], undefined);
+    assert.equal(grant().get('deviceName'), 'chrome');
+    assert.match(requests[1].body, /(?:^|&)scope=api%20offline_access(?:&|$)/);
+    const hash = grant().get('password');
     await required.sendEmail();
     const sent = requests.at(-1);
     assert.equal(sent.url, `${server}/api/two-factor/send-email-login`);
     assert.equal(sent.headers['Device-Identifier'], deviceId);
     assert.equal(sent.redirect, 'error', 'email OTP requests cannot forward the reusable login hash');
-    assert.deepEqual(JSON.parse(sent.body), { email, masterPasswordHash: hash, deviceIdentifier: deviceId });
+    assert.deepEqual(JSON.parse(sent.body), { email, masterPasswordHash: hash, deviceIdentifier: deviceId,
+      ssoEmail2FaSessionToken: '', authRequestAccessCode: '', authRequestId: '' });
+
+    const beforeCode = requests.length;
+    await assert.rejects(required.continueLogin(PASSWORD, { kind: 'email', value: '012345' }));
+    assert.equal(requests.length, beforeCode + 1, 'submitting an OTP reuses that challenge’s prelogin settings');
+    assert.equal(requests.at(-1).url, `${server}/identity/connect/token`);
 
     for (const [kind, provider] of [['2fa', '0'], ['email', '1']]) {
       await assert.rejects(login({ kind, value: '012345' }, 'old-token'));
-      assert.equal(requests.at(-1).body.get('twoFactorProvider'), provider);
-      assert.equal(requests.at(-1).body.get('twoFactorToken'), '012345');
-      assert.equal(requests.at(-1).body.has('twoFactorRemember'), false);
+      assert.equal(grant().get('twoFactorProvider'), provider);
+      assert.equal(grant().get('twoFactorToken'), '012345');
+      assert.equal(grant().get('twoFactorRemember'), '0');
       await assert.rejects(login({ kind, value: '012345', remember: true }));
-      assert.equal(requests.at(-1).body.get('twoFactorRemember'), '1');
+      assert.equal(grant().get('twoFactorRemember'), '1');
     }
     challenge = { twoFactorProviders2: { '1': {} } };
     await assert.rejects(login(), e => e.methods?.join() === 'email', 'offer email for accounts that only have email verification');
@@ -120,18 +203,22 @@ const oldFetch = globalThis.fetch;
     await assert.rejects(login(), e => e.methods?.join() === '2fa,email', 'accept a provider list from older servers');
     challenge = { TwoFactorProviders2: { '7': {} } };
     await assert.rejects(login(), e => e.messageId === 'unsupportedTwoFactor', 'passkey-only accounts have no supported method');
-    challenge = { error_description: 'New device verification required' };
-    await assert.rejects(login(), e => e.methods?.join() === 'device' && !e.sendEmail);
+    challenge = { ErrorModel: { Message: 'new device verification required' } };
+    const device = await login().catch(e => e);
+    assert.deepEqual(device.methods, ['device']);
+    await device.resendDevice();
+    assert.equal(requests.at(-1).url, `${server}/api/accounts/resend-new-device-otp`);
+    assert.deepEqual(JSON.parse(requests.at(-1).body), { email, masterPasswordHash: hash });
     await assert.rejects(login({ kind: 'device', value: '012345' }));
-    assert.equal(requests.at(-1).body.get('newDeviceOtp'), '012345');
-    assert.equal(requests.at(-1).body.has('twoFactorProvider'), false);
+    assert.equal(grant().get('newDeviceOtp'), '012345');
+    assert.equal(grant().has('twoFactorProvider'), false);
   } finally {
     globalThis.fetch = oldFetch;
   }
 }
 let savedBody;
 globalThis.fetch = async (_url, options) => (savedBody = JSON.parse(options.body), { ok: true, text: async () => JSON.stringify({ id: 'saved' }) });
-const rawUnknown = { id: 'raw', revisionDate: '1', type: 1, data: { opaque: 'keep' }, login: {} };
+const rawUnknown = { id: 'raw', revisionDate: '1', type: 1, data: { opaque: 'old response data' }, futureField: { opaque: 'keep' }, login: {} };
 await bw.saveCipher({ server: 'https://vault.example', tokens: { access: jwt, expires: Date.now() + 60e3 } }, k,
   { id: 'raw', raw: rawUnknown, key: k, password: 'old', uris: [] },
   { name: 'Name', username: 'u', password: 'new', totp: '', notes: '', uris: [] });
@@ -161,7 +248,9 @@ await assert.rejects(bw.saveCipher({ server: 'https://vault.example', tokens: { 
   e => e.messageId === 'vaultClosedDuringSave', 'a save revoked during preparation must stop before submitting the cipher');
 assert.equal(savedBody, submittedBody, 'revoking the confirmation leaves the network untouched');
 globalThis.fetch = oldFetch;
-assert.deepEqual(savedBody.data, { opaque: 'keep' }, 'unknown cipher fields survive an edit');
+assert.ok(!Object.hasOwn(savedBody, 'futureField') && !Object.hasOwn(savedBody, 'id') && !Object.hasOwn(savedBody, 'revisionDate'),
+  'cipher writes use the request model rather than echoing response fields');
+assert.ok(!Object.hasOwn(savedBody, 'data'), 'a legacy response mirror is not emitted on edit');
 assert.equal(savedBody.lastKnownRevisionDate, '1', 'edits keep the revision captured by the form for optimistic concurrency');
 await assert.rejects(bw.saveCipher({ server: 'https://vault.example', tokens: { access: jwt, expires: Date.now() + 60e3 } }, k,
   { id: 'ro', raw: { edit: false }, key: k }, { name: 'x', username: '', password: '', totp: '', notes: '', uris: [] }), /read-only/i);
@@ -193,6 +282,8 @@ assert.ok(bw.relatedOrigin(ror, 'https://www.instagram.com'), 'a label already s
 assert.ok(!bw.relatedOrigin(ror, 'https://sixth.example'), 'only 5 distinct labels count');
 assert.ok(!bw.relatedOrigin(ror, 'https://m.facebook.com'));
 assert.ok(!bw.relatedOrigin({}, 'https://www.facebook.com'));
+assert.ok(!bw.relatedOrigin({ origins: ['https://www.facebook.com/profile'] }, 'https://www.facebook.com'));
+assert.ok(!bw.relatedOrigin({ origins: ['https://www.facebook.com', 2] }, 'https://www.facebook.com'));
 assert.ok(!bw.matches({ uris: ['https://old.invalid'], d: ['example.com'] }, 'https://example.com/', null));
 // per-URI match types: 1 host, 2 starts with, 3 exact, 4 regex, 5 never
 assert.ok(bw.matches(item(['https://a.example.com'], [1]), 'https://a.example.com/x'));
@@ -494,9 +585,9 @@ async function seedBackgroundItems(id, entries) {
   await localStore.set({ [`${id}:profile`]: profile, [`${id}:ids`]: ciphers.map(c => c.id),
     ...Object.fromEntries(ciphers.map(c => [`${id}:c:${c.id}`, c])) });
   const list = (await bw.listVault({ profile, ciphers }, testVaultKey)).map(i => ({ ...i, a: id }));
-  await sessionStore.set({ [`${id}:key`]: testSessionKey, [`${id}:summary6`]: JSON.stringify(list) });
+  await sessionStore.set({ [`${id}:key`]: testSessionKey, [`${id}:summary8`]: JSON.stringify(list) });
 }
-await sessionStore.set({ 'a:key': testSessionKey, 'a:summary6': '{bad' });
+await sessionStore.set({ 'a:key': testSessionKey, 'a:summary8': '{bad' });
 await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'u', password: 'p', uris: ['https://two.example'] }]);
 const menu = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.equal(menu[0].username, 'u', 'one corrupt account must not hide another account');
@@ -509,7 +600,7 @@ assert.equal(bw.allowsFillTransport({ uris: ['https://two.example'], m: [5] }, h
 assert.equal(bw.allowsFillTransport({ uris: ['https://other.example'] }, httpForm.url,
   bw.equivalents([['two.example', 'other.example']])), false);
 await localStore.set({ accounts: [accountA, accountB, { id: 'c', label: 'C' }] });
-await sessionStore.set({ 'c:summary6': JSON.stringify([{ a: 'c', id: 'c1', name: 'C', username: 'leak', uris: ['https://two.example'] }]) });
+await sessionStore.set({ 'c:summary8': JSON.stringify([{ a: 'c', id: 'c1', name: 'C', username: 'leak', uris: ['https://two.example'] }]) });
 const noStaleList = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.ok(!noStaleList.some((i) => i.username === 'leak'), 'a list without its session key is never exposed');
 await localStore.set({
@@ -559,20 +650,20 @@ assert.deepEqual(await automatic(autoPage, 'username'), { username: 'b', passwor
   await localStore.set({ [slot]: raw });
 }
 {
-  const json = sessionStore.data.get('b:summary6'), accounts = localStore.data.get('accounts');
-  await localStore.set({ 'b:index6': await bw.encrypt(json, testVaultKey),
+  const json = sessionStore.data.get('b:summary8'), accounts = localStore.data.get('accounts');
+  await localStore.set({ 'b:index8': await bw.encrypt(json, testVaultKey),
     accounts: accounts.map(a => a.id === 'b' ? { ...a, persistKey: testSessionKey } : a) });
-  await sessionStore.remove(['b:summary6', 'b:key']);
+  await sessionStore.remove(['b:summary8', 'b:key']);
   const set = sessionStore.set.bind(sessionStore);
   let refused = 0;
   sessionStore.set = async values => {
-    if ('b:summary6' in values) { refused++; throw new Error('Session storage quota exceeded'); }
+    if ('b:summary8' in values) { refused++; throw new Error('Session storage quota exceeded'); }
     return set(values);
   };
   try {
     assert.equal((await automatic(autoPage)).password, 'p', 'a large never-lock vault restores its key and can fill without a session list');
     assert.equal(sessionStore.data.get('b:key'), testSessionKey);
-    assert.equal(sessionStore.data.has('b:summary6'), false);
+    assert.equal(sessionStore.data.has('b:summary8'), false);
     const attempts = refused;
     assert.ok(attempts > 0);
     assert.equal((await automatic(autoPage)).password, 'p');
@@ -580,7 +671,7 @@ assert.deepEqual(await automatic(autoPage, 'username'), { username: 'b', passwor
   } finally {
     sessionStore.set = set;
     await localStore.set({ accounts });
-    await sessionStore.set({ 'b:summary6': json });
+    await sessionStore.set({ 'b:summary8': json });
   }
 }
 {
@@ -865,7 +956,7 @@ const popupSource = await readSource('popup.js');
 const popupProgram = i18nSource.replace(/^export /gm, '') + '\n' + popupSource
   .replace(/^import[^\n]*\n/gm, '')
   .replace(/\nstart\(\)\.catch\([\s\S]*\);\s*$/, '\n')
-  + `\nthis.__popup = { start, move, adoptAccounts, loginView, setList, setKey, loadItem, syncAccount, deleteItem, storeCipher, sess, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
+  + `\nthis.__popup = { start, move, adoptAccounts, loginView, setList, setKey, loadItem, syncAccount, deleteItem, saveItem, storeCipher, sess, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
 
 function popupStorage(name, initial, notify) {
   const data = new Map(Object.entries(initial || {}));
@@ -973,7 +1064,7 @@ function makePopup(hash, initial = {}, options = {}) {
   };
   const context = {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
-    bw: bwHarness, cacheSavedCipher, clearLegacyLists, legacyIndexes, readVaultIndex, writeVaultList, writeVaultSummary,
+    bw: bwHarness, cacheSavedCipher, cipherPlacement, clearLegacyLists, legacyIndexes, readVaultIndex, writeVaultList, writeVaultSummary,
     encryptedLoginOptions, readLoginOptions, loginReviewFields, normalizeLoginReviewDraft,
     vaultApiSession, vaultItemIsCurrent, readVaultItem: options.readVaultItem || readVaultItem,
     fillTab: options.fillTab || (async () => false), loginsBySite,
@@ -1004,18 +1095,57 @@ let passkeyCalls = 0;
 const popupSummary = items => JSON.stringify(items.map(bw.toVaultSummary));
 const encryptPopupField = value => bw.encrypt(value, bw.unb64(popupKey));
 {
-  const id = 'network-order', rawSlot = id + ':c:row', slot = id + ':summary6';
+  const account = { ...popupAccount('edit-reply'), lastSync: Date.now() };
+  const raw = { id: 'existing', type: 1, revisionDate: 'initial', name: await encryptPopupField('Before'), login: {} };
+  const key = bw.unb64(popupKey);
+  const summary = { ...await bw.decryptLogin(raw, {}, key, 'summary'), a: account.id };
+  const slot = account.id + ':c:' + raw.id;
+  let reply;
+  const writes = [];
+  const popup = makePopup('', {
+    local: { accounts: [account], [slot]: raw, [account.id + ':ids']: [raw.id] },
+    session: { [account.id + ':key']: popupKey, [account.id + ':summary8']: JSON.stringify([summary]) },
+  }, { onRuntime: async message => {
+    if (!message.bwliteSaveLogin) return {};
+    writes.push(message.bwliteSaveLogin);
+    return reply;
+  } });
+  await popup.api.start();
+  const [open] = popup.api.getAccounts();
+  const item = await popup.api.loadItem(summary, 'edit');
+  const value = { ...item, name: 'After', review: {} };
+  reply = null;
+  const sentBeforeClose = popup.api.saveItem(open, item, value);
+  assert.equal(writes.length, 1, 'a click dispatches to the worker before the popup can close');
+  await assert.rejects(sentBeforeClose, err => err.unconfirmed);
+  assert.deepEqual(popup.local.data.get(slot), raw);
+  reply = { ok: false, savedLogin: true, error: { message: 'collection failed' } };
+  await assert.rejects(popup.api.saveItem(open, item, value), err => err.savedLogin && err.message === 'collection failed');
+  reply = { ok: true };
+  assert.equal(await popup.api.saveItem(open, item, value), true);
+  const sent = writes.at(-1);
+  assert.equal(sent.value.name, 'After');
+  assert.equal(sent.item.placement, cipherPlacement(raw));
+  assert.deepEqual(Object.keys(sent.item.raw), ['edit']);
+  assert.ok(!('key' in sent.value) && !('raw' in sent.value), 'worker receives explicit editor fields only');
+  reply = { ok: false, error: { messageId: 'loginChanged', messageArgs: [] } };
+  await assert.rejects(popup.api.saveItem(open, item, { ...item, review: {} }), /changed elsewhere/i);
+}
+{
+  const id = 'network-order', rawSlot = id + ':c:row', slot = id + ':summary8';
   const account = { ...popupAccount(id), protectedKey: 'wrapped', lastSync: Date.now(),
     tokens: { access: 'original', refresh: 'initial', expires: Date.now() + 3600e3 } };
   const raw = { id: 'row', type: 1, revisionDate: 'first', login: { password: await encryptPopupField('fixture') } };
   const row = { a: id, id: raw.id, rev: raw.revisionDate, name: 'login', username: '', uris: [] };
   let begun = Promise.withResolvers(), resume = Promise.withResolvers(), pauseNext = true;
   let downloads = 0, remote = [raw];
+  const refreshAttempts = [];
   const popup = makePopup('', { local: { accounts: [account], [rawSlot]: raw, [id + ':ids']: [raw.id],
     [id + ':profile']: { requireUriChecksums: false } }, session: { [id + ':key']: popupKey, [slot]: JSON.stringify([row]) } },
-  { bw: { api: async () => {
+  { bw: { api: async (_session, _path, _method, _body, _authorize, { refreshBefore }) => {
     const ciphers = remote;
     downloads++;
+    refreshAttempts.push(refreshBefore);
     if (pauseNext) { pauseNext = false; begun.resolve(); await resume.promise; }
     return { profile: {}, ciphers };
   }, deleteCipher: async () => { remote = []; } } });
@@ -1040,6 +1170,7 @@ const encryptPopupField = value => bw.encrypt(value, bw.unb64(popupKey));
   resume.resolve();
   await older;
   assert.equal(downloads, 4);
+  assert.deepEqual(refreshAttempts, [true, false, true, false], 'each sync requests a forced token refresh only once');
   assert.equal(popup.local.data.get(rawSlot).reprompt, 1);
   assert.equal(JSON.parse(popup.session.data.get(slot))[0].viewPassword, false);
 
@@ -1061,7 +1192,7 @@ const encryptPopupField = value => bw.encrypt(value, bw.unb64(popupKey));
   assert.equal(popup.local.data.get('accounts')[0].tokens.refresh, 'fourth', 'the active operation can rotate its own tokens again');
 }
 {
-  const id = 'cache-upgrade', rawSlot = id + ':c:record', index = id + ':index6', summary = id + ':summary6';
+  const id = 'cache-upgrade', rawSlot = id + ':c:record', index = id + ':index8', summary = id + ':summary8';
   const account = { ...popupAccount(id), protectedKey: 'old-wrapper', generatorPolicies: [], lastSync: Date.now() };
   const raw = { id: 'record', type: 1, revisionDate: 'before', login: { password: await encryptPopupField('selected') } };
   const row = { a: id, id: raw.id, rev: 'before', name: 'first', username: '', uris: [] };
@@ -1111,7 +1242,7 @@ const cipherCredential = Object.fromEntries(await Promise.all(Object.entries({ .
 const passkeyPopup = makePopup('#pk=use', {
   local: { accounts: [passkeyAccount], 'acct:c:cipher': { id: 'cipher', type: 1, login: { fido2Credentials: [cipherCredential] } } },
   session: {
-    'acct:key': popupKey, 'acct:summary6': popupSummary(passkeyItem), 'pk:use': { ...pkRequest, id: 'use-request' },
+    'acct:key': popupKey, 'acct:summary8': popupSummary(passkeyItem), 'pk:use': { ...pkRequest, id: 'use-request' },
   },
 }, { bw: { passkeyGet: async (credential, _options, _origin, verified) => {
   assert.equal(credential.keyValue, 'test-signing-material');
@@ -1137,7 +1268,7 @@ let searchFills = 0;
 const imePopup = makePopup('', {
   local: { accounts: [{ ...popupAccount('acct'), lastSync: Date.now() }],
     'acct:c:acct-item': { id: 'acct-item', type: 1, login: { password: await encryptPopupField('pass') } } },
-  session: { 'acct:key': popupKey, 'acct:summary6': popupSummary(popupList('acct', { name: '邮箱' })) },
+  session: { 'acct:key': popupKey, 'acct:summary8': popupSummary(popupList('acct', { name: '邮箱' })) },
 }, { catalog: chinese, fillTab: async (_, item) => { assert.equal(item.password, 'pass'); searchFills++; return false; } });
 await imePopup.api.start();
 const imeSearch = imePopup.context.document.getElementById('search');
@@ -1163,7 +1294,7 @@ assert.equal(JSON.stringify(expiryPk.sent.at(-1)[2]), '{"frameId":0}','no docume
 // A create excluded by a bw lite+ passkey still offers the security key; a locked second vault offers unlock.
 const excludePk = makePopup('#pk=exclude', {
   local: { accounts: [passkeyAccount, popupAccount('locked')] },
-  session: { 'acct:key': popupKey, 'acct:summary6': popupSummary(passkeyItem), 'pk:exclude': { ...pkRequest, kind: 'create',
+  session: { 'acct:key': popupKey, 'acct:summary8': popupSummary(passkeyItem), 'pk:exclude': { ...pkRequest, kind: 'create',
     options: { challenge: 'c', rp: { name: 'x' }, user: { id: 'u', name: 'u' }, pubKeyCredParams: [],
       excludeCredentials: [{ id: bw.b64u(bw.credIdBytes('b64.AAEC')), type: 'public-key' }] } } },
 });
@@ -1180,7 +1311,7 @@ const findById = (node, id) => node?.id === id ? node : (node?.children || []).r
   const key = bw.unb64(popupKey);
   a.protectedKey = await bw.encrypt(key, await bw.stretch(await bw.makeMasterKey(PASSWORD, a.email, a.kdf)));
   const index = await bw.encrypt(popupSummary(popupList(a.id, { name: 'Offline entry' })), key);
-  const popup = makePopup('', { local: { accounts: [a], [a.id + ':index6']: index } });
+  const popup = makePopup('', { local: { accounts: [a], [a.id + ':index8']: index } });
   await popup.api.start();
   const form = popup.app.children[1];
   form.children[0].children[0].value = PASSWORD;
@@ -1192,14 +1323,14 @@ const findById = (node, id) => node?.id === id ? node : (node?.children || []).r
   await remove.onclick();
   await remove.onclick();
   assert.equal((await popup.local.get('accounts')).accounts.length, 0);
-  assert.equal(popup.local.data.has(a.id + ':index6'), false, 'the owner can remove the old vault locally');
+  assert.equal(popup.local.data.has(a.id + ':index8'), false, 'the owner can remove the old vault locally');
 }
 for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now() - 60e3, false]]) {
   let syncCalls = 0;
   const fresh = [{ id: 'fresh-item', name: 'Login', username: 'fresh-user', hasPassword: true, uris: ['https://example.com'] }];
   const popup = makePopup('', {
     local: { accounts: [{ ...popupAccount('acct', 'Vault'), lastSync }] },
-    session: { 'acct:key': popupKey, 'acct:summary6': popupSummary(popupList('acct')) },
+    session: { 'acct:key': popupKey, 'acct:summary8': popupSummary(popupList('acct')) },
   }, { bw: { api: async (_, path) => (path === '/sync' && syncCalls++, { ciphers: [], profile: {}, domains: {} }), listVault: async () => fresh } });
   await popup.api.start();
   const search = findById(popup.app, 'search');
@@ -1221,7 +1352,7 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
   let calls = 0;
   const popup = makePopup('', {
     local: { accounts: [{ ...popupAccount('policy'), lastSync: Date.now() }] },
-    session: { 'policy:key': popupKey, 'policy:summary6': '[]' },
+    session: { 'policy:key': popupKey, 'policy:summary8': '[]' },
   }, { bw: { api: async () => {
     const n = ++calls;
     if (n === 1) { started(); await waitForFirst; }
@@ -1239,7 +1370,7 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
   assert.equal(calls, 1, 'a second sync cannot overwrite a newer organization policy with an old response');
   release();
   await Promise.all([first, second]);
-  const commits = writes.filter(data => data['policy:index6']);
+  const commits = writes.filter(data => data['policy:index8']);
   assert.deepEqual(commits.map(data => data.accounts[0].generatorPolicies[0].data.minLength), [20, 40],
     'each accepted index and the corresponding policy are in one storage write');
 }
@@ -1274,7 +1405,7 @@ const writes = [];
 const offerId = 'protected-review';
 const protectPopup = ({ derive = bw.makeMasterKey, offerStamp = protectedItem.uriStamp } = {}) => makePopup('', {
   local: { accounts: [protectedAccount], 'protected:profile': protectedProfile, [`protected:c:${protectedItem.id}`]: protectedRaw },
-  session: { 'protected:key': popupKey, 'protected:summary6': popupSummary([protectedItem]), saveQueue: [offerId],
+  session: { 'protected:key': popupKey, 'protected:summary8': popupSummary([protectedItem]), saveQueue: [offerId],
     ['save:' + offerId]: { ...saveBase, accountIds: [protectedAccount.id], kind: 'update',
       id: protectedItem.id, a: protectedAccount.id, rev: '1', uriStamp: offerStamp } },
 }, { bw: { makeMasterKey: derive }, onRuntime: async ({ bwliteCommitPending: request }) => {
@@ -1326,7 +1457,7 @@ for (const [kind, preference, reprompt] of [['get', 'required', false], ['get', 
   let failFirst = kind === 'get' && preference === 'required';
   const newPrompt = () => makePopup('#pk=verified', {
     local: { accounts: [passkeyAccount], 'acct:c:cipher': raw },
-    session: { 'acct:key': popupKey, 'acct:summary6': popupSummary([row]), 'pk:verified': request },
+    session: { 'acct:key': popupKey, 'acct:summary8': popupSummary([row]), 'pk:verified': request },
   }, { bw: {
     unlock: async value => value === 'correct' ? new Uint8Array(64) : null,
     passkeyGet: async (_p, _o, _origin, verified) => {
@@ -1419,7 +1550,7 @@ const listenerSave = makePopup('', {
   local: { accounts: [{ ...popupAccount('save'), lastSync: Date.now() }] },
   session: { saveQueue: ['listener', 'next'], 'save:listener': { ...saveBase, accountIds: ['save'], at: Date.now() - 3600e3 },
     'save:next': { ...saveBase, name: 'Second sign-in', accountIds: ['save'] }, 'save:key': popupKey,
-    'save:summary6': popupSummary(popupList('save')) },
+    'save:summary8': popupSummary(popupList('save')) },
 }, { tabs: [{ id: 99, url: 'https://after-redirect.example/other' }] });
 await listenerSave.api.start();
 await listenerSave.session.set({ 'unrelated:key': 'still-open' });
@@ -1458,7 +1589,7 @@ const acceptedDraft = { name: 'Reviewed', username: 'user', password: 'new', url
 const readyOffer = { ...saveBase, accountIds: ['save'], draft: acceptedDraft };
 const acceptedOffer = { ...readyOffer, commit: { accountId: 'save' } };
 const waitingSave = makePopup('', { local: { accounts: [{ ...popupAccount('save'), lastSync: Date.now() }] },
-  session: { saveQueue: ['submitted'], 'save:submitted': acceptedOffer, 'save:key': popupKey, 'save:summary6': '[]' } },
+  session: { saveQueue: ['submitted'], 'save:submitted': acceptedOffer, 'save:key': popupKey, 'save:summary8': '[]' } },
 { onRuntime: async () => ({ ok: true }) });
 await openReview(waitingSave, 'submitted');
 assert.ok(!findById(waitingSave.app, 'pending-login') && textOf(waitingSave.app).includes(english.pendingSaveUnconfirmed.message));
@@ -1537,7 +1668,7 @@ const buttonsOf = (node, text) => [...(node?.tagName === 'BUTTON' && node.textCo
 const rpItems = [{ ...popupList('rp')[0], id: 'r', username: 'ruser', reprompt: true }, { ...popupList('rp')[0], id: 'v', username: 'vuser', viewPassword: false }];
 const rpPopup = makePopup('', { local: { accounts: [{ ...popupAccount('rp'), lastSync: Date.now() }],
   'rp:c:r': { type: 1, id: 'r', reprompt: 1, login: { password: await encryptPopupField('pass') } } },
-  session: { 'rp:key': popupKey, 'rp:summary6': popupSummary(rpItems) } },
+  session: { 'rp:key': popupKey, 'rp:summary8': popupSummary(rpItems) } },
   { bw: { unlock: async (pw) => new Uint8Array(64).fill(pw === 'right' ? 0 : 1) } });
 await rpPopup.api.start();
 const copied = [];
@@ -1561,7 +1692,7 @@ let startedRead, finishRead;
 const readingPassword = new Promise(resolve => { startedRead = resolve; });
 const racePopup = makePopup('', {
   local: { accounts: [{ ...popupAccount('race'), lastSync: Date.now() }] },
-  session: { 'race:key': popupKey, 'race:summary6': popupSummary(popupList('race')) },
+  session: { 'race:key': popupKey, 'race:summary8': popupSummary(popupList('race')) },
 }, { readVaultItem: async (_local, _summary, _key, purpose) => {
   assert.equal(purpose, 'password');
   startedRead();
@@ -1607,6 +1738,7 @@ assert.equal(inpageSource.includes('attachShadow({ mode: \'closed\' })'), true, 
 assert.match(inpageSource, /addEventListener\('click', async \(e\) => \{[^}]*elementFromPoint/, 'a menu click fills only when it hit the visible menu');
 
 await import('./test-capture.mjs');
+await import('./test-cipher-blob.mjs');
 await import('./test-pending-saves.mjs');
 await import('./test-generator.mjs');
 await import('./test-send.mjs');
@@ -1737,6 +1869,9 @@ const reg2 = await register(email2, { kdf: 1, kdfIterations: 3, kdfMemory: 64, k
 assert.deepEqual((await bw.login(SERVER, email2, PASSWORD, deviceId)).userKey, reg2.userKey);
 console.log('argon2id login ok');
 if (process.argv.includes('--browser')) {
+  // Official clients also store Steam authenticator URIs. A client that cannot
+  // generate these codes must still allow edits to the rest of the login.
+  await bw.saveCipher(s, r.userKey, synced, { ...synced, totp: 'steam://JBSWY3DPEHPK3PXP' });
   const { browserChecks } = await import('./test-browser.mjs');
   await browserChecks({ server: SERVER, email, secondEmail: email2, masterPassword: PASSWORD,
     requireReprompt: item => bw.api(s, `/ciphers/${item.id}`, 'PUT', { ...item.raw, reprompt: 1, encryptedFor: me }),

@@ -7,24 +7,24 @@ const issue = messageId => Object.assign(new Error(messageId), { messageId, mess
 // without reading their contents; encrypted ciphers remain available offline.
 export async function clearLegacyLists(session, accountIds, local) {
   const keys = session.getKeys ? await session.getKeys()
-    : accountIds ? accountIds.flatMap(id => [id + ':list', id + ':summary']) : Object.keys(await session.get(null));
-  const legacy = keys.filter(key => key.endsWith(':list') || key.endsWith(':summary'));
+    : accountIds ? accountIds.flatMap(id => [id + ':list', id + ':summary', id + ':summary6', id + ':summary7']) : Object.keys(await session.get(null));
+  const legacy = keys.filter(key => /:(list|summary|summary6|summary7)$/.test(key));
   if (local && accountIds) {
     // An interrupted upgrade can leave both generations on disk even with a
     // usable session cache. Force one authenticated disk read to finish it.
     const live = new Set(keys);
-    const ids = accountIds.filter(id => !session.getKeys || live.has(id + ':summary6'));
+    const ids = accountIds.filter(id => !session.getKeys || live.has(id + ':summary8'));
     if (ids.length) {
       const old = ids.flatMap(legacyIndexes);
       const present = local.getKeys ? new Set(await local.getKeys()) : new Set(Object.keys(await local.get(old)));
-      for (const id of ids) if (legacyIndexes(id).some(slot => present.has(slot))) legacy.push(id + ':summary6');
+      for (const id of ids) if (legacyIndexes(id).some(slot => present.has(slot))) legacy.push(id + ':summary8');
     }
   }
   if (legacy.length) await session.remove(legacy);
 }
 
 export function legacyIndexes(id) {
-  return [':index', ':index2', ':index3', ':index4', ':index5'].map(suffix => id + suffix);
+  return [':index', ':index2', ':index3', ':index4', ':index5', ':index6', ':index7'].map(suffix => id + suffix);
 }
 
 function cachedProfile(profile) {
@@ -37,7 +37,7 @@ function cachedProfile(profile) {
 // The encrypted disk index remains authoritative if a large unlocked vault
 // exceeds the browser's session-storage quota. Drop a stale smaller snapshot.
 export async function writeVaultSummary(session, id, json) {
-  const slot = id + ':summary6';
+  const slot = id + ':summary8';
   try {
     await session.set({ [slot]: json });
     return true;
@@ -55,16 +55,16 @@ export async function writeVaultList(local, session, id, key, items, changes, ob
   if (!bw.isVaultList(items)) throw issue('invalidVaultCache');
   const list = JSON.stringify(items);
   const index = await bw.encrypt(list, key);
-  await session.remove(id + ':summary6');
+  await session.remove(id + ':summary8');
   await local.set({ ...changes, ...Object.fromEntries(obsolete.map(slot => [slot, null])),
-    [id + ':index6']: index, [id + ':generation']: crypto.randomUUID() });
+    [id + ':index8']: index, [id + ':generation']: crypto.randomUUID() });
   await local.remove([...legacyIndexes(id), ...obsolete]);
   await writeVaultSummary(session, id, list);
 }
 
 const collator = new Intl.Collator();
 export async function cacheSavedCipher(local, session, id, key, raw) {
-  const p = id + ':', slot = p + 'summary6';
+  const p = id + ':', slot = p + 'summary8';
   const stored = await local.get([p + 'ids', p + 'profile']);
   const ids = Array.isArray(stored[p + 'ids']) ? stored[p + 'ids'] : [];
   const [summary] = await bw.listVault({ profile: cachedProfile(stored[p + 'profile']), ciphers: [raw] }, key);
@@ -86,8 +86,8 @@ export async function cacheSavedCipher(local, session, id, key, raw) {
 export async function removeInaccessibleCipher(local, session, id, cipherId) {
   const p = id + ':', slot = p + 'c:' + cipherId;
   const ids = (await local.get(p + 'ids'))[p + 'ids'];
-  await session.remove(p + 'summary6');
-  await local.set({ [p + 'index6']: null, [p + 'generation']: crypto.randomUUID(), [slot]: null,
+  await session.remove(p + 'summary8');
+  await local.set({ [p + 'index8']: null, [p + 'generation']: crypto.randomUUID(), [slot]: null,
     ...(Array.isArray(ids) && { [p + 'ids']: ids.filter(value => value !== cipherId) }) });
   await local.remove([slot, ...legacyIndexes(id)]);
 }
@@ -95,7 +95,7 @@ export async function removeInaccessibleCipher(local, session, id, cipherId) {
 // Called under the account's storage lock. Migrate or rebuild from local data
 // so upgrading an offline vault does not require a sync or another sign-in.
 export async function readVaultIndex(local, id, key) {
-  const index = id + ':index6', obsolete = legacyIndexes(id);
+  const index = id + ':index8', obsolete = legacyIndexes(id);
   async function read(slot) {
     const value = (await local.get(slot))[slot];
     if (!value) return null;
@@ -121,7 +121,7 @@ export async function readVaultIndex(local, id, key) {
   if (!Array.isArray(ids)) {
     // Old rows never verified URI checksums. Only use them to locate encrypted
     // source records when the legacy ID directory itself is unavailable.
-    const legacy = await read(id + ':index5') ?? await read(id + ':index4');
+    const legacy = await read(id + ':index7') ?? await read(id + ':index6') ?? await read(id + ':index5') ?? await read(id + ':index4');
     if (!legacy?.every(i => typeof i?.id === 'string')) return null;
     ids = legacy.map(i => i.id);
   }
@@ -160,7 +160,10 @@ async function selectedCipher(local, summary) {
 }
 
 export async function vaultItemIsCurrent(local, summary, automatic = false) {
-  try { const { raw } = await selectedCipher(local, summary); return !automatic || raw.login?.autofillOnPageLoad !== false; }
+  try {
+    const { raw } = await selectedCipher(local, summary);
+    return !automatic || (!summary.autofillDisabled && raw.login?.autofillOnPageLoad !== false);
+  }
   catch { return false; }
 }
 

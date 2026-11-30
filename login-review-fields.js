@@ -35,7 +35,8 @@ export function normalizeLoginReviewDraft(values, item, capturedUrl) {
 
 // The captured form and the vault item have different lifetimes. Return only
 // changed vault fields so an unrelated edit never copies a saved secret to a draft.
-export function loginReviewFields({ h, field: wrapField, t, item, values, capturedUrl, options, remember }) {
+export function loginReviewFields({ h, field: wrapField, t, item, values, capturedUrl, options,
+  remember = () => {}, manual = false, showAutofill = false }) {
   const field = (label, control) => {
     control.ariaLabel = label;
     return wrapField(label, control);
@@ -67,9 +68,9 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
         };
         return h('div', { className: 'review-row' }, row.node,
           h('div', { className: 'review-row-actions' },
-            rows.length > 1 && action(t('rvUp'), () => move(-1), { disabled: i === 0 }),
-            rows.length > 1 && action(t('rvDown'), () => move(1), { disabled: i === rows.length - 1 }),
-            rows.length > minimum && action(t('rvRemove'), () => {
+            !row.locked && rows.length > 1 && action(t('rvUp'), () => move(-1), { disabled: i === 0 }),
+            !row.locked && rows.length > 1 && action(t('rvDown'), () => move(1), { disabled: i === rows.length - 1 }),
+            !row.locked && rows.length > minimum && action(t('rvRemove'), () => {
               rows.splice(i, 1); draw(rows[i] || rows[i - 1]); remember();
             })));
       }));
@@ -92,12 +93,18 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   const blankUri = () => ({ uri: '', match: null, sourceIndex: null });
   const websites = repeat(t('loginWebsite'), t('rvAddWebsite'), startingUris.length ? startingUris : [blankUri()], data => {
     const uri = input('', data.uri);
+    const match = manual && select('', [['', t('matchDefault')], ...['matchDomain', 'matchHost', 'matchStartsWith',
+      'matchExact', 'matchRegex', 'matchNever'].map((label, i) => [i, t(label)])], data.match);
     return { first: uri, index: i => { uri.id = i === 0 ? 'save-url' : 'save-url-' + (i + 1); },
-      node: field(t('loginWebsite'), uri),
-      read: () => ({ uri: uri.value, match: data.match ?? null, sourceIndex: data.sourceIndex ?? null }) };
+      node: h('div', { className: 'review-fields' }, field(t('loginWebsite'), uri), match && field(t('uriMatchDetection'), match)),
+      read: () => ({ uri: uri.value, match: match ? (match.value === '' ? null : Number(match.value)) : data.match ?? null,
+        sourceIndex: data.sourceIndex ?? null }) };
   }, blankUri, 1);
 
+  const hidden = item?.viewPassword === false;
   const totp = input('save-totp', saved('totp', ''), 'password');
+  totp.disabled = hidden;
+  totp.placeholder = t(hidden ? 'orgHidden' : 'totpPlaceholder');
   const showTotp = action(t('show'), () => {
     totp.type = totp.type === 'password' ? 'text' : 'password';
     showTotp.textContent = t(totp.type === 'password' ? 'show' : 'hidePassword');
@@ -106,11 +113,18 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   const favorite = check('save-favorite', saved('favorite', false));
   const reprompt = check('save-reprompt', saved('reprompt', false));
   const removePasskey = check('save-remove-passkey', values.removePasskey);
+  const autofill = manual && showAutofill && select('save-autofill', [['', t('matchDefault')],
+    ['true', t('autofillYes')], ['false', t('autofillNo')]], item?.autofillOnPageLoad);
   const fieldTypes = ['rvText', 'rvHidden', 'rvBoolean', 'rvLinked'].map((key, i) => [i, t(key)]);
   const freshField = () => ({ name: '', type: 0, value: '', linkedId: null });
   const fields = repeat(t('rvCustom'), t('rvAddField'), saved('fields', []), data => {
     const name = input('', data.name);
-    const type = select('', fieldTypes, data.type ?? 0);
+    if (hidden && data.type === 1) {
+      name.readOnly = true;
+      return { first: name, locked: true, node: h('div', { className: 'review-fields' },
+        field(t('rvFieldName'), name), h('p', { className: 'muted' }, t('orgHidden'))), read: () => data };
+    }
+    const type = select('', hidden ? fieldTypes.filter(([id]) => id !== 1) : fieldTypes, data.type ?? 0);
     const value = input('', data.value);
     const checkbox = check('', data.value === 'true');
     const link = select('', [[100, t('username')], [101, t('password')]], data.linkedId ?? 100);
@@ -141,7 +155,8 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   const transferLabel = checkedField(t('rvConfirmTransfer'), confirmTransfer);
   function drawPlacement(selected) {
     const existingOwner = item?.organizationId;
-    const available = destinations.organizations.filter(org => existingOwner ? org.id === existingOwner : item?.canShare !== false);
+    const available = destinations.organizations.filter(org => existingOwner ? org.id === existingOwner :
+      item?.canShare !== false && item?.raw?.permissions?.share !== false);
     const choices = available.map(org => [org.id, org.name]);
     if (!existingOwner && destinations.allowPersonal) choices.unshift(['', t('rvPersonal')]);
     if (existingOwner && !choices.length) choices.push([existingOwner, t('rvOrganization')]);
@@ -161,7 +176,7 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
       const visible = collections.filter(c => selectedIds.includes(c.id) || (!c.readOnly && !(sharedOnly && c.type === 1)));
       selectedCollections = visible.map(c => {
         const el = check('', selectedIds.includes(c.id));
-        el.disabled = c.readOnly;
+        el.disabled = c.readOnly || hidden;
         return { id: c.id, el, label: checkedField(c.name, el) };
       });
       // A cached item may reference a collection absent from this user's sync.
@@ -179,14 +194,18 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   }
   drawPlacement({ organizationId: saved('organizationId', undefined), folderId: saved('folderId', null), collectionIds: saved('collectionIds', []) });
   const initialCustom = item?.fields || [];
+  // A legacy boolean or empty field may have a different wire representation.
+  // Only replace the custom fields if the user actually changes the controls.
+  const initialControls = fields.read();
   return {
     websites: websites.node,
     sections: [
-      section(t('rvDetails'), h('div', { className: 'inline' }, field(t('totpLabel'), totp), showTotp),
+      section(t('rvDetails'), h('div', { className: 'inline' }, field(t('totpLabel'), totp), !hidden && showTotp),
         field(t('notes'), notes), checkedField(t('rvFavorite'), favorite), checkedField(t('rvReprompt'), reprompt),
+        autofill && field(t('loginPageAutofill'), autofill),
         item?.passkeyCreatedAt && field(t('rvPasskeyCreated'), h('input', { readOnly: true,
           value: new Date(item.passkeyCreatedAt).toLocaleString(document.documentElement.lang || undefined) })),
-        item?.hasPasskey && checkedField(t('rvRemovePasskey'), removePasskey)),
+        item?.hasPasskey && !hidden && checkedField(t('rvRemovePasskey'), removePasskey)),
       section(t('rvFiling'), placement),
       section(t('rvCustom'), fields.node),
     ],
@@ -197,12 +216,14 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
         if (JSON.stringify(value) !== JSON.stringify(original)) result[key] = value;
       }
       changed('uris', websites.read(), originalUris);
-      changed('fields', fields.read(), initialCustom.map(f => ({ name: f.name, type: f.type, value: f.value, linkedId: f.linkedId ?? null })));
+      changed('fields', fields.read(), manual ? initialControls :
+        initialCustom.map(f => ({ name: f.name, type: f.type, value: f.value, linkedId: f.linkedId ?? null })));
       changed('favorite', favorite.checked, !!item?.favorite);
       changed('reprompt', reprompt.checked, !!item?.reprompt);
       changed('totp', totp.value, item?.totp || '');
       changed('notes', notes.value, item?.notes || '');
       changed('removePasskey', removePasskey.checked, false);
+      if (autofill) changed('autofillOnPageLoad', autofill.value === '' ? null : autofill.value === 'true', item?.autofillOnPageLoad ?? null);
       changed('folderId', folder.value || null, item?.folderId ?? null);
       changed('organizationId', owner.value || null, item?.organizationId ?? null);
       changed('collectionIds', selectedCollections.filter(c => c.el.checked).map(c => c.id).sort(), [...(item?.collectionIds || [])].sort());

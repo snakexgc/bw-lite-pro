@@ -12,7 +12,7 @@ async function cacheChecks(raw, full, summary, profile, key) {
     remove: async keys => [keys].flat().forEach(k => stored.delete(k)),
     getKeys: async () => [...stored.keys()],
   };
-  const disk = 'account:index6', old = 'account:index4';
+  const disk = 'account:index8', old = 'account:index4';
   const expected = JSON.parse(JSON.stringify([{ ...summary, a: 'account' }]));
   async function checkDiskIndex() {
     const recovered = await readVaultIndex(local, 'account', key);
@@ -24,9 +24,9 @@ async function cacheChecks(raw, full, summary, profile, key) {
   await checkDiskIndex(); // Build without a server from source ciphers.
   stored.set(old, await bw.encrypt('[]', key));
   stored.set('account:index5', await bw.encrypt('[]', key));
-  stored.set('account:summary6', JSON.stringify(expected));
+  stored.set('account:summary8', JSON.stringify(expected));
   await clearLegacyLists(local, ['account'], local);
-  assert.equal(stored.has('account:summary6'), false, 'a warm session cannot bypass finishing an interrupted index migration');
+  assert.equal(stored.has('account:summary8'), false, 'a warm session cannot bypass finishing an interrupted index migration');
   await checkDiskIndex();
   assert.ok(!stored.has(old) && !stored.has('account:index5'), 'restart finishes clearing both obsolete indexes');
   stored.set(disk, await bw.encrypt(JSON.stringify([{ ...expected[0], password: 'must not survive' }]), key));
@@ -58,7 +58,7 @@ async function cacheChecks(raw, full, summary, profile, key) {
   } finally { warning.mock.restore(); }
   assert.equal(stored.get(disk), savedIndex, 'an unreadable encrypted vault must not be replaced by an empty list');
 
-  const slot = 'account:summary6';
+  const slot = 'account:summary8';
   stored.set(slot, 'stale');
   const failing = error => ({ ...local, set: async () => { throw error; } });
   assert.equal(await writeVaultSummary(failing(new Error('QUOTA_BYTES quota exceeded')), 'account', 'large'), false);
@@ -91,6 +91,43 @@ export async function vaultSummaryChecks() {
   };
   const profile = { privateKey: 'unrelated-invalid-private-key', organizations: [{ id: 'unused', key: 'invalid' }] };
   const sync = { profile, ciphers: [raw] };
+  const edit = await bw.decryptLogin(raw, profile, key, 'review');
+  assert.equal(edit.fields[0].value, '');
+  assert.equal(edit.password, undefined);
+  const testSession = { server: 'https://vault.example.test', tokens: { access: 'test.' + btoa('{"sub":"test"}') + '.test' } };
+  const fetch = mock.method(globalThis, 'fetch', async (_url, options) => new Response(options.body));
+  try {
+    for (const review of [{ fields: [] }, { removePasskey: true }]) {
+      await assert.rejects(bw.saveCipher(testSession, key, edit, { ...edit, review }),
+        error => error.messageId === 'readOnlyLogin', 'a restricted edit cannot discard a concealed field or passkey');
+    }
+    const blob = { type: 1, id: 'sealed', revisionDate: '1', data: '{"format_version":99,"data":"sealed fixture"}' };
+    for (const purpose of ['edit', 'review']) {
+      await assert.rejects(bw.decryptLogin(blob, {}, key, purpose), error => error.messageId === 'unsupportedLoginFormat',
+        'an unsupported blob version must not open as an empty editable login');
+    }
+    await assert.rejects(bw.saveCipher(testSession, key, { raw: blob, id: blob.id, uris: [] }, { name: 'Edited', uris: [] }),
+      error => error.messageId === 'unsupportedLoginFormat', 'structured fields cannot update a sealed payload');
+    assert.equal(fetch.mock.callCount(), 0);
+    const saved = await bw.saveCipher(testSession, key, edit, { ...edit, name: 'Renamed' });
+    assert.deepEqual(saved.fields, raw.fields);
+    assert.deepEqual(saved.login.fido2Credentials, raw.login.fido2Credentials);
+    assert.equal(saved.login.password, raw.login.password);
+    assert.equal(saved.login.totp, raw.login.totp);
+    const teamField = { type: 0, name: 'Team', value: 'Support', linkedId: null };
+    const savedFields = await bw.saveCipher(testSession, key, edit, { ...edit, review: { fields: [teamField, ...edit.fields] } });
+    assert.deepEqual(savedFields.fields[1], raw.fields[0], 'editing a visible field retains the original hidden field ciphertext');
+    const reopened = await bw.decryptLogin(savedFields, profile, key, 'review');
+    assert.deepEqual(reopened.fields[0], teamField);
+    for (const fields of [[{ ...edit.fields[0], name: 'Changed' }], [{ ...edit.fields[0], value: 'Changed' }], [...edit.fields, ...edit.fields]]) {
+      await assert.rejects(bw.saveCipher(testSession, key, edit, { ...edit, review: { fields } }), { messageId: 'readOnlyLogin' });
+    }
+    const visible = await bw.decryptLogin({ ...raw, fields: [] }, profile, key, 'review');
+    const changed = await bw.saveCipher(testSession, key, visible, { ...visible, review: {
+      fields: [{ type: 0, name: 'Project', value: 'Public' }],
+    } });
+    assert.equal((await bw.decryptLogin(changed, profile, key, 'review')).fields[0].value, 'Public');
+  } finally { fetch.mock.restore(); }
   const [summary] = await bw.listVault(sync, key);
   const persisted = structuredClone(raw);
   persisted.login.uris = raw.login.uris.map(({ match, uriChecksum, uri }) => ({ match, uriChecksum, uri }));
@@ -112,7 +149,7 @@ export async function vaultSummaryChecks() {
     assert.deepEqual((await readVaultIndex(local, 'u', cipherKey))[0].uris, [url],
       'pre-upgrade persisted profiles do not establish that unchecked keyless URLs are safe');
     data['u:profile'] = { requireUriChecksums: false };
-    delete data['u:index6'];
+    delete data['u:index8'];
     assert.deepEqual((await readVaultIndex(local, 'u', cipherKey))[0].uris, ['https://unverified.test', url],
       'confirmed Crypto V1 accounts can use old keyless URLs after sync');
   }

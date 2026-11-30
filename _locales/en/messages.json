@@ -928,6 +928,12 @@
   "preloginFailed": {
     "message": "Could not reach the server (prelogin failed)"
   },
+  "invalidPreloginKdf": {
+    "message": "The server returned weaker key derivation settings than Bitwarden allows."
+  },
+  "vaultKeyChanged": {
+    "message": "The vault encryption key changed. Sign in again to sync it."
+  },
   "unsupportedTwoFactor": {
     "message": "Use an authenticator app or email for two-step login"
   },
@@ -1083,6 +1089,64 @@
   },
   "rvUnlockDetails": {
     "message": "Unlock additional fields"
+  },
+  "uriMatchDetection": {
+    "message": "URI match detection"
+  },
+  "matchDefault": {
+    "message": "Default"
+  },
+  "matchDomain": {
+    "message": "Base domain"
+  },
+  "matchHost": {
+    "message": "Host"
+  },
+  "matchStartsWith": {
+    "message": "Starts with"
+  },
+  "matchExact": {
+    "message": "Exact"
+  },
+  "matchRegex": {
+    "message": "Regular expression"
+  },
+  "matchNever": {
+    "message": "Never"
+  },
+  "loginPageAutofill": {
+    "message": "Autofill on page load"
+  },
+  "autofillYes": {
+    "message": "Enabled"
+  },
+  "autofillNo": {
+    "message": "Disabled"
+  },
+  "unsupportedLoginFormat": {
+    "message": "This login uses an unsupported encryption version."
+  },
+  "invalidLoginBlob": {
+    "message": "Could not verify or decrypt this encrypted login."
+  },
+  "loginCollectionsIncomplete": {
+    "message": "Login details saved. Sync the vault and check the collection assignment. $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "loginSavedCacheError": {
+    "message": "Login saved on the server. Sync the vault to refresh the local copy. $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "loginSaveUnconfirmed": {
+    "message": "The server did not confirm the saved login. Sync and check the item before saving again."
   },
   "invalidLoginLocation": {
     "message": "The folder, owner or collections have changed. Sync the vault and select them again."

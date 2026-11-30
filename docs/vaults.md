@@ -16,9 +16,11 @@ To add another account, open **Manage vaults** at the bottom of **Vault** and ch
 
 **Autofill suggestions** lists matches for the current page. **All items** lists logins from every unlocked vault. Search by name, username or saved website. Each card shows the entry name when present, followed by its websites and usernames. Click the arrow beside a website to open it in a new tab.
 
-Use **new** to add a login or **edit** beside a username to update it. The popup lists login items only. If a login contains a TOTP secret, its current code and remaining time appear beside the account. Click the code to copy it. You can add a secret or an `otpauth://` URI in the editor.
+Use **new** to add a login or **edit** beside a username to update it. The popup lists login items only. The editor includes website match rules, favorite and master-password re-prompt settings, passkey details, folders and collections, and custom fields. When automatic filling is enabled, you can set a page-load preference for each login. If a login contains a TOTP secret, its current code and remaining time appear beside the account. Click the code to copy it. You can add a secret or an `otpauth://` URI in the editor.
 
 Opening or unlocking the popup refreshes unlocked vaults last synced more than five minutes ago. Click **sync** or press **Ctrl+S** (**Cmd+S** on macOS) in the vault view to fetch changes immediately.
+
+Both Bitwarden's field-level encryption and Cipher Blob v1 work for existing login items. An edited blob login is saved in the same format.
 
 When an organization hides passwords, the editor keeps the password and TOTP secret hidden and preserves both when you edit other fields. After upgrading an older offline cache, you can search and manually select entries immediately. For saved addresses without a URI checksum, matching resumes only if a sync confirms the account supports those legacy addresses.
 

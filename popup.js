@@ -1,5 +1,5 @@
 import * as bw from './bw.js';
-import { cacheSavedCipher, clearLegacyLists, legacyIndexes, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultList, writeVaultSummary } from './vault-cache.js';
+import { cacheSavedCipher, cipherPlacement, clearLegacyLists, legacyIndexes, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultList, writeVaultSummary } from './vault-cache.js';
 import { fillTab, findFillSites, loginsBySite, prepareManualFill, fillManualSelection } from './autofill.js';
 import { withStateLock, mutateAccounts, readAccountsWithoutLegacyTrust, vaultApiSession } from './coord.js';
 import { removePendingSave } from './pending-saves.js';
@@ -14,7 +14,7 @@ const collator = new Intl.Collator();
 
 // accounts: ordered list (the order is the autofill priority) of
 //   { id, server, email, label, kdf, protectedKey, tokens, lastSync, persistKey? }
-// Per account in local storage: `${id}:index6` (encrypted search metadata), `${id}:ids`,
+// Per account in local storage: `${id}:index8` (encrypted search metadata), `${id}:ids`,
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Session storage holds the unlock key and searchable summaries. Read secrets from the selected cipher.
 let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '';
@@ -40,12 +40,7 @@ const field = (label, el) => h('label', {}, label, el);
 const brand = () => h('span', { className: 'brand' }, 'bw lite+');
 const title = (text) => h('h1', {}, text, themeButton());
 const newId = () => crypto.randomUUID().slice(0, 8);
-const keyBytes = (encoded) => {
-  try {
-    const key = typeof encoded === 'string' ? bw.unb64(encoded) : null;
-    return key?.length === 64 ? key : null;
-  } catch { return null; }
-};
+const keyBytes = bw.vaultKeyBytes;
 function dropAccountKey(id) {
   if (keys[id]) bw.clearKey(keys[id]);
   delete keys[id];
@@ -84,7 +79,7 @@ const rank = (id) => accounts.findIndex((a) => a.id === id);
 const updateAccounts = (mutate) => mutateAccounts(local, async (current) => normalizedAccounts(await mutate(normalizedAccounts(current))))
   .then((next) => adoptAccounts(next));
 const update = (a, patch) => updateAccounts((list) => list.map((x) => x.id === a.id ? { ...x, ...patch } : x));
-const sess = a => vaultApiSession(a, updateAccounts, adoptAccounts);
+const sess = a => vaultApiSession(a, local, updateAccounts, adoptAccounts);
 const accountTask = (a, fn) => withStateLock(async () => {
   const latest = normalizedAccounts((await local.get('accounts')).accounts);
   if (!latest.some((x) => x.id === a.id)) return;
@@ -228,13 +223,13 @@ async function setKey(a, key, fields, expectedWrapper = a.protectedKey) {
       return copy;
     });
     const oldSession = await session.get(`${a.id}:key`);
-    if (oldSession[`${a.id}:key`] !== k || upgraded) await session.remove([`${a.id}:key`, `${a.id}:summary6`, `${a.id}:summary`, `${a.id}:list`]);
+    if (oldSession[`${a.id}:key`] !== k || upgraded) await session.remove([`${a.id}:key`, `${a.id}:summary8`, `${a.id}:summary`, `${a.id}:list`]);
     if (keys[a.id] && keys[a.id] !== key) dropAccountKey(a.id);
     const changes = { accounts: next };
     if (upgraded) {
       const slot = a.id + ':profile';
       const stored = (await local.get(slot))[slot];
-      changes[a.id + ':index6'] = null;
+      changes[a.id + ':index8'] = null;
       if (stored) changes[slot] = { ...stored, requireUriChecksums: true };
       delete lists[a.id];
     }
@@ -282,27 +277,46 @@ const failures = (todo, res) =>
 
 // Sync button / Ctrl+S, refreshStale() on open, and an account with no local data yet. Unchanged items aren't decrypted again.
 // The download runs outside the state lock so background.js (autofill, badge) isn't blocked while it waits on the network.
-const syncAccount = a => withStateLock(async () => {
+const syncAccount = (a, { force = true, skipTokenRefresh = false } = {}) => withStateLock(async () => {
   if (acct(a.id) !== a || !keys[a.id]) return;
   const key = keys[a.id], protectedKey = a.protectedKey, server = a.server, slot = a.id + ':generation';
+  let refreshBefore = !skipTokenRefresh;
   // A save or deletion may commit during the download. Retry from that complete
   // generation rather than publishing the older response over the mutation.
   for (let attempt = 0; attempt < 2; attempt++) {
     const generation = (await local.get(slot))[slot];
     if (keys[a.id] !== key || a.protectedKey !== protectedKey || a.server !== server) return;
-    const session = sess(a), sync = await bw.api(session, '/sync');
+    const session = sess(a), started = Date.now();
+    let unchanged = false;
+    if (!force && a.lastSync > 0 && a.lastSync <= started && Array.isArray((await local.get(a.id + ':ids'))[a.id + ':ids'])) {
+      const revision = await bw.api(session, '/accounts/revision-date').catch(error => {
+        if (error.messageId === 'apiFailed' && [404, 405].includes(error.messageArgs?.[2])) return null;
+        throw error;
+      });
+      if (Number.isFinite(revision) && revision < 0) throw new Error(t('sessionExpired'));
+      unchanged = Number.isFinite(revision) && revision <= a.lastSync;
+    }
+    const sync = unchanged ? null : await bw.api(session, '/sync', 'GET', undefined, undefined, { refreshBefore });
+    if (!unchanged) refreshBefore = false;
+    if (sync) await bw.checkSyncKey(sync, key);
     const conflicted = await accountTask(a, async () => {
       if (keys[a.id] !== key || a.protectedKey !== protectedKey || a.server !== server) return false;
       if (a.tokens?.access !== session.tokens?.access || a.tokens?.refresh !== session.tokens?.refresh
         || (await local.get(slot))[slot] !== generation) return true;
-      await syncAccountNow(a, sync);
+      if (sync) await syncAccountNow(a, sync, started);
+      else {
+        const next = normalizedAccounts((await local.get('accounts')).accounts)
+          .map(row => row.id === a.id ? { ...row, lastSync: started } : row);
+        await local.set({ accounts: next });
+        adoptAccounts(next);
+      }
       return false;
     });
     if (!conflicted) return;
   }
   throw new Error(t('loginChanged'));
 }, 'bwlite:sync:' + a.id);
-async function syncAccountNow(a, sync) {
+async function syncAccountNow(a, sync, started) {
   const p = `${a.id}:`;
   if (acct(a.id) !== a || !keys[a.id]) return;
   const prev = new Map((Array.isArray(lists[a.id]) ? lists[a.id] : []).map((i) => [i.id, i]));
@@ -322,7 +336,7 @@ async function syncAccountNow(a, sync) {
   const loginOptions = await encryptedLoginOptions(sync, keys[a.id]);
   const generatorPolicies = Array.isArray(policies) ? policies.filter(p => p?.type === 2 && p.enabled === true) : null;
   const next = normalizedAccounts((await local.get('accounts')).accounts)
-    .map(row => row.id === a.id ? { ...row, lastSync: Date.now(), generatorPolicies, requireUriChecksums: profile.requireUriChecksums } : row);
+    .map(row => row.id === a.id ? { ...row, lastSync: started, generatorPolicies, requireUriChecksums: profile.requireUriChecksums } : row);
   await setList(a, items, { accounts: next, [`${p}profile`]: profile, [`${p}loginOptions`]: loginOptions, [`${p}ids`]: ids, [`${p}eq`]: eq,
     ...Object.fromEntries(sync.ciphers.map(c => [`${p}c:${c.id}`, c])) }, obsolete);
   adoptAccounts(next);
@@ -334,7 +348,7 @@ async function syncAccountNow(a, sync) {
 async function refreshStale() {
   const stale = unlocked().filter((a) => Date.now() - (a.lastSync || 0) > 5 * 60e3);
   if (!stale.length) return;
-  const res = await Promise.allSettled(stale.map(syncAccount));
+  const res = await Promise.allSettled(stale.map(a => syncAccount(a, { force: false })));
   merge();
   const q = document.getElementById('search');
   if (!q) return; // an edit form or another view is open; it picks up the new data when it returns to the list
@@ -348,7 +362,7 @@ async function refreshStale() {
 
 async function syncAll() {
   const todo = unlocked();
-  const res = await Promise.allSettled(todo.map(syncAccount));
+  const res = await Promise.allSettled(todo.map(a => syncAccount(a)));
   merge();
   if (document.getElementById('search')) vaultView();
   const problems = failures(todo, res);
@@ -369,7 +383,12 @@ function loginView() {
     showMethod(challenge.methods.find((other) => other !== method));
     if (method === 'email' && !emailSent) await sendEmail();
   }) }, t('switchVerificationMethod'));
-  const emailButton = h('button', { type: 'button', className: 'link', onclick: () => runVerification(sendEmail) });
+  const emailButton = h('button', { type: 'button', className: 'link', onclick: () => runVerification(async () => {
+    if (method === 'device') {
+      await challenge.resendDevice();
+      code.value = '';
+    } else await sendEmail();
+  }) });
   const codeField = h('div', { className: 'login-code', hidden: true },
     h('div', { className: 'inline' }, codeLabel, switchButton, emailButton), code, rememberField);
   const btn = h('button', { className: 'primary' }, t('logIn'));
@@ -387,8 +406,8 @@ function loginView() {
     if (!method) return;
     codeLabel.textContent = t(codeLabels[method]);
     switchButton.hidden = challenge.methods.length < 2;
-    emailButton.hidden = method !== 'email';
-    emailButton.textContent = t(emailSent ? 'resendEmailCode' : 'sendEmailCode');
+    emailButton.hidden = method !== 'email' && (method !== 'device' || !challenge.resendDevice);
+    emailButton.textContent = t(method === 'device' || emailSent ? 'resendEmailCode' : 'sendEmailCode');
   }
 
   function resetVerification() {
@@ -438,7 +457,9 @@ function loginView() {
         if (!st.deviceId) await local.set({ deviceId: (st.deviceId = crypto.randomUUID()) }); // one id per install avoids new-device emails
         let r;
         try {
-          r = await bw.login(srv, mail, pw.value, st.deviceId, verification, trusted);
+          r = verification && challenge?.continueLogin
+            ? await challenge.continueLogin(pw.value, verification, trusted)
+            : await bw.login(srv, mail, pw.value, st.deviceId, verification, trusted);
         } catch (e) {
           if (trusted && (e.methods?.some(m => m !== 'device') || e.messageId === 'unsupportedTwoFactor')) {
             await updateAccounts(list => list.map(a => a.id === old.id && a.rememberedTwoFactorToken === trusted
@@ -471,7 +492,7 @@ function loginView() {
           await updateAccounts(list => list.map(x => x.id === a.id && x.rememberedTwoFactorToken === trusted
             ? { ...x, rememberedTwoFactorToken: r.twoFactorToken } : x));
         }
-        await syncAccount(a);
+        await syncAccount(a, { skipTokenRefresh: true });
         merge();
         await openUnlockedView();
       });
@@ -569,9 +590,9 @@ async function removeAccount(a) {
     const stored = await local.get(`${p}ids`);
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
     try {
-      await local.remove([...legacyIndexes(a.id), `${p}index6`, `${p}generation`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}loginOptions`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
+      await local.remove([...legacyIndexes(a.id), `${p}index8`, `${p}generation`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}loginOptions`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
     } finally {
-      await session.remove([`${p}key`, `${p}summary6`, `${p}summary`, `${p}list`]);
+      await session.remove([`${p}key`, `${p}summary8`, `${p}summary`, `${p}list`, `${p}sendConfig`]);
     }
     const { used = {} } = await local.get('used');
     await local.set({ used: Object.fromEntries(Object.entries(used || {}).filter(([k]) => !k.startsWith(`${a.id}:`))) });
@@ -600,7 +621,7 @@ async function lockAll() {
 }
 
 async function latestList(a, restoreSession = false) {
-  const slot = `${a.id}:summary6`;
+  const slot = `${a.id}:summary8`;
   const stored = (await session.get(slot))[slot];
   if (stored != null) {
     try {
@@ -634,7 +655,7 @@ async function loadItem(i, purpose = 'full') {
   if (!await itemIsCurrent(i, key) || before !== viewVersion) throw new Error(t('loginUnavailable'));
   return item;
 }
-const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'edit')));
+const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'review')));
 
 function passwordPrompt(label, verify, cancel) {
   const pw = h('input', { type: 'password', required: true });
@@ -674,9 +695,10 @@ function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisL
 
 // Applies a saved cipher from the server's reply locally, no full sync needed.
 async function storeCipher(a, raw) {
-  if (acct(a.id) !== a || !keys[a.id] || !raw?.id) return;
+  if (acct(a.id) !== a || !keys[a.id]) return false;
   lists[a.id] = await cacheSavedCipher(local, session, a.id, keys[a.id], raw);
   merge();
+  return true;
 }
 
 async function deleteItem(item) {
@@ -695,30 +717,64 @@ async function deleteItem(item) {
   });
 }
 
+// Manual edits are committed by the background worker so closing the popup
+// after dispatch cannot interrupt cache publication or a collection assignment.
+async function saveEditedLogin(a, item, value, key) {
+  const { name, username, password, notes, totp, uris, review } = value;
+  const { server, protectedKey } = a;
+  const guard = item && { id: item.id, rev: item.rev, uriStamp: item.uriStamp, reprompt: !!item.reprompt,
+    viewPassword: item.viewPassword, placement: cipherPlacement(item.raw), raw: { edit: item.raw.edit } };
+  const pending = { changed: false };
+  if (item) item.pendingManualSave = pending;
+  try {
+    const reply = await chrome.runtime.sendMessage({ bwliteSaveLogin: { accountId: a.id, server, protectedKey,
+      item: guard, value: { name, username, password, notes, totp, uris, review } } }).catch(() => null);
+    let current = false;
+    if (reply?.ok || reply?.savedLogin || pending.changed) {
+      try {
+        current = await accountTask(a, async () => {
+          if (a.server !== server || a.protectedKey !== protectedKey || !await keyIsCurrent(a.id, key)) return false;
+          lists[a.id] = await latestList(a) ?? [];
+          merge();
+          return true;
+        });
+      } catch (error) {
+        if (reply?.ok) throw Object.assign(new Error(t('loginSavedCacheError', errorText(error))), { savedLogin: true });
+      }
+    }
+    if (!reply?.ok) {
+      const message = reply?.error ? errorText(reply.error) : t('loginSaveUnconfirmed');
+      const error = Object.assign(new Error(message), { savedLogin: !!(reply?.savedLogin || reply?.error?.savedLogin),
+        unconfirmed: !reply?.error || reply.error.messageId === 'loginSaveUnconfirmed' });
+      if (pending.changed && (editingItem === item || document.getElementById('search'))) vaultView();
+      if (document.getElementById('search')) status(message);
+      throw error;
+    }
+    if (current && document.getElementById('search')) vaultView();
+    return !!current;
+  } finally {
+    if (item?.pendingManualSave === pending) delete item.pendingManualSave;
+  }
+}
+
 async function saveItem(a, item, value, permitted = async () => true) {
-  let saved = false;
-  if (acct(a.id) !== a || !keys[a.id]) return saved;
+  if (acct(a.id) !== a || !keys[a.id]) return false;
+  if (item && (!item.raw || item.raw.edit === false)) throw new Error(item?.raw?.edit === false ? t('readOnlyLogin') : t('loginUnavailable'));
   const key = keys[a.id];
+  if (value.review) return saveEditedLogin(a, item, value, key);
   const authorize = async () => acct(a.id) === a && await permitted()
     && (!item || await vaultItemIsCurrent(local, item)) && await keyIsCurrent(a.id, key);
-  if (item && (!item.raw || item.raw.edit === false)) throw new Error(item?.raw?.edit === false ? t('readOnlyLogin') : t('loginUnavailable'));
-  // Keep the revision captured when the edit form opened. Reloading a newer
-  // raw cipher here would turn a concurrent edit into an overwrite instead
-  // of letting the server's lastKnownRevisionDate reject it.
-  if (!await authorize()) return saved;
+  if (!await authorize()) return false;
   let raw;
   try {
-    raw = await bw.saveCipher(sess(a), key, item, value, authorize); // outside the lock, like syncAccount
+    raw = await bw.saveCipher(sess(a), key, item, value, authorize);
   } catch (e) {
-    if (/\(409\)/.test(e?.message || '')) throw new Error(t('loginChanged'));
+    if (e.messageId === 'apiFailed' && e.messageArgs?.[2] === 409) throw new Error(t('loginChanged'));
     throw e;
   }
-  await accountTask(a, async () => {
-    if (!await authorize()) return;
-    await storeCipher(a, raw);
-    saved = true;
-  });
-  return saved;
+  if (typeof raw?.id !== 'string' || !raw.id || (item && raw.id !== item.id) || raw.type !== 1 || raw.deletedDate)
+    throw new Error(t('loginSaveUnconfirmed'));
+  return !!await accountTask(a, async () => await authorize() && await storeCipher(a, raw));
 }
 
 function status(msg) {
@@ -894,8 +950,9 @@ async function sendView(accountId = sendAccountId, initialType) {
           window.addEventListener('pagehide', onLeave);
           const allowed = () => !leaving && authorize();
           try {
-            return await (source ? api.copyTextSend(sess(account), key, source, draft, allowed) :
-              api.createSend(sess(account), key, draft, allowed));
+            const sendSession = { ...sess(account), sendConfig: { storage: session, key: `${id}:sendConfig` } };
+            return await (source ? api.copyTextSend(sendSession, key, source, draft, allowed) :
+              api.createSend(sendSession, key, draft, allowed));
           }
           finally { window.removeEventListener('pagehide', onLeave); }
         },
@@ -1152,7 +1209,7 @@ function vaultView() {
     },
   });
   const stillLocked = locked().length;
-  showMainTab('vault', [quiet(t('newButton'), t('addLogin'), () => editView(null)), syncBtn],
+  showMainTab('vault', [quiet(t('newButton'), t('addLogin'), () => editView(null).catch(e => status(errorText(e)))), syncBtn],
     h('section', { id: 'pending-logins', className: 'pending-logins', hidden: true }),
     h('header', {}, q),
     h('p', { id: 'status', className: 'err', role: 'status' }), sections,
@@ -1166,52 +1223,87 @@ function vaultView() {
   return refreshPendingBar();
 }
 
-function editView(item) {
-  const name = h('input', { value: item ? item.name : host || '', required: true });
-  const user = h('input', { value: item?.username || '' });
-  const hidden = item?.viewPassword === false;
-  const pass = h('input', { type: 'password', disabled: hidden, value: hidden ? '' : item?.password || '', placeholder: hidden ? t('orgHidden') : null });
-  const totp = h('input', { disabled: hidden, value: hidden ? '' : item?.totp || '', placeholder: t(hidden ? 'orgHidden' : 'totpPlaceholder') });
-  const uris = h('textarea', { rows: 2, value: (item ? item.uris : host ? [new URL(tab.url).origin] : []).join('\n'), placeholder: t('oneUrlPerLine') });
-  const notes = h('textarea', { rows: 3, value: item?.notes || '' });
-  const target = !item && unlocked().length > 1 && h('select', {}, unlocked().map((a) => h('option', { value: a.id }, a.label)));
-  const readOnly = item?.raw.edit === false;
+async function editView(item) {
+  const target = !item && unlocked().length > 1 && h('select', { id: 'save-account' }, unlocked().map(a => h('option', { value: a.id }, a.label)));
   const owner = () => acct(item?.a || (target ? target.value : unlocked()[0]?.id));
-  let generatedFor;
-  if (target) target.addEventListener('change', () => {
+  const account = owner(), initialKey = account && keys[account.id], before = viewVersion;
+  if (item?.key && item.key !== initialKey) bw.clearKey(item.key);
+  if (item) delete item.key;
+  if (!initialKey) throw new Error(t('vaultClosedDuringSave'));
+  const options = await readLoginOptions(local, account.id, initialKey);
+  if (item && !await itemIsCurrent(item, initialKey)) throw new Error(t('loginChanged'));
+  if (!await keyIsCurrent(account.id, initialKey) || before !== viewVersion) return;
+  const name = h('input', { id: 'save-name', value: item ? item.name : host || '', required: true });
+  const user = h('input', { id: 'save-username', value: item?.username || '', spellcheck: false });
+  const hidden = item?.viewPassword === false;
+  const pass = h('input', { id: 'save-password', type: 'password', disabled: hidden, value: item?.password || '', placeholder: hidden ? t('orgHidden') : null });
+  const readOnly = item?.raw.edit === false;
+  const site = host ? new URL(tab.url).origin : '';
+  const extra = loginReviewFields({ h, field, t, item, values: {}, capturedUrl: site, options,
+    manual: true, showAutofill: st.autoFill !== false });
+  let generatedFor, unconfirmed = false;
+  let selection = 0;
+  if (target) target.addEventListener('change', async () => {
+    const order = ++selection, a = owner(), key = a && keys[a.id];
+    btn.disabled = true;
+    err.textContent = '';
+    extra.setOptions({ organizations: [], collections: [], folders: [], allowPersonal: true });
     if (generatedFor && generatedFor !== target.value) {
       pass.value = '';
       pass.type = 'password';
       generatedFor = undefined;
     }
+    try {
+      if (!key) throw new Error(t('vaultClosedDuringSave'));
+      const options = await readLoginOptions(local, a.id, key);
+      if (!target.isConnected || order !== selection || owner() !== a || keys[a.id] !== key) return;
+      extra.setOptions(options);
+      btn.disabled = unconfirmed;
+    } catch (error) { if (order === selection) err.textContent = errorText(error); }
   });
-  const btn = h('button', { className: 'primary', disabled: readOnly }, readOnly ? t('readOnly') : t('save'));
-  const err = h('p', { className: 'err' });
+  const btn = h('button', { type: 'submit', className: 'primary', disabled: readOnly }, readOnly ? t('readOnly') : t('save'));
+  const err = h('p', { className: 'err', role: 'alert' });
   // second click confirms; the item goes to the server's trash
   const del = h('button', {
     type: 'button', className: 'danger', title: t('deleteHint'),
     onclick: () => (del.textContent === t('confirmAction') ? run(del, err, () => deleteItem(item)) : (del.textContent = t('confirmAction'))),
   }, t('deleteButton'));
-  const form = h('form', {
+  const controls = h('fieldset', { className: 'review-advanced', disabled: readOnly });
+  const cancel = h('button', { type: 'button', onclick: vaultView }, t('cancel'));
+  const form = h('form', { id: 'edit-login', autocomplete: 'off',
     onsubmit: (e) => {
       e.preventDefault();
-      if (readOnly) return;
-      run(btn, err, async () => {
-        if (totp.value.trim()) await bw.totp(totp.value.trim()); // reject a bad secret before saving it
+      if (btn.disabled || readOnly) return;
+      return run(btn, err, async () => {
         const a = owner();
         if (!a || (generatedFor && generatedFor !== a.id)) throw new Error(t('vaultClosedDuringSave'));
-        if (!await saveItem(a, item, {
-          name: name.value.trim(), username: user.value, password: pass.value, totp: totp.value.trim(), notes: notes.value,
-          uris: uris.value.split('\n').map((u) => u.trim()).filter(Boolean),
-        })) throw new Error(t('vaultClosedDuringSave'));
-        vaultView();
-      });
+        const review = extra.read();
+        const value = { name: name.value.trim(), username: user.value, password: pass.value,
+          notes: review.notes ?? item?.notes ?? '', totp: review.totp?.trim() ?? item?.totp ?? '', review };
+        if (!value.name) throw new Error(t('nameRequired'));
+        if (review.uris) review.uris = review.uris.map(row => ({ ...row, uri: row.uri.trim() })).filter(row => row.uri);
+        value.uris = review.uris?.map(row => row.uri) ?? item?.uris ?? (site ? [site] : []);
+        controls.disabled = cancel.disabled = del.disabled = true;
+        try {
+          if (!await saveItem(a, item, value)) throw new Error(t('vaultClosedDuringSave'));
+          if (form.isConnected) await vaultView();
+        } catch (error) {
+          if (error.unconfirmed) unconfirmed = true;
+          if (!error.savedLogin) throw error;
+          if (form.isConnected) await vaultView();
+          status(errorText(error));
+        } finally { controls.disabled = cancel.disabled = del.disabled = false; }
+      }).finally(() => { if (unconfirmed) btn.disabled = true; });
     },
-  },
+  });
+  const show = h('button', { type: 'button', ariaControls: pass.id, onclick: () => {
+    pass.type = pass.type === 'password' ? 'text' : 'password';
+    show.textContent = t(pass.type === 'password' ? 'show' : 'hidePassword');
+  } }, t('show'));
+  controls.append(...[
     target && field(t('vault'), target),
     field(t('nameLabel'), name), field(t('username'), user),
-    field(t('password'), h('div', { className: 'inline' }, pass,
-      !hidden && h('button', { type: 'button', onclick: () => (pass.type = pass.type === 'password' ? 'text' : 'password') }, t('show')),
+    h('div', { className: 'review-password' }, h('label', { htmlFor: pass.id }, t('password')), h('div', { className: 'inline' }, pass, !hidden && show,
       !hidden && !readOnly && h('button', { type: 'button', onclick: e => run(e.currentTarget, err, async () => {
         const account = owner();
         if (!account) throw new Error(t('vaultClosedDuringSave'));
@@ -1232,8 +1324,9 @@ function editView(item) {
         pass.value = value;
         pass.type = 'text';
       }) }, t('generate')))),
-    field(t('totpLabel'), totp), field(t('urls'), uris), field(t('notes'), notes),
-    h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: vaultView }, t('cancel')), item && !readOnly && del), err);
+    extra.websites, ...extra.sections,
+  ].filter(Boolean));
+  form.append(controls, err, h('div', { className: 'inline review-actions' }, btn, cancel, item && !readOnly && del));
   showView(title(item ? t('editLogin') : t('addLogin')), item && accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
   editingItem = item;
   name.focus();
@@ -1296,7 +1389,7 @@ async function openPendingSave(key) {
 // A lock/removal in another popup revokes this window's in-memory keys and any hand-off UI.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (sv || document.getElementById('search'))) {
-    const changed = Object.keys(changes).filter(slot => slot.endsWith(':index6'))
+    const changed = Object.keys(changes).filter(slot => slot.endsWith(':index8'))
       .map(slot => acct(slot.slice(0, -7))).filter(a => a && keys[a.id]);
     if (changed.length) {
       // Hide current codes as soon as another window commits a new generation.
@@ -1312,8 +1405,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && editingItem) {
     const change = changes[`${editingItem.a}:c:${editingItem.id}`];
     if (change && JSON.stringify(change.newValue) !== JSON.stringify(editingItem.raw)) {
-      vaultView();
-      status(t('loginChanged'));
+      const pending = editingItem.pendingManualSave, raw = change.newValue;
+      if (pending) pending.changed = true;
+      // The worker's own write also fires onChanged. Keep the form in place
+      // until its reply, except when access to the displayed secrets changes.
+      if (!pending || !raw || raw.deletedDate || raw.partialData != null || raw.type !== 1 ||
+          (raw.viewPassword === false) !== (editingItem.raw.viewPassword === false) ||
+          (raw.edit === false) !== (editingItem.raw.edit === false) ||
+          (raw.reprompt === 1) !== (editingItem.raw.reprompt === 1)) {
+        vaultView();
+        if (!pending) status(t('loginChanged'));
+      }
     }
   }
   if (area === 'local' && changes.accounts && generatorState && app.dataset.mainTab === 'generator') {
@@ -1670,8 +1772,11 @@ async function saveView(proof) {
 
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+    const editor = document.getElementById('edit-login'), sync = document.getElementById('sync');
+    if (!editor && !sync) return;
     e.preventDefault();
-    document.getElementById('sync')?.click();
+    if (editor) editor.requestSubmit();
+    else sync.click();
   }
 });
 

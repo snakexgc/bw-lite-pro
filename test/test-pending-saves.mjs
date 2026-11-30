@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { withStateLock } from '../coord.js';
 import { enqueuePendingSave, removePendingSave, restorePendingSaves, revokePendingSaves, updatePendingDraft } from '../pending-saves.js';
-import { commitPendingSave } from '../save-commit.js';
-import { cacheSavedCipher, vaultItemIsCurrent } from '../vault-cache.js';
+import { commitPendingSave, saveManualLogin } from '../save-commit.js';
+import { cacheSavedCipher, cipherPlacement, vaultItemIsCurrent } from '../vault-cache.js';
 import { encryptedLoginOptions, readLoginOptions } from '../login-options.js';
 import * as bw from '../bw.js';
 
@@ -102,11 +102,69 @@ function commitFixture(update = false) {
     ...(update && { a: account.id, id: original.id, uriStamp: stamp, rev: original.revisionDate }) };
   const disk = storage({ accounts: [account], 'work:profile': profile, 'work:ids': update ? [original.id] : [],
     ...(update && { 'work:c:original': original }) });
-  const memory = storage({ 'work:key': bw.b64(userKey), 'work:summary6': '[]', saveQueue: ['review'], [slot]: offer });
+  const memory = storage({ 'work:key': bw.b64(userKey), 'work:summary8': '[]', saveQueue: ['review'], [slot]: offer });
   return { disk, memory, save: (args = request) => commitPendingSave(disk, memory, args) };
 }
 
 const realFetch = globalThis.fetch;
+{
+  const { disk, memory } = commitFixture(true), slot = 'work:c:original';
+  // Bitwarden Cloud includes a JSON mirror of a legacy login on read. If
+  // sent back, Data wins over Login even when the submitted Login changed.
+  const wireData = login => JSON.stringify({ Username: login.username, Password: login.password, Uris: login.uris });
+  let remote = { ...original, data: wireData(original.login) };
+  await disk.set({ [slot]: remote });
+  const selected = { id: remote.id, rev: remote.revisionDate, reprompt: true,
+    uriStamp: await bw.uriSourceStamp(remote, profile), raw: { edit: remote.edit }, placement: cipherPlacement(remote) };
+  const display = await bw.decryptLogin(remote, profile, userKey, 'review');
+  const value = { ...display, username: 'Cloud username', password: 'Cloud password' };
+  const server = 'https://vault.bitwarden.com';
+  await disk.set({ accounts: [{ ...account, server }] });
+  globalThis.fetch = async (_url, options) => {
+    if (options.method === 'PUT') {
+      const sent = JSON.parse(options.body), login = sent.data ? remote.login : sent.login;
+      remote = { ...remote, ...sent, login, data: wireData(login), revisionDate: 'cloud-new-revision' };
+    }
+    return Response.json(remote);
+  };
+  try {
+    assert.deepEqual(await saveManualLogin(disk, memory, { accountId: account.id, server, protectedKey: account.protectedKey,
+      item: selected, value }), { ok: true }, 'a successful cloud edit must be confirmed with the new values');
+    const readBack = await bw.api({ server, tokens: account.tokens }, '/ciphers/' + original.id + '/details');
+    assert.equal((await bw.decryptLogin(readBack, profile, userKey)).password, value.password);
+    assert.equal((await bw.decryptLogin((await disk.get(slot))[slot], profile, userKey)).username, value.username);
+    const changedUris = { ...readBack, login: { ...readBack.login, uris: [] } };
+    assert.notEqual(await bw.uriSourceStamp(changedUris, profile), await bw.uriSourceStamp(readBack, profile),
+      'the legacy data mirror does not mask changes to the effective URI list');
+  } finally { globalThis.fetch = realFetch; }
+}
+{
+  const { disk, memory } = commitFixture(true);
+  const guard = { id: original.id, rev: original.revisionDate, reprompt: true, uriStamp: stamp,
+    raw: { edit: original.edit }, placement: cipherPlacement(original) };
+  const value = { name: 'Manual edit', username: 'manual', password: 'updated', totp: '', notes: 'new notes', uris: [site] };
+  const edit = { accountId: account.id, server: account.server, protectedKey: account.protectedKey, item: guard, value };
+  let count = 0;
+  globalThis.fetch = async (_url, options) => {
+    count++;
+    return Response.json({ ...original, ...JSON.parse(options.body), revisionDate: 'manual-revision' });
+  };
+  try {
+    const save = (changes = {}) => saveManualLogin(disk, memory, { ...edit, ...changes });
+    assert.equal((await save({ protectedKey: 'other account' })).ok, false);
+    assert.equal((await save({ value: { ...value, totp: 'invalid!' } })).error.messageId, 'invalidTotpSecret');
+    assert.equal(count, 0);
+    const results = await Promise.all([save(), save()]);
+    assert.deepEqual(results[0], { ok: true });
+    assert.equal(results[1].error.messageId, 'loginChanged');
+    assert.equal(count, 1, 'two submitters editing the same revision cannot overwrite each other');
+    const raw = (await disk.get('work:c:original'))['work:c:original'];
+    assert.equal((await bw.decryptLogin(raw, profile, userKey)).password, 'updated');
+    assert.equal(JSON.parse((await memory.get('work:summary8'))['work:summary8'])[0].username, 'manual');
+    globalThis.fetch = async () => new Response(null, { status: 204 });
+    assert.equal((await save({ item: null })).error.messageId, 'loginSaveUnconfirmed');
+  } finally { globalThis.fetch = realFetch; }
+}
 let writes = [], rejectCache = false;
 try {
   globalThis.fetch = async (url, options) => {
@@ -117,7 +175,7 @@ try {
   const add = commitFixture(), diskSet = add.disk.set;
   rejectCache = true;
   add.disk.set = async values => {
-    if (rejectCache && 'work:index6' in values) { rejectCache = false; throw Error('simulated cache failure'); }
+    if (rejectCache && 'work:index8' in values) { rejectCache = false; throw Error('simulated cache failure'); }
     return diskSet(values);
   };
   assert.equal((await add.save()).ok, false);
@@ -167,10 +225,10 @@ try {
   const lostReply = commitFixture();
   const mixed = commitFixture();
   const existingSummary = { id: 'existing', name: 'Prior login', username: 'kept', uris: [site], a: account.id };
-  await mixed.disk.set({ 'work:index6': await bw.encrypt(JSON.stringify([existingSummary]), userKey) });
-  await mixed.memory.set({ 'work:summary6': JSON.stringify([{ ...existingSummary, id: 'foreign-item', a: 'another' }]) });
+  await mixed.disk.set({ 'work:index8': await bw.encrypt(JSON.stringify([existingSummary]), userKey) });
+  await mixed.memory.set({ 'work:summary8': JSON.stringify([{ ...existingSummary, id: 'foreign-item', a: 'another' }]) });
   assert.deepEqual(await mixed.save(), { ok: true });
-  const refreshed = JSON.parse((await mixed.memory.get('work:summary6'))['work:summary6']);
+  const refreshed = JSON.parse((await mixed.memory.get('work:summary8'))['work:summary8']);
   assert.deepEqual(refreshed.map(item => item.id), ['created', 'existing'], 'discard a session summary containing another vault and preserve the sorted disk generation');
   globalThis.fetch = async () => { writes.push('interrupted request'); throw TypeError('connection lost'); };
   assert.equal((await lostReply.save()).error.messageId, 'pendingSaveUnconfirmed');
@@ -213,15 +271,20 @@ try {
   globalThis.fetch = async (url, opts) => {
     const path = new URL(url).pathname, body = opts.body && JSON.parse(opts.body);
     calls.push(opts.method + ' ' + path);
-    if (opts.method === 'GET') return Response.json(remote);
+    if (opts.method === 'GET') {
+      assert.ok(path.endsWith('/details'), 'only the details endpoint includes the collection membership on Bitwarden Cloud');
+      return Response.json(remote);
+    }
     if (path.endsWith('/collections_v2')) {
       if (rejectAssignment) { rejectAssignment = false; return Response.json({}, { status: 503 }); }
       remote = { ...remote, collectionIds: body.collectionIds, revisionDate: String(++revision) };
       return Response.json({ cipher: remote, unavailable: false });
     }
     const payload = body.cipher || body;
-    remote = { ...payload, id: payload.id || 'org-item', revisionDate: String(++revision),
-      collectionIds: body.collectionIds || payload.collectionIds };
+    const id = opts.method === 'PUT' ? path.split('/')[3] : 'org-item';
+    const previous = remote?.id === id ? remote : undefined;
+    remote = { ...previous, ...payload, id, revisionDate: String(++revision),
+      collectionIds: body.collectionIds || previous?.collectionIds };
     return Response.json(remote);
   };
   const orgAdd = await orgFixture();
@@ -309,6 +372,18 @@ export async function integrationPendingReview(api, credentials, organizationId,
   assert.deepEqual(checked.m, [1,4,5]);
   const reassigned = await write({ collectionIds: [collection.id], notes: 'Reassigned' }, created);
   assert.deepEqual(reassigned.collectionIds, [collection.id]);
+  const item = await bw.decryptLogin(reassigned, currentProfile, key, 'review');
+  const manual = await saveManualLogin(disk, mem, { accountId: acct.id, server: acct.server, protectedKey: acct.protectedKey,
+    item: { id: item.id, rev: item.rev, uriStamp: item.uriStamp, reprompt: item.reprompt, viewPassword: item.viewPassword,
+      raw: { edit: reassigned.edit }, placement: cipherPlacement(reassigned) },
+    value: { name: item.name, username: 'manual organization edit', password: item.password, totp: item.totp, notes: item.notes,
+      uris: item.uris, review: { collectionIds: [collectionId] } } });
+  assert.deepEqual(manual, { ok: true });
+  const remote = await bw.api(api, '/ciphers/' + item.id);
+  assert.deepEqual(remote.collectionIds, [collectionId]);
+  assert.equal((await bw.decryptLogin(remote, currentProfile, key, 'review')).username, 'manual organization edit');
+  const cached = (await disk.get('integration:c:' + item.id))['integration:c:' + item.id];
+  assert.deepEqual(cached.collectionIds, remote.collectionIds, 'manual save caches the final collection assignment');
   await bw.deleteCipher(api, reassigned.id);
 
   const personal = await bw.saveCipher(api, key, null, { ...review, name: 'Move to organization', notes: 'Move this', uris: [site] });

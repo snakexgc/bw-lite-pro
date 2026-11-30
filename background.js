@@ -6,20 +6,14 @@ import { readAccountsWithoutLegacyTrust, withStateLock } from './coord.js';
 import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from './vault-cache.js';
 import { enqueuePendingSave, restorePendingSaves, revokePendingSaves, updatePendingDraft } from './pending-saves.js';
 import { setSaveReminder } from './icons/save-reminder.js';
-import { commitPendingSave } from './save-commit.js';
+import { commitPendingSave, saveManualLogin } from './save-commit.js';
 
 const local = chrome.storage.local, session = chrome.storage.session, td = new TextDecoder();
 const http = (url) => /^https?:\/\//i.test(url || '');
 const https = (url) => /^https:\/\//i.test(url || '');
 const accountId = (id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id);
 const requestId = (id) => typeof id === 'string' && id.length > 0 && id.length < 200;
-const sessionKeyBytes = (encoded) => {
-  if (typeof encoded !== 'string') return null;
-  try {
-    const key = bw.unb64(encoded);
-    return key.length === 64 ? key : null;
-  } catch { return null; }
-};
+const sessionKeyBytes = bw.vaultKeyBytes;
 
 // Only extension pages and the worker need access to the account and vault stores.
 for (const store of [local, session]) {
@@ -54,13 +48,13 @@ async function build() {
     const records = Array.isArray(stored.accounts) ? stored.accounts.filter(a => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
     const accounts = records.map(({ id, label, server, protectedKey }) => ({ id, label, server, protectedKey }));
     const [s, eq] = await Promise.all([
-      session.get(accounts.flatMap(a => [`${a.id}:key`, `${a.id}:summary6`])),
+      session.get(accounts.flatMap(a => [`${a.id}:key`, `${a.id}:summary8`])),
       local.get(accounts.map(a => `${a.id}:eq`)),
     ]);
     const items = [];
     let open = 0, retry = false;
     for (const { id, persistKey } of records) {
-      const keySlot = `${id}:key`, slot = `${id}:summary6`;
+      const keySlot = `${id}:key`, slot = `${id}:summary8`;
       const sessionKey = sessionKeyBytes(s[keySlot]);
       const key = sessionKey || sessionKeyBytes(persistKey);
       if (!key) {
@@ -178,7 +172,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (revoked.size || blockedHosts.size) void revokePendingSaves(session, revoked, blockedHosts).catch(() => {});
   if (area === 'local' && Object.keys(changes).every(k => k === 'generatorPreferences' || k.endsWith(':generatorHistory'))) return;
-  const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:summary6$/.test(k));
+  const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:summary8$/.test(k));
   if (!relevant) return; // save/passkey hand-off records do not change the cached vault
   if (area === 'local' && Object.keys(changes).join() === 'used') { // a fill's timestamp only reorders: no rebuild, no redraw
     const used = changes.used.newValue;
@@ -452,6 +446,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       : Promise.resolve({ bwliteRes: m.bwliteReq, fallback: true })
     : m?.bwliteGeneratorHistory ? generatorHistory(m.bwliteGeneratorHistory, sender)
     : m?.bwliteReviewOpened === true ? acknowledgeSaveReminder(sender)
+    : m?.bwliteSaveLogin && toolbarSender(sender) ? saveManualLogin(local, session, m.bwliteSaveLogin)
     : m?.bwliteCommitPending && toolbarSender(sender) ? commitPendingSave(local, session, m.bwliteCommitPending)
     : m?.bwlitePendingDraft && toolbarSender(sender) ? updatePendingDraft(session, m.bwlitePendingDraft.id, m.bwlitePendingDraft.draft).then(ok => ({ ok }))
     : m?.bwliteAuto && webSender ? inTab(sender.tab.id, () => autoLogin(sender, m.bwliteAuto))
@@ -532,8 +527,9 @@ async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentI
 // e.g. www.facebook.com signing in with rpId accounts.meta.com, allowed by https://accounts.meta.com/.well-known/webauthn
 async function relatedOrigins(rpId, origin) {
   try {
-    const r = await fetch(`https://${rpId}/.well-known/webauthn`, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
-    return r.ok && bw.relatedOrigin(await r.json(), origin);
+    const r = await fetch(`https://${rpId}/.well-known/webauthn`, { credentials: 'omit', referrerPolicy: 'no-referrer',
+      redirect: 'error', signal: AbortSignal.timeout(5000) });
+    return r.ok && r.headers.get('content-type')?.toLowerCase().includes('application/json') && bw.relatedOrigin(await r.json(), origin);
   } catch { return false; }
 }
 

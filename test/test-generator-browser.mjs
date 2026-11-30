@@ -68,17 +68,17 @@ async function checkEditorOwner(page) {
   await page.getByText('Restricted login', { exact: true }).waitFor();
   const card = name => page.locator('.login-card').filter({ hasText: name });
   await button(card('Restricted login'), 'edit').click();
-  assert.ok(await page.getByLabel('TOTP', { exact: true }).isDisabled(), 'restricted seed is unavailable in the editor');
-  assert.equal(await page.getByLabel('TOTP', { exact: true }).inputValue(), '');
+  assert.ok(await page.locator('#save-totp').isDisabled(), 'restricted seed is unavailable in the editor');
+  assert.equal(await page.locator('#save-totp').inputValue(), '');
   await button(page, 'Cancel').click();
   for (const existing of [true, false]) {
     if (existing) await button(card('Second login'), 'edit').click();
     else {
       await button(page, 'new').click();
-      await page.getByRole('combobox').selectOption('second');
+      await page.locator('#save-account').selectOption('second');
     }
     await button(page, 'Gen').click();
-    const pass = page.locator('label').filter({ has: button(page, 'Gen') }).locator('input');
+    const pass = page.locator('#save-password');
     await page.waitForFunction(el => el.value.length > 0, await pass.elementHandle());
     const value = await pass.inputValue();
     assert.equal(value.length, 37);
@@ -90,7 +90,7 @@ async function checkEditorOwner(page) {
       return JSON.parse(new TextDecoder().decode(await bw.decrypt(data, bw.unb64(key)))).some(row => row.value === value);
     }, value);
     if (!existing) {
-      await page.getByRole('combobox').selectOption('fixture');
+      await page.locator('#save-account').selectOption('fixture');
       assert.equal(await pass.inputValue(), '', 'a generated credential cannot move into another account');
     }
     await button(page, 'Cancel').click();
@@ -312,7 +312,7 @@ async function checkToolbarLayout(driver) {
     const items = Array.from({ length: 50 }, (_, i) => ({ a: 'fixture', id: String(i), name: 'Entry ' + i,
       username: 'member-' + i, password: 'fixture-password', uris: ['https://site-' + i + '.example.test/'] }));
     const history = items.map(item => ({ value: 'Synthetic passphrase ' + item.id, mode: 'passphrase', createdAt: Date.now() }));
-    await chrome.storage.session.set({ 'fixture:summary6': JSON.stringify(items.map(bw.toVaultSummary)) });
+    await chrome.storage.session.set({ 'fixture:summary8': JSON.stringify(items.map(bw.toVaultSummary)) });
     await chrome.storage.local.set({ 'fixture:generatorHistory': await bw.encrypt(JSON.stringify(history), bw.unb64(key)) });
   });
   popup = await open();
@@ -490,7 +490,7 @@ try {
   await button(nav(popup), 'Vault').click();
   await button(popup, 'new').click();
   await button(popup, 'Gen').click();
-  const editorPassword = popup.locator('label').filter({ has: button(popup, 'Gen') }).locator('input');
+  const editorPassword = popup.locator('#save-password');
   await popup.waitForFunction(el => el.value.length > 0, await editorPassword.elementHandle());
   expected.unshift({ value: await editorPassword.inputValue(), status: 'Not copied' });
   await button(popup, 'Cancel').click();

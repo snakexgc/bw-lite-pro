@@ -1,7 +1,23 @@
 // Bitwarden protocol: key derivation, EncString crypto, API calls, TOTP. No chrome.* here so it runs in Node tests too.
 import { PUBLIC_SUFFIX_LIST } from './vendor/public_suffix_list.js';
+import { cipherBlob, decryptCoseValue, encryptCoseValue, isVaultKey, openLoginBlob, sealLoginBlob, vaultKeyId } from './cipher-blob.js';
 const subtle = crypto.subtle, te = new TextEncoder(), td = new TextDecoder();
-const CLIENT = { 'Device-Type': '2', 'Bitwarden-Client-Name': 'browser', 'Bitwarden-Client-Version': '2025.10.0' };
+const protocolVersion = '2026.11.0';
+const tokenRefreshWindow = 5 * 60e3;
+const jsonType = 'application/json; charset=utf-8';
+const formType = 'application/x-www-form-urlencoded; charset=utf-8';
+
+function browserDevice() {
+  const ua = globalThis.navigator?.userAgent ?? '';
+  const brands = globalThis.navigator?.userAgentData?.brands ?? [];
+  if (/ (?:Firefox|Gecko)\//.test(ua)) return { type: '3', name: 'Firefox' };
+  if (brands.some(({ brand }) => brand === 'DuckDuckGo')) return { type: '27', name: 'DuckDuckGo' };
+  if (/ OPR\//.test(ua)) return { type: '4', name: 'Opera' };
+  if (/ Edg\//.test(ua)) return { type: '5', name: 'Edge' };
+  if (/ Vivaldi\//.test(ua)) return { type: '19', name: 'Vivaldi' };
+  if (/ Chrome\//.test(ua) || !/ Safari\//.test(ua)) return { type: '2', name: 'Chrome' };
+  return { type: '20', name: 'Safari' };
+}
 
 function protocolError(messageId, message, ...messageArgs) {
   return Object.assign(new Error(message), { messageId, messageArgs });
@@ -52,7 +68,7 @@ export function urls(server) {
 // --- keys ---------------------------------------------------------------
 
 export async function makeMasterKey(password, email, kdf) {
-  const salt = te.encode(email.trim().toLowerCase());
+  const salt = te.encode(kdfSalt(kdf, email));
   if (kdf.kdf === 0) {
     const k = await subtle.importKey('raw', te.encode(password), 'PBKDF2', false, ['deriveBits']);
     return new Uint8Array(await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: kdf.kdfIterations }, k, 256));
@@ -102,6 +118,10 @@ export function clearKey(key) {
 
 export async function decrypt(s, key) {
   const [type, rest] = [s.slice(0, s.indexOf('.')), s.slice(s.indexOf('.') + 1)];
+  if (type === '7') {
+    try { return await decryptCoseValue(unb64(rest), key); }
+    catch { throw protocolError('macMismatch', 'Authentication failed for the encrypted value'); }
+  }
   if (type !== '2') throw protocolError('unsupportedEncryption', `Unsupported EncString type ${type}`, type);
   const [iv, ct, mac] = rest.split('|').map(unb64);
   const [aes, hmacKey] = await cryptoKeys(key);
@@ -124,8 +144,21 @@ async function encryptParts(data, key) {
 }
 
 export async function encrypt(data, key) {
+  if (key.length !== 64) return '7.' + b64(await encryptCoseValue(data, key));
   const { iv, ct, mac } = await encryptParts(data, key);
   return `2.${b64(iv)}|${b64(ct)}|${b64(mac)}`;
+}
+
+const wrapVaultKey = async (value, key) => key.length === 64 ? encrypt(value, key) : '7.' + b64(await encryptCoseValue(value, key, true));
+
+export function vaultKeyBytes(encoded) {
+  if (typeof encoded !== 'string') return null;
+  try {
+    const key = unb64(encoded);
+    if (isVaultKey(key)) return key;
+    key.fill(0);
+  } catch { /* An invalid session key is locked. */ }
+  return null;
 }
 
 // Bitwarden's binary EncArrayBuffer stores the MAC before the ciphertext.
@@ -137,91 +170,163 @@ export async function encryptFile(data, key) {
 // --- API ----------------------------------------------------------------
 
 function vaultFetch(url, options) {
-  return fetch(url, { ...options, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' });
+  const device = browserDevice();
+  const headers = {
+    'Device-Type': device.type, 'Bitwarden-Client-Name': 'browser',
+    'Bitwarden-Client-Version': protocolVersion, 'Bitwarden-Package-Type': `${device.name} Extension`,
+    ...(options.method === 'GET' && { 'Cache-Control': 'no-store', Pragma: 'no-cache' }),
+    ...options.headers,
+  };
+  return fetch(url, { ...options, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' });
 }
 
-async function post(url, body, headers = {}) {
-  const r = await vaultFetch(url, { method: 'POST', headers: { ...CLIENT, ...headers }, body });
-  return { ok: r.ok, status: r.status, json: await r.json().catch(() => ({})) };
+async function post(url, body, deviceId, expectJson = true) {
+  const form = body instanceof URLSearchParams;
+  const headers = { 'Content-Type': form ? formType : jsonType,
+    ...(expectJson && { Accept: 'application/json' }), ...(deviceId && { 'Device-Identifier': deviceId }) };
+  const payload = form ? Array.from(body, ([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&')
+    : JSON.stringify(body);
+  const r = await vaultFetch(url, { method: 'POST', headers, body: payload });
+  return { ok: r.ok, status: r.status, json: expectJson ? await r.json().catch(() => ({})) : undefined };
 }
 
-export async function prelogin(server, email) {
+const kdfSalt = (kdf, email) => (kdf.unlockSalt ?? email).trim().toLowerCase();
+const responseValue = (obj, name) => obj?.[name[0].toLowerCase() + name.slice(1)] ?? obj?.[name];
+const unsupportedRoute = status => status === 404 || status === 405;
+
+function readKdf(response, settings, salt) {
+  const kdf = {
+    kdf: responseValue(settings, 'KdfType') ?? responseValue(response, 'Kdf'),
+    kdfIterations: responseValue(settings, 'Iterations') ?? responseValue(response, 'KdfIterations'),
+    kdfMemory: responseValue(settings, 'Memory') ?? responseValue(response, 'KdfMemory'),
+    kdfParallelism: responseValue(settings, 'Parallelism') ?? responseValue(response, 'KdfParallelism'),
+  };
+  if (typeof salt === 'string' && salt.trim()) kdf.unlockSalt = salt;
+  return kdf;
+}
+
+export async function prelogin(server, email, deviceId) {
   const { identity, api } = urls(server);
-  for (const base of [identity, api]) {
-    const r = await post(`${base}/accounts/prelogin`, JSON.stringify({ email }), { 'Content-Type': 'application/json' });
-    if (r.ok) return { kdf: r.json.kdf, kdfIterations: r.json.kdfIterations, kdfMemory: r.json.kdfMemory, kdfParallelism: r.json.kdfParallelism };
+  const request = { email: email.trim().toLowerCase() };
+  let result = await post(`${identity}/accounts/prelogin/password`, request, deviceId);
+  if (unsupportedRoute(result.status) && new URL(identity).origin === new URL(api).origin) {
+    result = await post(`${identity}/accounts/prelogin`, request, deviceId);
+    if (unsupportedRoute(result.status))
+      result = await post(`${api}/accounts/prelogin`, request, deviceId);
   }
-  throw protocolError('preloginFailed', 'Could not reach the server (prelogin failed)');
+  if (!result.ok) throw protocolError('preloginFailed', 'Could not reach the server (prelogin failed)');
+  const { json } = result;
+  const kdf = readKdf(json, responseValue(json, 'KdfSettings'), responseValue(json, 'Salt'));
+  const atLeast = (value, minimum) => Number.isSafeInteger(value) && value >= minimum;
+  if (kdf.kdf !== 0 && kdf.kdf !== 1) throw protocolError('unsupportedKdf', `Unsupported KDF ${kdf.kdf}`, kdf.kdf);
+  if (!atLeast(kdf.kdfIterations, kdf.kdf === 0 ? 5000 : 2) ||
+      (kdf.kdf === 1 && (!atLeast(kdf.kdfMemory, 16) || !atLeast(kdf.kdfParallelism, 1)))) {
+    throw protocolError('invalidPreloginKdf', 'The server returned weaker key derivation settings than Bitwarden allows');
+  }
+  return kdf;
 }
 
 const tokens = (j) => ({ access: j.access_token, refresh: j.refresh_token, expires: Date.now() + j.expires_in * 1000 });
 const twoFactorProviders = new Map([['2fa', '0'], ['email', '1']]);
 
-async function sendLoginEmail(server, email, masterPasswordHash, deviceId) {
-  const r = await post(`${urls(server).api}/two-factor/send-email-login`,
-    JSON.stringify({ email, masterPasswordHash, deviceIdentifier: deviceId }),
-    { 'Content-Type': 'application/json', 'Device-Identifier': deviceId });
+async function sendLoginEmail(server, path, body, deviceId) {
+  const r = await post(`${urls(server).api}${path}`, body, deviceId, false);
   if (!r.ok) throw protocolError('sendEmailCodeFailed', 'Could not send the email verification code');
 }
 
 // code: {kind, value} on the second attempt, using a kind from the challenge's .methods.
 // remember: the twoFactorToken an earlier 2FA login returned, tried before asking for a code.
 export async function login(server, email, password, deviceId, code, remember) {
-  const kdf = await prelogin(server, email);
+  email = email.trim().toLowerCase();
+  const kdf = await prelogin(server, email, deviceId);
+  return passwordGrant(server, email, password, deviceId, code, remember, kdf);
+}
+
+async function passwordGrant(server, email, password, deviceId, code, remember, kdf) {
   const mk = await makeMasterKey(password, email, kdf);
-  const masterPasswordHash = await passwordHash(mk, password);
-  const body = new URLSearchParams({
-    grant_type: 'password', username: email, password: masterPasswordHash, scope: 'api offline_access',
-    client_id: 'browser', deviceType: '2', deviceIdentifier: deviceId, deviceName: 'bw lite+',
-  });
   const provider = twoFactorProviders.get(code?.kind);
-  if (provider) {
-    body.set('twoFactorToken', code.value);
-    body.set('twoFactorProvider', provider);
-    if (code.remember === true) body.set('twoFactorRemember', '1');
-  } else if (remember) {
-    body.set('twoFactorToken', remember);
-    body.set('twoFactorProvider', '5');
-  }
-  if (code?.kind === 'device') body.append('newDeviceOtp', code.value);
-  const authEmail = btoa(email).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const r = await post(`${urls(server).identity}/connect/token`, body, { 'Content-Type': 'application/x-www-form-urlencoded', 'Auth-Email': authEmail });
-  const j = r.json;
-  if (!r.ok) {
-    const details = j.TwoFactorProviders2 ?? j.twoFactorProviders2;
-    const providers = j.TwoFactorProviders ?? j.twoFactorProviders;
-    if (details || Array.isArray(providers)) {
-      const ids = details ? Object.keys(details) : providers.map(String);
-      const methods = [...twoFactorProviders].filter(([, id]) => ids.includes(id)).map(([method]) => method);
-      if (!methods.length) throw protocolError('unsupportedTwoFactor', 'Use an authenticator app or email for two-step login');
-      const challenge = Object.assign(new Error('Two-step login required'), { methods });
-      if (methods.includes('email')) challenge.sendEmail = () => sendLoginEmail(server, email, masterPasswordHash, deviceId);
-      throw challenge;
+  let derived, wrapping;
+  try {
+    const masterPasswordHash = await passwordHash(mk, password);
+    const device = browserDevice();
+    const body = new URLSearchParams({
+      grant_type: 'password', username: email, password: masterPasswordHash, scope: 'api offline_access',
+      client_id: 'browser', deviceType: device.type, deviceIdentifier: deviceId, deviceName: device.name.toLowerCase(),
+    });
+    if (provider || remember) {
+      body.set('twoFactorToken', provider ? code.value : remember);
+      body.set('twoFactorProvider', provider ?? '5');
+      body.set('twoFactorRemember', provider && code.remember === true ? '1' : '0');
     }
-    if (/new device/i.test(JSON.stringify(j))) throw Object.assign(new Error('New device verification required'), { methods: ['device'] });
-    const detail = j.ErrorModel?.Message || j.errorModel?.message || j.message || j.error_description;
-    if (detail) throw new Error(detail);
-    throw protocolError('loginFailed', `Login failed (${r.status})`, r.status);
+    if (code?.kind === 'device') body.set('newDeviceOtp', code.value);
+    const r = await post(`${urls(server).identity}/connect/token`, body);
+    const j = r.json;
+    if (!r.ok) {
+      const continueLogin = (masterPassword, nextCode, rememberedToken) =>
+        passwordGrant(server, email, masterPassword, deviceId, nextCode, rememberedToken, kdf);
+      const details = responseValue(j, 'TwoFactorProviders2');
+      const providers = responseValue(j, 'TwoFactorProviders');
+      const ids = details && Object.keys(details).length ? Object.keys(details) : Array.isArray(providers) ? providers.map(String) : [];
+      const methods = [...twoFactorProviders].filter(([, id]) => ids.includes(id)).map(([method]) => method);
+      if (ids.length) {
+        if (!methods.length) throw protocolError('unsupportedTwoFactor', 'Use an authenticator app or email for two-step login');
+        const challenge = Object.assign(new Error('Two-step login required'), { methods, continueLogin });
+        if (methods.includes('email')) challenge.sendEmail = () => sendLoginEmail(server,
+          '/two-factor/send-email-login', { email, masterPasswordHash, deviceIdentifier: deviceId,
+            ssoEmail2FaSessionToken: '', authRequestAccessCode: '', authRequestId: '' }, deviceId);
+        throw challenge;
+      }
+      const detail = responseValue(responseValue(j, 'ErrorModel'), 'Message') ?? j.error_description ?? j.message;
+      if (r.status === 400 && typeof detail === 'string' && /^new device verification required\.?$/i.test(detail.trim())) {
+        throw Object.assign(new Error('New device verification required'), { methods: ['device'], continueLogin,
+          resendDevice: () => sendLoginEmail(server, '/accounts/resend-new-device-otp', { email, masterPasswordHash }, deviceId) });
+      }
+      if (detail) throw new Error(detail);
+      throw protocolError('loginFailed', `Login failed (${r.status})`, r.status);
+    }
+    const master = responseValue(responseValue(j, 'UserDecryptionOptions'), 'MasterPasswordUnlock');
+    const wrapped = responseValue(master, 'MasterKeyWrappedUserKey') ?? responseValue(master, 'MasterKeyEncryptedUserKey');
+    const protectedKey = wrapped || responseValue(j, 'Key');
+    const unlockKdf = wrapped ? readKdf(kdf, responseValue(master, 'Kdf'), responseValue(master, 'Salt') ?? kdf.unlockSalt) : kdf;
+    const sameDerivation = kdfSalt(unlockKdf, email) === kdfSalt(kdf, email) &&
+      ['kdf', 'kdfIterations', 'kdfMemory', 'kdfParallelism'].every(field => (kdf[field] ?? null) === (unlockKdf[field] ?? null));
+    const trusted = provider ? code.remember === true : remember;
+    if (!protectedKey) throw protocolError('loginIncomplete', 'The server did not return a wrapped vault key');
+    derived = sameDerivation ? mk : await makeMasterKey(password, email, unlockKdf);
+    wrapping = await stretch(derived);
+    const userKey = await decrypt(protectedKey, wrapping);
+    if (!isVaultKey(userKey)) {
+      clearKey(userKey);
+      throw protocolError('invalidVaultCache', 'Invalid vault key');
+    }
+    return { kdf: sameDerivation ? kdf : unlockKdf, protectedKey, userKey, tokens: tokens(j),
+      requireUriChecksums: requiresUriChecksums(j),
+      twoFactorToken: trusted ? j.TwoFactorToken || j.twoFactorToken : undefined };
+  } finally {
+    clearKey(wrapping);
+    if (derived !== mk) clearKey(derived);
+    clearKey(mk);
   }
-  const protectedKey = j.Key || j.key;
-  const trusted = (provider && code.remember === true) || (!provider && remember);
-  return { kdf, protectedKey, userKey: await decrypt(protectedKey, await stretch(mk)), tokens: tokens(j),
-    requireUriChecksums: requiresUriChecksums(j),
-    twoFactorToken: trusted ? j.TwoFactorToken || j.twoFactorToken : undefined };
 }
 
 export async function unlock(password, email, kdf, protectedKey) {
+  let master, wrapping;
   try {
-    return await decrypt(protectedKey, await stretch(await makeMasterKey(password, email, kdf)));
+    master = await makeMasterKey(password, email, kdf);
+    wrapping = await stretch(master);
+    return await decrypt(protectedKey, wrapping);
   } catch (e) {
     if (e.messageId === 'macMismatch') throw protocolError('wrongMasterPassword', 'Wrong master password');
     throw e;
+  } finally {
+    clearKey(wrapping);
+    clearKey(master);
   }
 }
 
 export async function refresh(server, refreshToken) {
   const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: 'browser', refresh_token: refreshToken });
-  const r = await post(`${urls(server).identity}/connect/token`, body, { 'Content-Type': 'application/x-www-form-urlencoded' });
+  const r = await post(`${urls(server).identity}/connect/token`, body);
   if (!r.ok) {
     if (r.status === 400 || r.status === 401) throw protocolError('sessionExpired', 'Session expired; log in again with Add vault using the same server and email');
     throw protocolError('refreshFailed', `Token refresh failed (${r.status})`, r.status);
@@ -230,40 +335,61 @@ export async function refresh(server, refreshToken) {
 }
 
 // s: {server, tokens, onTokens(tokens)}. An access-only session cannot refresh.
-export async function api(s, path, method = 'GET', body, authorize) {
+export async function api(s, path, method = 'GET', body, authorize, { expectJson = true, refreshBefore = false } = {}) {
   const server = s.server, base = new URL(urls(server).api);
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || /[\\#\u0000-\u001f\u007f]/u.test(path))
     throw protocolError('invalidVaultApiPath', 'Invalid vault API path');
-  const target = new URL(base.href + path);
-  if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname + '/'))
+  const prefix = base.pathname.replace(/\/$/, '');
+  const target = new URL(base.origin + prefix + path);
+  if (target.origin !== base.origin || !target.pathname.startsWith(prefix + '/'))
     throw protocolError('invalidVaultApiPath', 'Invalid vault API path');
-  if (s.tokens.refresh && Date.now() > s.tokens.expires - 60e3) {
+  async function refreshSession() {
     if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
-    const tokens = await refresh(server, s.tokens.refresh);
+    const previous = s.tokens;
+    const renew = token => refresh(server, token);
+    const tokens = s.refreshTokens ? await s.refreshTokens(previous, renew) : await renew(previous.refresh);
     if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+    if (!s.refreshTokens) await s.onTokens?.(tokens);
     s.tokens = tokens;
-    await s.onTokens?.(s.tokens);
   }
-  // A pending login uses this final check to record dispatch before sending.
-  if (authorize && !await authorize(true)) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+  const shouldRefresh = s.tokens.refresh && (refreshBefore || Date.now() > s.tokens.expires - tokenRefreshWindow);
+  if (shouldRefresh) await refreshSession();
   const multipart = body instanceof FormData;
-  const r = await vaultFetch(target.href, {
-    method, body: multipart ? body : body && JSON.stringify(body),
-    headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && !multipart && { 'Content-Type': 'application/json' }) },
-  });
+  const payload = multipart || body == null ? body : JSON.stringify(body);
+  const send = async () => {
+    // A pending login records dispatch here. A marked write is never replayed automatically.
+    if (authorize && !await authorize(true)) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+    return vaultFetch(target.href, { method, body: payload, headers: {
+      Authorization: `Bearer ${s.tokens.access}`, ...(expectJson && { Accept: 'application/json' }),
+      ...(body != null && !multipart && { 'Content-Type': jsonType }),
+    } });
+  };
+  let r = await send();
+  if (r.status === 401 && method === 'GET' && !shouldRefresh && s.tokens.refresh) {
+    await refreshSession();
+    r = await send();
+  }
   if (!r.ok) {
     const detail = (await r.text()).slice(0, 200);
     throw protocolError('apiFailed', `${method} ${path} failed (${r.status}): ${detail}`, method, path, r.status, detail);
   }
+  if (!expectJson) return;
   const text = await r.text(); // some calls (delete) answer with an empty body
   return text && JSON.parse(text);
 }
 
 // --- vault --------------------------------------------------------------
 
+export async function checkSyncKey(sync, key) {
+  const serverKeyId = responseValue(responseValue(sync, 'UserDecryption'), 'UserKeyId');
+  if (typeof serverKeyId === 'string' && serverKeyId && serverKeyId.toLowerCase() !== await vaultKeyId(key)) {
+    throw protocolError('vaultKeyChanged', 'The vault encryption key changed. Sign in again to sync it.');
+  }
+}
+
 const collator = new Intl.Collator();
 const PUBLIC_PASSKEY_FIELDS = ['credentialId', 'rpId', 'userName'];
-const summaryFlags = ['note', 'hasPassword', 'hasTotp', 'hasFields', 'reprompt', 'viewPassword'];
+const summaryFlags = ['note', 'hasPassword', 'hasTotp', 'hasFields', 'reprompt', 'viewPassword', 'autofillDisabled'];
 const summaryFields = new Set(['id', 'rev', 'a', 'name', 'username', 'uris', 'm', 'uriStamp', 'passkeys', ...summaryFlags]);
 const isString = value => typeof value === 'string';
 const optionalString = value => value == null || isString(value);
@@ -286,6 +412,7 @@ export function toVaultSummary(item) {
     m: item.m, note: !!(item.notes || item.note) || undefined, hasPassword: !!(item.password || item.hasPassword) || undefined,
     hasTotp: !!(item.totp || item.hasTotp) || undefined, hasFields: !!(item.fields?.length || item.hasFields) || undefined,
     reprompt: item.reprompt || undefined, viewPassword: item.viewPassword === false ? false : undefined,
+    autofillDisabled: (item.autofillDisabled || item.autofillOnPageLoad === false) || undefined,
     passkeys: item.passkeys?.map(p => Object.fromEntries(PUBLIC_PASSKEY_FIELDS.map(k => [k, p[k] ?? '']))),
   };
   if (item.a != null) result.a = item.a;
@@ -320,17 +447,17 @@ function cipherKeyResolver(profile, userKey) {
 
 export const loginOrganizationKey = (profile, userKey, organizationId) => cipherKeyResolver(profile, userKey)({ organizationId });
 
-function readPasskeys(login, key, fields) {
+function readPasskeys(login, decode, fields) {
   if (!login.fido2Credentials?.length) return undefined;
   return Promise.all(login.fido2Credentials.map(async f =>
-    Object.fromEntries(await Promise.all(fields.map(async k => [k, await decStr(f[k], key)])))));
+    Object.fromEntries(await Promise.all(fields.map(async k => [k, await decode(f[k])])))));
 }
 
 const fillable = f => f && (f.type === 0 || f.type === 1);
-function readFields(c, key) {
+function readFields(c, decode) {
   if (!c.fields?.length) return undefined;
   return Promise.all(c.fields.filter(fillable).map(async f => {
-    const [name, value] = await Promise.all([decStr(f.name, key), decStr(f.value, key)]);
+    const [name, value] = await Promise.all([decode(f.name), decode(f.value)]);
     return { type: f.type, name, value };
   }));
 }
@@ -346,8 +473,11 @@ export function requiresUriChecksums(profile) {
 export async function uriSourceStamp(c, profile) {
   const rows = Array.isArray(c.login?.uris) ? c.login.uris : [];
   const uris = rows.map(u => [u?.uri ?? null, u?.uriChecksum ?? null, u?.match ?? null]);
-  return b64(await sha256(JSON.stringify([!!c.key || requiresUriChecksums(profile), c.key ?? null,
-    c.organizationId ?? null, uris])));
+  const source = [!!c.key || requiresUriChecksums(profile), c.key ?? null, c.organizationId ?? null, uris];
+  // A sealed blob authenticates its own URIs. For a structured response,
+  // its Data mirror must not substitute for the actual Login URI list.
+  if (typeof c.data === 'string' && c.data) source.push(c.data);
+  return b64(await sha256(JSON.stringify(source)));
 }
 
 async function verifiedLoginUris(c, key, profile) {
@@ -366,47 +496,56 @@ async function verifiedLoginUris(c, key, profile) {
 }
 
 async function readLogin(c, key, purpose, profile, stamp) {
-  const l = c.login || {};
+  const sealed = cipherBlob(c);
+  const blob = sealed && await openLoginBlob(sealed, key, decrypt, unb64);
+  const source = blob || c, l = blob?.typeData ?? c.login ?? {};
+  const decode = blob ? value => value == null ? '' : String(value) : encrypted => decStr(encrypted, key);
   const base = { id: c.id, rev: c.revisionDate, reprompt: c.reprompt === 1 || undefined,
     viewPassword: c.viewPassword === false ? false : undefined };
-  if (purpose === 'password' || purpose === 'totp') return { ...base, [purpose]: await decStr(l[purpose], key) };
-  if (purpose === 'passkey') return { ...base, passkeys: await readPasskeys(l, key, PASSKEY_FIELDS) };
+  if (purpose === 'password' || purpose === 'totp') return { ...base, [purpose]: await decode(l[purpose]) };
+  if (purpose === 'passkey') return { ...base, passkeys: await readPasskeys(l, decode, PASSKEY_FIELDS) };
   if (purpose === 'fill') {
     const [username, password, totp, fields] = await Promise.all([
-      decStr(l.username, key), decStr(l.password, key), decStr(l.totp, key), readFields(c, key),
+      decode(l.username), decode(l.password), decode(l.totp), readFields(source, decode),
     ]);
     return { ...base, username, password, totp, fields };
   }
   const review = purpose === 'review', editing = purpose === 'edit' || review;
   if (!editing && purpose !== 'summary' && purpose !== 'full') throw new Error('Unknown login operation');
   const [name, username, uris, passkeys] = await Promise.all([
-    decStr(c.name, key), decStr(l.username, key), verifiedLoginUris(c, key, profile),
-    editing ? undefined : readPasskeys(l, key, purpose === 'summary' ? PUBLIC_PASSKEY_FIELDS : PASSKEY_FIELDS),
+    decode(source.name), decode(l.username), blob ? blobLoginUris(l) : verifiedLoginUris(c, key, profile),
+    editing ? undefined : readPasskeys(l, decode, purpose === 'summary' ? PUBLIC_PASSKEY_FIELDS : PASSKEY_FIELDS),
   ]);
   const display = { ...base, name, username, ...uris, passkeys, uriStamp: stamp ?? await uriSourceStamp(c, profile) };
   if (purpose === 'summary') {
-    const summary = { ...display, note: !!c.notes || undefined, hasPassword: !!l.password || undefined,
-      hasTotp: !!l.totp || undefined, hasFields: c.fields?.some(fillable) || undefined };
+    const summary = { ...display, note: !!source.notes || undefined, hasPassword: !!l.password || undefined,
+      hasTotp: !!l.totp || undefined, hasFields: source.fields?.some(fillable) || undefined,
+      autofillDisabled: l.autofillOnPageLoad === false || undefined };
     if (!isSummary(summary)) throw protocolError('invalidVaultCache', 'Invalid vault cache');
     return summary;
   }
   const hidden = editing && c.viewPassword === false;
   const [notes, password, totp, fields] = await Promise.all([
-    decStr(c.notes, key), hidden ? undefined : decStr(l.password, key),
-    hidden ? undefined : decStr(l.totp, key), editing ? undefined : readFields(c, key),
+    decode(source.notes), hidden ? undefined : decode(l.password),
+    hidden ? undefined : decode(l.totp), editing ? undefined : readFields(source, decode),
   ]);
   if (!review) return { ...display, raw: c, key, notes, password, totp, fields };
   const created = l.fido2Credentials?.[0]?.creationDate;
   const passkeyCreatedAt = typeof created === 'string' && Number.isFinite(Date.parse(created))
     ? new Date(created).toISOString() : undefined;
-  const custom = await Promise.all((c.fields || []).map(async f => ({
-    type: f.type, name: await decStr(f.name, key), linkedId: f.linkedId ?? null,
-    value: f.type === 3 ? null : (f.type === 1 && hidden ? '' : await decStr(f.value, key)),
+  const custom = await Promise.all((source.fields || []).map(async f => ({
+    type: f.type, name: await decode(f.name), linkedId: f.linkedId ?? null,
+    value: f.type === 3 ? null : (f.type === 1 && hidden ? '' : await decode(f.value)),
   })));
   return { ...display, raw: c, key, notes, password, totp, fields: custom, reprompt: c.reprompt === 1,
     organizationId: c.organizationId ?? null, collectionIds: c.collectionIds || [], folderId: c.folderId ?? null,
     favorite: !!c.favorite, autofillOnPageLoad: l.autofillOnPageLoad ?? null,
     httpAuthenticationEnabled: l.httpAuthenticationEnabled === true, hasPasskey: !!l.fido2Credentials?.length, passkeyCreatedAt };
+}
+
+function blobLoginUris(login) {
+  const rows = (login.uris || []).filter(row => typeof row.uri === 'string' && row.uri);
+  return { uris: rows.map(row => row.uri), m: rows.some(row => row.match != null) ? rows.map(row => row.match ?? null) : undefined };
 }
 
 export async function decryptLogin(raw, profile, userKey, purpose = 'full') {
@@ -451,7 +590,7 @@ export const decryptVault = (sync, userKey, prev) => readVault(sync, userKey, pr
 // into a fresh item key before sharing. Never wrap the personal vault key for
 // the organization. This also rotates history, passkey and attachment metadata.
 async function rotateCipher(value, from, to) {
-  if (typeof value === 'string' && value.startsWith('2.') && value.includes('|')) {
+  if (typeof value === 'string' && ((value.startsWith('2.') && value.includes('|')) || /^7\.[A-Za-z0-9+/]+=*$/.test(value))) {
     const bytes = await decrypt(value, from);
     try { return await encrypt(bytes, to); } finally { bytes.fill(0); }
   }
@@ -463,15 +602,26 @@ async function rotateCipher(value, from, to) {
 
 // item: a decryptVault() entry to edit, or null to create. Starts from the synced (still encrypted) cipher so
 // fields this client doesn't show (custom fields, passkeys, attachments, history) are sent back untouched.
-export async function saveCipher(s, userKey, item, v, authorize) {
+export async function saveCipher(s, userKey, item, v, authorize, confirm) {
   if (item?.raw?.edit === false) throw protocolError('readOnlyLogin', 'This login is read-only');
   if (item && (!item.raw || typeof item.raw !== 'object' || !item.id)) throw protocolError('loginIncomplete', 'Login data is incomplete; sync and try again');
+  const sealed = cipherBlob(item?.raw);
+  if (item?.raw.viewPassword === false && v?.review?.removePasskey) {
+    throw protocolError('readOnlyLogin', 'This login is read-only');
+  }
   if (!v || !Array.isArray(v.uris)) throw protocolError('invalidLoginUrls', 'Login URLs are invalid');
   const c = item ? structuredClone(item.raw) : { type: 1, organizationId: null, folderId: null, favorite: false, reprompt: 0, login: {} };
   const org = v.review?.organizationId, changeOwner = !!org && !c.organizationId;
   if (org && c.organizationId && c.organizationId !== org) throw protocolError('invalidLoginLocation', 'The selected owner is unavailable');
   let key = item?.key || userKey, generated;
   try {
+    let blob = sealed && await openLoginBlob(sealed, key, decrypt, unb64);
+    if (!item && !org && userKey.length !== 64) {
+      generated = crypto.getRandomValues(new Uint8Array(64));
+      key = generated;
+      c.key = await wrapVaultKey(key, userKey);
+      blob = { typeData: { type: 'login', httpAuthenticationEnabled: false } };
+    }
     if (changeOwner) {
       if (!c.key && c.attachments?.some(a => !a.key)) throw protocolError('legacyAttachmentShare', 'This attachment must be migrated before sharing');
       const ownerKey = await loginOrganizationKey(v.profile, userKey, org);
@@ -481,15 +631,85 @@ export async function saveCipher(s, userKey, item, v, authorize) {
           if (item) await rotateCipher(c, key, generated);
           key = generated;
         }
-        c.key = await encrypt(key, ownerKey);
+        c.key = await wrapVaultKey(key, ownerKey);
         c.organizationId = org;
       } finally { clearKey(ownerKey); }
     }
-    return await writeLoginCipher(s, key, item, v, c, authorize, changeOwner);
+    if (blob) {
+      updateLoginBlob(blob, c, item, v);
+      c.data = await sealLoginBlob(blob, key, wrapVaultKey, b64);
+      for (const field of ['name', 'notes', 'login', 'fields', 'passwordHistory']) delete c[field];
+    } else {
+      // Bitwarden Cloud treats a supplied Data string as authoritative. Its
+      // read response echoes the old legacy payload in Data and Login.
+      delete c.data;
+      await writeLoginFields(key, item, v, c, changeOwner);
+    }
+    if (!c.organizationId) c.encryptedByKeyId = await vaultKeyId(userKey);
+    return await submitLoginCipher(s, item, v, c, authorize, changeOwner, confirm);
   } finally { clearKey(generated); }
 }
 
-async function writeLoginCipher(s, key, item, v, c, authorize, changeOwner) {
+function copyLoginSettings(c, review) {
+  if (Object.hasOwn(review, 'folderId')) c.folderId = review.folderId;
+  if (Object.hasOwn(review, 'favorite')) c.favorite = review.favorite;
+  if (Object.hasOwn(review, 'reprompt')) c.reprompt = review.reprompt ? 1 : 0;
+}
+
+function copyLoginOptions(login, review) {
+  if (Object.hasOwn(review, 'autofillOnPageLoad')) login.autofillOnPageLoad = review.autofillOnPageLoad;
+  if (Object.hasOwn(review, 'httpAuthenticationEnabled')) login.httpAuthenticationEnabled = review.httpAuthenticationEnabled;
+  if (review.removePasskey) login.fido2Credentials = [];
+}
+
+function loginUriMatch(item, review, uri, index) {
+  if (review.uris) return review.uris[index].match ?? null;
+  const previous = item?.uris.indexOf(uri) ?? -1;
+  const slot = previous >= 0 ? previous : index;
+  return item?.uriStamp ? item.m?.[slot] ?? null : item?.raw.login?.uris?.[slot]?.match ?? null;
+}
+
+function updateLoginBlob(blob, c, item, value) {
+  const review = value.review || {}, login = blob.typeData;
+  const hidden = item?.raw.viewPassword === false;
+  blob.name = value.name;
+  blob.notes = value.notes || null;
+  login.username = value.username || null;
+  if (!hidden) {
+    if (login.password && login.password !== value.password) {
+      const now = new Date().toISOString();
+      blob.passwordHistory = [{ password: login.password, lastUsedDate: now }, ...(blob.passwordHistory || [])].slice(0, 5);
+      login.passwordRevisionDate = now;
+    }
+    login.password = value.password || null;
+    login.totp = value.totp || null;
+  }
+  copyLoginSettings(c, review);
+  copyLoginOptions(login, review);
+  if (review.fields) {
+    const concealed = hidden ? (blob.fields || []).filter(field => field.type === 1) : [];
+    let index = 0;
+    blob.fields = review.fields.map(field => {
+      if (hidden && field.type === 1) {
+        const original = concealed[index++];
+        if (!original || field.value || field.name !== (original.name ?? '')) throw protocolError('readOnlyLogin', 'This login is read-only');
+        return original;
+      }
+      return { name: field.name || null, type: field.type, value: field.type === 3 ? null : field.value || null,
+        linkedId: field.type === 3 ? field.linkedId : null };
+    });
+    if (index !== concealed.length) throw protocolError('readOnlyLogin', 'This login is read-only');
+  }
+  if (!item || review.uris || value.uris.some((uri, i) => uri !== item.uris[i]) || value.uris.length !== item.uris.length) {
+    login.uris = value.uris.map((uri, i) => ({ uri, match: loginUriMatch(item, review, uri, i) }));
+  }
+  if (value.passkey) {
+    const { counter, discoverable, ...passkey } = value.passkey;
+    login.fido2Credentials = [{ ...passkey, counter: Number(counter), discoverable: discoverable === 'true' }];
+  }
+}
+
+async function writeLoginFields(key, item, v, c, changeOwner) {
   const e = x => x ? encrypt(x, key) : null;
   const review = v.review || {};
   c.login ||= {};
@@ -499,53 +719,69 @@ async function writeLoginCipher(s, key, item, v, c, authorize, changeOwner) {
     c.passwordHistory = [{ password: c.login.password, lastUsedDate: now }, ...(c.passwordHistory || [])].slice(0, 5);
     c.login.passwordRevisionDate = now;
   }
-  c.name = await e(v.name);
-  c.notes = await e(v.notes);
-  if (Object.hasOwn(review, 'folderId')) c.folderId = review.folderId;
-  if (Object.hasOwn(review, 'favorite')) c.favorite = review.favorite;
-  if (Object.hasOwn(review, 'reprompt')) c.reprompt = review.reprompt ? 1 : 0;
-  if (Object.hasOwn(review, 'autofillOnPageLoad')) c.login.autofillOnPageLoad = review.autofillOnPageLoad;
-  if (Object.hasOwn(review, 'httpAuthenticationEnabled')) c.login.httpAuthenticationEnabled = review.httpAuthenticationEnabled;
-  if (review.removePasskey) c.login.fido2Credentials = [];
-  if (review.fields) c.fields = await Promise.all(review.fields.map(async f => ({
-    type: f.type, name: await e(f.name), value: f.type === 3 ? null : await e(f.value), linkedId: f.type === 3 ? f.linkedId : null,
-  })));
-  c.login.username = await e(v.username);
+  // Retain unchanged ciphertext, especially on servers that update only
+  // folder or favorite metadata for a restricted organization item.
+  const changed = (value, original, encrypted) => item && value === original ? encrypted : e(value);
+  c.name = await changed(v.name, item?.name, c.name);
+  c.notes = await changed(v.notes, item?.notes, c.notes);
+  copyLoginSettings(c, review);
+  copyLoginOptions(c.login, review);
+  if (review.fields) {
+    // Users with concealed passwords can edit visible fields. Keep each
+    // concealed row's ciphertext, in order, even when visible rows move.
+    const concealed = hidden ? (c.fields || []).filter(f => f.type === 1) : [];
+    let index = 0;
+    const invalid = () => protocolError('readOnlyLogin', 'This login is read-only');
+    c.fields = await Promise.all(review.fields.map(async f => {
+      if (hidden && f.type === 1) {
+        const original = concealed[index++];
+        if (!original || f.value || f.name !== await decStr(original.name, key)) throw invalid();
+        return original;
+      }
+      return { type: f.type, name: await e(f.name), value: f.type === 3 ? null : await e(f.value), linkedId: f.type === 3 ? f.linkedId : null };
+    }));
+    if (index !== concealed.length) throw invalid();
+  }
+  c.login.username = await changed(v.username, item?.username, c.login.username);
   if (!hidden) {
-    c.login.password = await e(v.password);
-    c.login.totp = await e(v.totp);
+    c.login.password = await changed(v.password, item?.password, c.login.password);
+    c.login.totp = await changed(v.totp, item?.totp, c.login.totp);
   }
   // Keep encrypted URLs omitted from an older offline profile's verified view
   // when a user is saving an unrelated field. Never sign an omitted URL.
   const sameUris = item && !(changeOwner && !item.raw.key) && item.uris.length === v.uris.length && item.uris.every((uri, n) =>
     uri === v.uris[n] && (!review.uris || (review.uris[n].match ?? null) === (item.m?.[n] ?? null)));
   if (!sameUris) c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
-    const i = item?.uris.indexOf(u) ?? -1; // an edited URL keeps the match type of the one in its place
     return {
       uri: await encrypt(u, key),
       uriChecksum: await encrypt(b64(await sha256(u)), key), // official clients drop a URI whose checksum doesn't match
-      match: review.uris ? review.uris[n].match ?? null : item?.uriStamp ? item.m?.[i >= 0 ? i : n] ?? null : item?.raw.login?.uris?.[i >= 0 ? i : n]?.match ?? null,
+      match: loginUriMatch(item, review, u, n),
     };
   }));
   // one passkey per login, as in the official clients: saving one replaces the old
   if (v.passkey) c.login.fido2Credentials = [{
     ...Object.fromEntries(await Promise.all(PASSKEY_FIELDS.map(async (k) => [k, await e(v.passkey[k])]))), creationDate: v.passkey.creationDate }];
   delete c.login.uri; // legacy single-URI field; the server would append it to uris
-  if (c.attachments) c.attachments2 = Object.fromEntries(c.attachments.map((a) => [a.id, { fileName: a.fileName, key: a.key }]));
-  delete c.attachments;
-  c.encryptedFor = JSON.parse(atob(s.tokens.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; // user id from the JWT
-  if (changeOwner) {
-    if (item) c.lastKnownRevisionDate = c.revisionDate;
-    return api(s, item ? `/ciphers/${item.id}/share` : '/ciphers/create', item ? 'PUT' : 'POST',
-      { cipher: c, collectionIds: review.collectionIds }, authorize);
-  }
-  if (!item) return api(s, '/ciphers', 'POST', c, authorize);
-  c.lastKnownRevisionDate = c.revisionDate;
-  return api(s, `/ciphers/${item.id}`, 'PUT', c, authorize);
+}
+
+function submitLoginCipher(s, item, v, c, authorize, changeOwner, confirm) {
+  const review = v.review || {};
+  const request = {
+    type: c.type, organizationId: c.organizationId, folderId: c.folderId, favorite: c.favorite,
+    reprompt: c.reprompt, key: c.key, archivedDate: c.archivedDate, name: c.name, notes: c.notes,
+    login: c.login, fields: c.fields, passwordHistory: c.passwordHistory, data: c.data,
+    encryptedByKeyId: c.encryptedByKeyId,
+    encryptedFor: JSON.parse(atob(s.tokens.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub,
+    lastKnownRevisionDate: item ? c.revisionDate : undefined,
+    attachments2: c.attachments ? Object.fromEntries(c.attachments.map(a => [a.id, { fileName: a.fileName, key: a.key }])) : undefined,
+  };
+  const path = item ? '/ciphers/' + encodeURIComponent(item.id) + (changeOwner ? '/share' : '') : changeOwner ? '/ciphers/create' : '/ciphers';
+  const payload = changeOwner ? { cipher: request, collectionIds: review.collectionIds } : request;
+  return api(s, path, item ? 'PUT' : 'POST', payload, authorize).then(response => confirm ? confirm(response, request) : response);
 }
 
 // Moves an item to the trash, as the official clients' Delete does (restorable there for 30 days).
-export const deleteCipher = (s, id) => api(s, `/ciphers/${id}/delete`, 'PUT');
+export const deleteCipher = (s, id) => api(s, `/ciphers/${encodeURIComponent(id)}/delete`, 'PUT', undefined, undefined, { expectJson: false });
 
 // The list includes ICANN and private suffixes (for example github.io and pages.dev).
 const psl = (() => {
@@ -595,15 +831,16 @@ export function isPublicSuffix(host) {
 // WebAuthn related origins (L3 5.11.1): may `origin` use an rpId whose /.well-known/webauthn returned `json`?
 // Like Chrome, only the first 5 distinct registrable-domain labels in the list count.
 export function relatedOrigin(json, origin) {
+  if (!Array.isArray(json?.origins) || !json.origins.every(candidate => typeof candidate === 'string')) return false;
   const seen = new Set();
-  for (const o of Array.isArray(json?.origins) ? json.origins : []) {
+  for (const o of json.origins) {
     let u;
     try { u = new URL(o); } catch { continue; }
     const host = normalizeHost(u.hostname);
     if (!host || ipHost(host) || isPublicSuffix(host)) continue;
     const label = baseDomain(host).split('.')[0];
     if (seen.size >= 5 && !seen.has(label)) continue;
-    if (u.origin === origin) return true;
+    if (o === origin) return true;
     seen.add(label);
   }
   return false;

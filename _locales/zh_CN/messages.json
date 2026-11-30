@@ -928,6 +928,12 @@
   "preloginFailed": {
     "message": "无法连接服务器（预登录失败）"
   },
+  "invalidPreloginKdf": {
+    "message": "服务器返回的密钥派生强度低于 Bitwarden 的要求。"
+  },
+  "vaultKeyChanged": {
+    "message": "密码库加密密钥已变更。请重新登录后同步。"
+  },
   "unsupportedTwoFactor": {
     "message": "请使用身份验证器或邮箱完成两步登录"
   },
@@ -1083,6 +1089,64 @@
   },
   "rvUnlockDetails": {
     "message": "解锁更多字段"
+  },
+  "uriMatchDetection": {
+    "message": "网址匹配方式"
+  },
+  "matchDefault": {
+    "message": "默认"
+  },
+  "matchDomain": {
+    "message": "基础域名"
+  },
+  "matchHost": {
+    "message": "主机"
+  },
+  "matchStartsWith": {
+    "message": "开头匹配"
+  },
+  "matchExact": {
+    "message": "完全匹配"
+  },
+  "matchRegex": {
+    "message": "正则表达式"
+  },
+  "matchNever": {
+    "message": "从不匹配"
+  },
+  "loginPageAutofill": {
+    "message": "页面加载时自动填充"
+  },
+  "autofillYes": {
+    "message": "启用"
+  },
+  "autofillNo": {
+    "message": "停用"
+  },
+  "unsupportedLoginFormat": {
+    "message": "此登录条目使用了暂不支持的加密版本。"
+  },
+  "invalidLoginBlob": {
+    "message": "无法验证或解密此登录条目。"
+  },
+  "loginCollectionsIncomplete": {
+    "message": "登录条目的内容已保存。请同步密码库并核对集合归属。$DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "loginSavedCacheError": {
+    "message": "登录条目已保存到服务器。请同步密码库以刷新本地副本。$DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "loginSaveUnconfirmed": {
+    "message": "尚未收到服务器的保存确认。请先同步密码库并核对条目，再决定是否重试。"
   },
   "invalidLoginLocation": {
     "message": "文件夹、所有者或集合已变更。请同步密码库并重新选择。"

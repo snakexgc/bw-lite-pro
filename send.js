@@ -1,9 +1,12 @@
 import { api, b64, b64u, clearKey, decrypt, encrypt, encryptFile, vaultServerUrl } from './bw.js';
+import { withStateLock } from './coord.js';
 
 const te = new TextEncoder(), td = new TextDecoder();
 const DAY = 86400000;
 const MAX_FILE = 500 * 1024 * 1024;
 const NONE = 2, PASSWORD = 1;
+const sdkSendFlag = 'pm-30110-sdk-sends-api';
+const SEND_CONFIG_TTL = 60 * 60e3;
 const validId = id => typeof id === 'string' && /^[\w-]+$/.test(id);
 const fail = messageId => { throw Object.assign(new Error(messageId), { messageId, messageArgs: [] }); };
 const pathFor = id => {
@@ -137,44 +140,97 @@ async function checkAccess(authorize) {
   if (authorize && !await authorize()) fail('vaultClosedDuringSave');
 }
 
+async function fetchSdkSendFlag(session, authorize) {
+  let config;
+  try { config = await api(session, '/config', 'GET', undefined, authorize); }
+  catch (error) {
+    const status = error.messageId === 'apiFailed' ? error.messageArgs?.[2] : undefined;
+    if (error.messageId === 'vaultClosedDuringSave' || error.messageId === 'loginChanged' ||
+        error.messageId === 'sessionExpired' || [401, 403].includes(status)) throw error;
+    return [404, 405].includes(status) ? false : null;
+  }
+  if (!config || typeof config !== 'object') return null;
+  return (config.featureStates ?? config.FeatureStates)?.[sdkSendFlag] === true;
+}
+
+async function useSdkSendApi(session, authorize) {
+  if (!session.sendConfig) return (await fetchSdkSendFlag(session, authorize)) ?? false;
+  const { storage, key } = session.sendConfig;
+  return withStateLock(async () => {
+    await checkAccess(authorize);
+    const entry = (await storage.get(key).catch(() => ({})))[key];
+    const cached = entry?.server === session.server ? entry : null;
+    const age = Date.now() - cached?.checkedAt;
+    if (age >= 0 && age < SEND_CONFIG_TTL) return cached.sdk;
+
+    const sdk = await fetchSdkSendFlag(session, authorize);
+    if (sdk == null) return cached?.sdk ?? false;
+    await withStateLock(async () => {
+      await checkAccess(authorize);
+      await storage.set({ [key]: { server: session.server, checkedAt: Date.now(), sdk } }).catch(() => {});
+    });
+    return sdk;
+  }, `bwlite:send-config:${key}`);
+}
+
+async function putAzure(url, body, headers, authorize) {
+  const target = new URL(url);
+  if (target.protocol !== 'https:' || target.username || target.password) fail('sendInvalidResponse');
+  // Azure authorizes this request with the SAS URL.
+  await checkAccess(authorize);
+  return fetch(target, { method: 'PUT', headers, body, credentials: 'omit', redirect: 'error',
+    referrerPolicy: 'no-referrer', cache: 'no-store' });
+}
+
+async function azureSdkUpload(url, data, renewUrl, authorize) {
+  async function put(target) {
+    const version = new URL(target).searchParams.get('sv');
+    const result = await putAzure(target, data, {
+      'Content-Type': 'application/octet-stream', 'x-ms-blob-type': 'BlockBlob',
+      ...(version && { 'x-ms-version': version }),
+    }, authorize);
+    if (!result.ok) fail('sendUploadFailed');
+  }
+  try { await put(url); }
+  catch (error) {
+    if (error.messageId === 'vaultClosedDuringSave' || error.messageId === 'sendInvalidResponse') throw error;
+    await checkAccess(authorize);
+    await put(await renewUrl());
+  }
+}
+
 async function azureUpload(url, data, renewUrl, authorize) {
   async function put(body, params, blob = false) {
     let target = new URL(url);
     if (Date.parse(target.searchParams.get('se')) < Date.now() + 1000) {
-      url = (await renewUrl()).url;
+      url = await renewUrl();
       target = new URL(url);
     }
-    if (target.protocol !== 'https:' || target.username || target.password) fail('sendInvalidResponse');
     for (const [name, value] of Object.entries(params)) target.searchParams.set(name, value);
     const headers = { 'x-ms-version': target.searchParams.get('sv') || '2020-10-02', 'x-ms-date': new Date().toUTCString() };
     if (blob) headers['x-ms-blob-type'] = 'BlockBlob';
-    // SAS authorizes the storage request; never forward the vault bearer or cookies.
-    await checkAccess(authorize);
-    const result = await fetch(target, { method: 'PUT', headers, body, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    const result = await putAzure(target, body, headers, authorize);
     if (result.status !== 201) fail('sendUploadFailed');
   }
   if (data.size <= 256 * 1024 * 1024) return put(data, {}, true);
-  // Blob.slice shares the encrypted backing data. 4 MiB blocks also work on
-  // storage accounts using older Azure service versions.
-  const blockSize = 4 * 1024 * 1024, ids = [];
-  for (let offset = 0; offset < data.size; offset += blockSize) {
-    const id = btoa(String(ids.length).padStart(8, '0'));
-    await put(data.slice(offset, offset + blockSize), { comp: 'block', blockid: id });
-    ids.push(id);
-  }
-  await put('<BlockList>' + ids.map(id => '<Latest>' + id + '</Latest>').join('') + '</BlockList>', { comp: 'blocklist' });
+  // One Azure block can hold the largest supported Send. Commit it with the
+  // same block ID and XML format used by the Bitwarden browser extension.
+  const id = btoa('0'.repeat(48));
+  await put(data, { comp: 'block', blockid: id });
+  await put(`<?xml version="1.0" encoding="utf-8"?><BlockList><Latest>${id}</Latest></BlockList>`, { comp: 'blocklist' });
 }
 
-async function uploadFile(session, reservation, data, fileName, authorize) {
+async function uploadFile(session, reservation, data, fileName, sdk, authorize) {
   const row = reservation.sendResponse;
   if (!validId(row.file?.id)) fail('sendInvalidResponse');
   const path = pathFor(row.id) + '/file/' + row.file.id;
   if (reservation.fileUploadType === 0) {
     const form = new FormData();
-    form.append('data', data, fileName);
-    await api(session, path, 'POST', form, authorize);
+    form.append('data', data, sdk ? row.file.fileName : fileName);
+    await api(session, path, 'POST', form, authorize, { expectJson: false });
   } else if (reservation.fileUploadType === 1) {
-    await azureUpload(reservation.url, data, () => api(session, path, 'GET', undefined, authorize), authorize);
+    const renewUrl = async () => (await api(session, path, 'GET', undefined, authorize)).url;
+    await (sdk ? azureSdkUpload : azureUpload)(reservation.url, data, renewUrl, authorize);
   } else fail('sendInvalidResponse');
 }
 
@@ -183,6 +239,7 @@ async function uploadFile(session, reservation, data, fileName, authorize) {
 export async function createSend(session, userKey, draft, authorize) {
   sendBase(session.server);
   validate(draft);
+  const sdk = await useSdkSendApi(session, authorize);
   const seed = crypto.getRandomValues(new Uint8Array(16));
   let request, data, key;
   try {
@@ -190,8 +247,10 @@ export async function createSend(session, userKey, draft, authorize) {
     request = {
       type: draft.type === 'text' ? 0 : 1,
       key: await encrypt(seed, userKey), name: await encrypt(draft.name, key),
-      notes: draft.notes ? await encrypt(draft.notes, key) : null, disabled: !!draft.disabled, hideEmail: !!draft.hideEmail,
-      deletionDate: draft.deletionDate, expirationDate: draft.expirationDate ?? null, maxAccessCount: draft.maxAccessCount ?? null,
+      notes: draft.notes ? await encrypt(draft.notes, key) : sdk ? undefined : null,
+      disabled: !!draft.disabled, hideEmail: !!draft.hideEmail, deletionDate: draft.deletionDate,
+      expirationDate: draft.expirationDate ?? (sdk ? undefined : null),
+      maxAccessCount: draft.maxAccessCount ?? (sdk ? undefined : null),
       authType: draft.password ? PASSWORD : NONE,
     };
     if (draft.password) request.password = await passwordProof(draft.password, seed);
@@ -213,9 +272,16 @@ export async function createSend(session, userKey, draft, authorize) {
   if (!validId(row?.id)) fail('sendInvalidResponse');
   const rollback = { server: session.server, tokens: { access: session.tokens.access } };
   try {
-    if (reservation) await uploadFile(session, reservation, data, request.file.fileName, authorize);
+    if (reservation) await uploadFile(session, reservation, data, request.file.fileName, sdk, authorize);
     await checkAccess(authorize);
     const result = await readSend(row, userKey, session.server);
+    if (sdk) {
+      // The SDK path reads the encrypted Send back after a successful mutation.
+      // If that read fails, the authenticated create response already confirms the new Send.
+      const refreshed = await getSend(session, userKey, result, authorize).catch(() => null);
+      await checkAccess(authorize);
+      return refreshed ?? result;
+    }
     await checkAccess(authorize);
     return result;
   } catch (error) {
@@ -227,5 +293,5 @@ export async function createSend(session, userKey, draft, authorize) {
 
 export async function deleteSend(session, id, authorize) {
   sendBase(session.server);
-  return api(session, pathFor(id), 'DELETE', undefined, authorize);
+  return api(session, pathFor(id), 'DELETE', undefined, authorize, { expectJson: false });
 }

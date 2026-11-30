@@ -1,7 +1,9 @@
-import { decrypt, encrypt, loginOrganizationKey, clearKey } from './bw.js';
+import { api, decrypt, encrypt, loginOrganizationKey, clearKey } from './bw.js';
 
 const decoder = new TextDecoder();
 const empty = () => ({ organizations: [], folders: [], collections: [], allowPersonal: true });
+const issue = messageId => Object.assign(new Error(messageId), { messageId, messageArgs: [] });
+const sameIds = (ids, other) => ids.length === other.length && ids.every(id => other.includes(id));
 
 // Folder names use the user's key. Collection names use their organization's
 // key. Keep the resulting display catalog encrypted with this vault's key.
@@ -54,11 +56,60 @@ export function acceptsLoginLocation(options, values, original) {
   if ((organizationId !== oldOrg || options.synchronized) && !options.organizations.some(o => o.id === organizationId)) return false;
   if (organizationId !== oldOrg && original?.raw?.permissions?.share === false) return false;
   const previous = original?.collectionIds || [], selected = values.collectionIds;
-  if (oldOrg === organizationId && selected.length === previous.length && selected.every(id => previous.includes(id))) return true;
+  if (oldOrg === organizationId && sameIds(selected, previous)) return true;
+  if (oldOrg && (original?.raw?.viewPassword === false || original?.raw?.edit === false)) return false;
   if (!selected.length) return false;
   const available = options.collections.filter(c => c.organizationId === organizationId);
   const editable = id => available.find(c => c.id === id && !c.readOnly);
   if (previous.some(id => !selected.includes(id) && !editable(id))) return false;
   const sharedOnly = previous.length && previous.every(id => available.some(c => c.id === id && c.type === 0));
   return selected.every(id => previous.includes(id) || (editable(id) && !(sharedOnly && editable(id).type === 1)));
+}
+
+export async function prepareLoginLocation(local, accountId, key, item, changes) {
+  const location = {
+    organizationId: changes.organizationId === undefined ? item?.organizationId ?? null : changes.organizationId,
+    collectionIds: changes.collectionIds ?? item?.collectionIds ?? [],
+    folderId: changes.folderId === undefined ? item?.folderId ?? null : changes.folderId,
+  };
+  const transferring = location.organizationId && location.organizationId !== item?.organizationId;
+  const profileSlot = accountId + ':profile';
+  const profile = transferring ? (await local.get(profileSlot))[profileSlot] : undefined;
+  const organizationKey = p => p?.organizations?.find(org => org.id === location.organizationId)?.key;
+  async function validate() {
+    if (!acceptsLoginLocation(await readLoginOptions(local, accountId, key), location, item)) throw issue('invalidLoginLocation');
+    if (!transferring) return;
+    // The catalog, recipient key and sharing permission can change during encryption.
+    const cipherSlot = item && accountId + ':c:' + item.id;
+    const latest = await local.get(cipherSlot ? [profileSlot, cipherSlot] : profileSlot);
+    if (!organizationKey(profile) || organizationKey(latest[profileSlot]) !== organizationKey(profile) ||
+        (cipherSlot && (!latest[cipherSlot] || latest[cipherSlot].permissions?.share === false))) throw issue('invalidLoginLocation');
+  }
+  await validate();
+  const assignment = item?.organizationId && !sameIds(location.collectionIds, item.collectionIds || [])
+    ? { collections: location.collectionIds, originalCollections: item.collectionIds || [] } : null;
+  return { location, profile, validate, assignment };
+}
+
+// An existing organization's collection assignments use a second endpoint.
+// Check the remote membership first so an interrupted assignment can be retried.
+export async function applyLoginCollections({ local, accountId, key, server, raw, assignment, authorize }) {
+  const { collections, originalCollections } = assignment;
+  const organizationId = raw.organizationId;
+  const allowed = async () => {
+    if (!await authorize()) return false;
+    const options = await readLoginOptions(local, accountId, key);
+    return acceptsLoginLocation(options, { organizationId, collectionIds: collections },
+      { organizationId, collectionIds: originalCollections });
+  };
+  const path = '/ciphers/' + encodeURIComponent(raw.id);
+  const latest = await api(server, path + '/details', 'GET', undefined, allowed);
+  if (latest?.id !== raw.id || latest.organizationId !== organizationId || latest.edit === false ||
+      latest.viewPassword === false || latest.partialData != null || !Array.isArray(latest.collectionIds)) throw issue('loginChanged');
+  if (sameIds(latest.collectionIds, collections)) return { raw: latest, previousAssignmentRev: raw.revisionDate };
+  if (latest.revisionDate !== raw.revisionDate || !sameIds(latest.collectionIds, originalCollections)) throw issue('loginChanged');
+  const reply = await api(server, path + '/collections_v2', 'PUT', { collectionIds: collections }, allowed);
+  if (reply?.unavailable === true) return { raw, inaccessible: true };
+  if (reply?.cipher?.id !== latest.id || !sameIds(reply.cipher.collectionIds || [], collections)) throw issue('loginChanged');
+  return { raw: reply.cipher, previousAssignmentRev: latest.revisionDate };
 }

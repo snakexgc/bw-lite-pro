@@ -23,17 +23,24 @@ const draftFile = { ...base, type: 'file', file: new File([fileContents], 'fixtu
 let row, rawRequest, storeType = 0, failUpload = false, deleted = 0;
 let uploaded, authorized = true, changeAccessAfterReservation = false, lockDuringUpload = false;
 let corruptDeleted = false;
+let sdk = false, readBackFailed = false, readBacks = 0, rejectFirstAzurePut = false, renewals = 0;
+let configRequests = 0, configStatus = 200;
 const originalFetch = globalThis.fetch;
 const sas = 'https://storage.example.test/send-fixture?sv=2022-11-02&sig=fixture';
 globalThis.fetch = async (input, options) => {
   const url = new URL(input);
   const headers = new Headers(options.headers);
   if (url.origin === 'https://storage.example.test') {
-    assert.equal(url.href, sas);
+    assert.equal(url.href, renewals ? sas + '&renewed=1' : sas);
     assert.equal(options.method, 'PUT');
     assert.equal(headers.get('authorization'), null);
     assert.equal(headers.get('x-ms-blob-type'), 'BlockBlob');
     assert.equal(options.credentials, 'omit');
+    if (sdk) {
+      assert.equal(headers.get('content-type'), 'application/octet-stream');
+      assert.equal(headers.get('x-ms-date'), null);
+      if (rejectFirstAzurePut && !renewals) return new Response(null, { status: 403 });
+    }
     uploaded = Buffer.from(await options.body.arrayBuffer());
     if (lockDuringUpload) authorized = false;
     return new Response(null, { status: failUpload ? 403 : 201 });
@@ -41,17 +48,34 @@ globalThis.fetch = async (input, options) => {
   assert.equal(url.origin, new URL(session.server).origin);
   assert.equal(headers.get('authorization'), 'Bearer test-token');
   const path = url.pathname.replace('/warden/api', '');
+  if (path === '/config') {
+    assert.equal(options.method, 'GET');
+    configRequests++;
+    return Response.json({ featureStates: { 'pm-30110-sdk-sends-api': sdk } }, { status: configStatus });
+  }
   if (path === '/sends' && options.method === 'GET') return Response.json({ data: [
     { type: 2 }, row, { ...row, id: 'corrupt', key: 'invalid' }, { ...row, id: '../bad' },
   ] });
-  if (path === '/sends/' + row?.id && options.method === 'GET') return Response.json(row);
-  if (path === '/sends/s-1' && options.method === 'DELETE') { deleted++; return new Response(null, { status: 204 }); }
+  if (path === '/sends/' + row?.id && options.method === 'GET') {
+    readBacks++;
+    return Response.json(row, { status: readBackFailed ? 503 : 200 });
+  }
+  if (path === '/sends/s-1' && options.method === 'DELETE') {
+    assert.equal(headers.get('accept'), null);
+    deleted++;
+    return new Response(null, { status: 204 });
+  }
   if (path === '/sends/corrupt' && options.method === 'DELETE') {
     corruptDeleted = true;
     return new Response(null, { status: 204 });
   }
   if (path === '/sends/s-1/file/f-1') {
+    if (options.method === 'GET') {
+      renewals++;
+      return Response.json({ url: sas + '&renewed=1' });
+    }
     assert.ok(options.body instanceof FormData);
+    assert.equal(headers.get('accept'), null);
     assert.equal(headers.get('content-type'), null, 'Fetch supplies the multipart boundary');
     const part = options.body.get('data');
     assert.equal(part.name, row.file.fileName, 'server expects the encrypted filename in the form part');
@@ -169,6 +193,57 @@ try {
     assert.equal(deleted, count + 1, 'locking during the final upload rolls back its reservation');
   }
   await assert.rejects(createSend(session, key, { ...base, deletionDate: 'invalid' }), { messageId: 'sendInvalidData' });
+
+  sdk = true;
+  lockDuringUpload = false;
+  const readsBeforeCreate = readBacks;
+  const sdkDraft = { ...base, notes: '', maxAccessCount: null };
+  assert.equal((await createSend(session, key, sdkDraft)).text, base.text);
+  assert.equal(readBacks, readsBeforeCreate + 1);
+  for (const field of ['notes', 'expirationDate', 'maxAccessCount']) assert.equal(field in rawRequest, false);
+  readBackFailed = true;
+  const deletesBeforeReadFailure = deleted;
+  assert.equal((await createSend(session, key, sdkDraft)).text, base.text);
+  assert.equal(deleted, deletesBeforeReadFailure, 'a failed readback does not undo a confirmed Send');
+  readBackFailed = false;
+  storeType = 1;
+  rejectFirstAzurePut = true;
+  const sdkFile = await createSend(session, key, draftFile);
+  assert.equal(sdkFile.fileName, draftFile.file.name);
+  assert.equal(renewals, 1, 'the SDK upload renews a rejected SAS URL once');
+
+  const accountConfig = new Map();
+  const storage = {
+    get: async key => ({ [key]: accountConfig.get(key) }),
+    set: async entries => { for (const [key, value] of Object.entries(entries)) accountConfig.set(key, value); },
+  };
+  const firstSend = () => createSend({ ...session, sendConfig: { storage, key: 'first:sendConfig' } }, key, sdkDraft);
+  const beforeCache = configRequests;
+  await firstSend();
+  await firstSend();
+  assert.equal(configRequests, beforeCache + 1, 'new Send sessions for the same account share the cached mode');
+  assert.equal('notes' in rawRequest, false);
+
+  sdk = false;
+  await createSend({ ...session, sendConfig: { storage, key: 'second:sendConfig' } }, key, sdkDraft);
+  assert.equal(configRequests, beforeCache + 2, 'accounts on the same server still have independent config');
+  assert.equal(rawRequest.notes, null);
+
+  accountConfig.get('first:sendConfig').checkedAt -= 61 * 60e3;
+  configStatus = 503;
+  await firstSend();
+  assert.equal('notes' in rawRequest, false, 'a failed config refresh keeps the previous mode');
+  configStatus = 200;
+  await firstSend();
+  assert.equal(configRequests, beforeCache + 4);
+  assert.equal(rawRequest.notes, null, 'a successful refresh adopts the new mode');
+
+  accountConfig.delete('first:sendConfig');
+  configStatus = 404;
+  await firstSend();
+  await firstSend();
+  assert.equal(configRequests, beforeCache + 5, 'a legacy server without config is not checked again until the cache expires');
+  assert.equal(rawRequest.notes, null);
 
   // Encrypted by the published Bitwarden 2026.11.0 WASM SDK using synthetic
   // inputs (user key 0..63, Send seed sixteen 0x07 bytes).
