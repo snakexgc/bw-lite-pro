@@ -1,6 +1,6 @@
 // Bitwarden protocol: key derivation, EncString crypto, API calls, TOTP. No chrome.* here so it runs in Node tests too.
 import { PUBLIC_SUFFIX_LIST } from './vendor/public_suffix_list.js';
-import { cipherBlob, decryptCoseValue, encryptCoseValue, isVaultKey, openLoginBlob, sealLoginBlob, vaultKeyId } from './cipher-blob.js';
+import { cipherBlob, decryptCoseValue, encryptCoseValue, isVaultKey, openLoginBlob, sealLoginBlob, vaultKeyId, verifySecurityState } from './cipher-blob.js';
 const subtle = crypto.subtle, te = new TextEncoder(), td = new TextDecoder();
 const protocolVersion = '2026.11.0';
 const tokenRefreshWindow = 5 * 60e3;
@@ -58,10 +58,12 @@ export function vaultServerUrl(server) {
   return url;
 }
 
+const cloudVaultDomain = base => /^https:\/\/vault\.(bitwarden\.(?:com|eu)|bitwarden-gov\.com)\/?$/.exec(base)?.[1];
+
 export function urls(server) {
   const base = vaultServerUrl(server).href.replace(/\/$/, '');
-  const cloud = base.match(/^https:\/\/vault\.bitwarden\.(com|eu)$/);
-  if (cloud) return { api: `https://api.bitwarden.${cloud[1]}`, identity: `https://identity.bitwarden.${cloud[1]}` };
+  const domain = cloudVaultDomain(base);
+  if (domain) return { api: `https://api.${domain}`, identity: `https://identity.${domain}` };
   return { api: `${base}/api`, identity: `${base}/identity` };
 }
 
@@ -177,22 +179,93 @@ function vaultFetch(url, options) {
     ...(options.method === 'GET' && { 'Cache-Control': 'no-store', Pragma: 'no-cache' }),
     ...options.headers,
   };
-  return fetch(url, { ...options, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' });
+  return fetch(url, { ...options, headers, credentials: 'include', cache: 'no-store' });
 }
 
-async function post(url, body, deviceId, expectJson = true) {
+// The browser SDK uses client-managed bearer tokens and the WASM Fetch defaults.
+export function sdkFetch(deviceId, url, options) {
+  return fetch(url, { ...options, headers: {
+    'Device-Type': browserDevice().type,
+    'Bitwarden-Client-Name': 'browser',
+    'Bitwarden-Client-Version': protocolVersion,
+    ...(deviceId && { 'Device-Identifier': deviceId }),
+    ...options.headers,
+  } });
+}
+
+async function post(url, body, deviceId, expectJson = true, sdk = false) {
   const form = body instanceof URLSearchParams;
-  const headers = { 'Content-Type': form ? formType : jsonType,
-    ...(expectJson && { Accept: 'application/json' }), ...(deviceId && { 'Device-Identifier': deviceId }) };
+  const headers = { 'Content-Type': form ? formType : sdk ? 'application/json' : jsonType };
+  if (!sdk && expectJson) headers.Accept = 'application/json';
+  if (!sdk && deviceId) headers['Device-Identifier'] = deviceId;
   const payload = form ? Array.from(body, ([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&')
     : JSON.stringify(body);
-  const r = await vaultFetch(url, { method: 'POST', headers, body: payload });
-  return { ok: r.ok, status: r.status, json: expectJson ? await r.json().catch(() => ({})) : undefined };
+  const options = { method: 'POST', headers, body: payload };
+  const r = await (sdk ? sdkFetch(deviceId, url, options) : vaultFetch(url, options));
+  const contentType = r.headers?.get('content-type') ?? '';
+  const json = expectJson && /application\/(?:problem\+)?json/i.test(contentType) ? await r.json() : undefined;
+  return { ok: r.ok, status: r.status, json };
 }
 
-const kdfSalt = (kdf, email) => (kdf.unlockSalt ?? email).trim().toLowerCase();
+const kdfSalt = (kdf, email) => kdf.unlockSalt ?? email.trim().toLowerCase();
 const responseValue = (obj, name) => obj?.[name[0].toLowerCase() + name.slice(1)] ?? obj?.[name];
-const unsupportedRoute = status => status === 404 || status === 405;
+export const cipherCollectionIds = raw => responseValue(raw, 'SharedFolderIds') ?? responseValue(raw, 'CollectionIds');
+
+const preloginFlags = new Map();
+const configCacheKey = (api, deviceId) => `prelogin-config:${encodeURIComponent(api)}:${deviceId ?? ''}`;
+const configRefreshInterval = 3600e3;
+async function sdkPasswordPrelogin(api, deviceId, storage) {
+  const key = configCacheKey(api, deviceId);
+  let state = preloginFlags.get(key);
+  if (!state) preloginFlags.set(key, state = { expires: 0, sdk: false });
+  if (Date.now() < state.expires) return state.sdk;
+  state.pending ??= (async () => {
+    const stored = storage ? (await storage.get(key).catch(() => ({})))[key] : null;
+    if (typeof stored?.sdk === 'boolean' && Number.isFinite(stored.expires) && stored.expires > state.expires) {
+      state.sdk = stored.sdk;
+      state.expires = stored.expires;
+      if (Date.now() < state.expires) return state.sdk;
+    }
+    const response = await vaultFetch(`${api}/config`, { method: 'GET', headers: {
+      Accept: 'application/json', ...(deviceId && { 'Device-Identifier': deviceId }),
+    } });
+    if (response.status !== 200 || !response.headers.get('content-type')?.includes('application/json')) return state.sdk;
+    const config = await response.json();
+    state.sdk = responseValue(config, 'FeatureStates')?.['pm-27060-password-prelogin-from-sdk'] === true;
+    state.expires = Date.now() + configRefreshInterval;
+    if (storage) await storage.set({ [key]: { sdk: state.sdk, expires: state.expires,
+      gitHash: responseValue(config, 'GitHash') } }).catch(() => {});
+    return state.sdk;
+  })().catch(() => state.sdk).finally(() => { state.pending = undefined; });
+  // A slow config server does not hold up login. Keep the request in flight to refresh the cache.
+  let timeout;
+  const fallback = new Promise(resolve => { timeout = setTimeout(() => resolve(state.sdk), 800); });
+  try { return await Promise.race([state.pending, fallback]); }
+  finally { clearTimeout(timeout); }
+}
+
+export async function usesReleasedCollectionApi(session, storage, authorize) {
+  const { server } = session;
+  const cloud = cloudVaultDomain(vaultServerUrl(server).href);
+  const releasedBuild = '594bc2ee25617001ac0c0420060f8fc5cc723b29';
+  const key = configCacheKey(urls(server).api, await session.getDeviceId?.());
+  const buildKey = key + ':collection-build';
+  const cached = await storage.get([key, buildKey]).catch(() => ({}));
+  const now = Date.now();
+  const known = [cached[key], cached[buildKey]].filter(entry =>
+    typeof entry?.gitHash === 'string' && Number.isFinite(entry.expires) && now < entry.expires)
+    .sort((a, b) => b.expires - a.expires)[0];
+  let gitHash = known?.gitHash;
+  if (!gitHash && (cloud || cached[key]?.gitHash === releasedBuild || cached[buildKey]?.gitHash === releasedBuild)) {
+    const config = await api(session, '/config', 'GET', undefined, authorize);
+    gitHash = responseValue(config, 'GitHash');
+    if (typeof gitHash === 'string') {
+      await storage.set({ [buildKey]: { gitHash, expires: Date.now() + configRefreshInterval } }).catch(() => {});
+    }
+  }
+  // Cloud v2026.11.1 and Chrome v2026.11.0 still use the collections terminology on the wire.
+  return gitHash === releasedBuild;
+}
 
 function readKdf(response, settings, salt) {
   const kdf = {
@@ -201,22 +274,18 @@ function readKdf(response, settings, salt) {
     kdfMemory: responseValue(settings, 'Memory') ?? responseValue(response, 'KdfMemory'),
     kdfParallelism: responseValue(settings, 'Parallelism') ?? responseValue(response, 'KdfParallelism'),
   };
-  if (typeof salt === 'string' && salt.trim()) kdf.unlockSalt = salt;
+  if (typeof salt === 'string') kdf.unlockSalt = salt;
   return kdf;
 }
 
-export async function prelogin(server, email, deviceId) {
-  const { identity, api } = urls(server);
+export async function prelogin(server, email, deviceId, storage) {
+  const { api, identity } = urls(server);
+  const sdk = await sdkPasswordPrelogin(api, deviceId, storage);
   const request = { email: email.trim().toLowerCase() };
-  let result = await post(`${identity}/accounts/prelogin/password`, request, deviceId);
-  if (unsupportedRoute(result.status) && new URL(identity).origin === new URL(api).origin) {
-    result = await post(`${identity}/accounts/prelogin`, request, deviceId);
-    if (unsupportedRoute(result.status))
-      result = await post(`${api}/accounts/prelogin`, request, deviceId);
-  }
-  if (!result.ok) throw protocolError('preloginFailed', 'Could not reach the server (prelogin failed)');
+  const result = await post(`${identity}/accounts/prelogin/password`, request, deviceId, true, sdk);
+  if (result.status !== 200 || !result.json) throw protocolError('preloginFailed', 'Could not reach the server (prelogin failed)');
   const { json } = result;
-  const kdf = readKdf(json, responseValue(json, 'KdfSettings'), responseValue(json, 'Salt'));
+  const kdf = readKdf(json, responseValue(json, 'KdfSettings'), sdk ? responseValue(json, 'Salt') : undefined);
   const atLeast = (value, minimum) => Number.isSafeInteger(value) && value >= minimum;
   if (kdf.kdf !== 0 && kdf.kdf !== 1) throw protocolError('unsupportedKdf', `Unsupported KDF ${kdf.kdf}`, kdf.kdf);
   if (!atLeast(kdf.kdfIterations, kdf.kdf === 0 ? 5000 : 2) ||
@@ -236,9 +305,9 @@ async function sendLoginEmail(server, path, body, deviceId) {
 
 // code: {kind, value} on the second attempt, using a kind from the challenge's .methods.
 // remember: the twoFactorToken an earlier 2FA login returned, tried before asking for a code.
-export async function login(server, email, password, deviceId, code, remember) {
+export async function login(server, email, password, deviceId, code, remember, storage) {
   email = email.trim().toLowerCase();
-  const kdf = await prelogin(server, email, deviceId);
+  const kdf = await prelogin(server, email, deviceId, storage);
   return passwordGrant(server, email, password, deviceId, code, remember, kdf);
 }
 
@@ -250,7 +319,7 @@ async function passwordGrant(server, email, password, deviceId, code, remember, 
     const masterPasswordHash = await passwordHash(mk, password);
     const device = browserDevice();
     const body = new URLSearchParams({
-      grant_type: 'password', username: email, password: masterPasswordHash, scope: 'api offline_access',
+      scope: 'api offline_access',
       client_id: 'browser', deviceType: device.type, deviceIdentifier: deviceId, deviceName: device.name.toLowerCase(),
     });
     if (provider || remember) {
@@ -258,17 +327,20 @@ async function passwordGrant(server, email, password, deviceId, code, remember, 
       body.set('twoFactorProvider', provider ?? '5');
       body.set('twoFactorRemember', provider && code.remember === true ? '1' : '0');
     }
+    body.set('grant_type', 'password');
+    body.set('username', email);
+    body.set('password', masterPasswordHash);
     if (code?.kind === 'device') body.set('newDeviceOtp', code.value);
     const r = await post(`${urls(server).identity}/connect/token`, body);
-    const j = r.json;
-    if (!r.ok) {
+    const j = r.json ?? {};
+    if (r.status !== 200) {
       const continueLogin = (masterPassword, nextCode, rememberedToken) =>
         passwordGrant(server, email, masterPassword, deviceId, nextCode, rememberedToken, kdf);
       const details = responseValue(j, 'TwoFactorProviders2');
       const providers = responseValue(j, 'TwoFactorProviders');
       const ids = details && Object.keys(details).length ? Object.keys(details) : Array.isArray(providers) ? providers.map(String) : [];
       const methods = [...twoFactorProviders].filter(([, id]) => ids.includes(id)).map(([method]) => method);
-      if (ids.length) {
+      if (r.status === 400 && ids.length) {
         if (!methods.length) throw protocolError('unsupportedTwoFactor', 'Use an authenticator app or email for two-step login');
         const challenge = Object.assign(new Error('Two-step login required'), { methods, continueLogin });
         if (methods.includes('email')) challenge.sendEmail = () => sendLoginEmail(server,
@@ -324,18 +396,24 @@ export async function unlock(password, email, kdf, protectedKey) {
   }
 }
 
-export async function refresh(server, refreshToken) {
-  const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: 'browser', refresh_token: refreshToken });
+function accessTokenClaims(accessToken) {
+  try { return JSON.parse(atob(accessToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); }
+  catch { return {}; }
+}
+
+export async function refresh(server, refreshToken, accessToken) {
+  const clientId = accessTokenClaims(accessToken)?.client_id ?? 'browser';
+  const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken });
   const r = await post(`${urls(server).identity}/connect/token`, body);
-  if (!r.ok) {
-    if (r.status === 400 || r.status === 401) throw protocolError('sessionExpired', 'Session expired; log in again with Add vault using the same server and email');
+  if (r.status !== 200 || !r.json?.access_token) {
+    if (r.status === 400 && r.json?.error === 'invalid_grant') throw protocolError('sessionExpired', 'Session expired; log in again with Add vault using the same server and email');
     throw protocolError('refreshFailed', `Token refresh failed (${r.status})`, r.status);
   }
   return { ...tokens(r.json), refresh: r.json.refresh_token || refreshToken };
 }
 
 // s: {server, tokens, onTokens(tokens)}. An access-only session cannot refresh.
-export async function api(s, path, method = 'GET', body, authorize, { expectJson = true, refreshBefore = false } = {}) {
+export async function api(s, path, method = 'GET', body, authorize, { expectJson = true, refreshBefore = false, sdk = false } = {}) {
   const server = s.server, base = new URL(urls(server).api);
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || /[\\#\u0000-\u001f\u007f]/u.test(path))
     throw protocolError('invalidVaultApiPath', 'Invalid vault API path');
@@ -346,36 +424,47 @@ export async function api(s, path, method = 'GET', body, authorize, { expectJson
   async function refreshSession() {
     if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
     const previous = s.tokens;
-    const renew = token => refresh(server, token);
+    const renew = token => refresh(server, token, previous.access);
     const tokens = s.refreshTokens ? await s.refreshTokens(previous, renew) : await renew(previous.refresh);
     if (authorize && !await authorize()) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
     if (!s.refreshTokens) await s.onTokens?.(tokens);
     s.tokens = tokens;
   }
-  const shouldRefresh = s.tokens.refresh && (refreshBefore || Date.now() > s.tokens.expires - tokenRefreshWindow);
-  if (shouldRefresh) await refreshSession();
+  function tokenNeedsRefresh() {
+    const exp = accessTokenClaims(s.tokens.access)?.exp;
+    const expirationTime = Number.isFinite(exp) ? exp * 1000 : s.tokens.expires;
+    return s.tokens.refresh && Date.now() > expirationTime - tokenRefreshWindow;
+  }
+  if (s.tokens.refresh && (refreshBefore || tokenNeedsRefresh())) await refreshSession();
   const multipart = body instanceof FormData;
   const payload = multipart || body == null ? body : JSON.stringify(body);
-  const send = async () => {
-    // A pending login records dispatch here. A marked write is never replayed automatically.
-    if (authorize && !await authorize(true)) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
-    return vaultFetch(target.href, { method, body: payload, headers: {
-      Authorization: `Bearer ${s.tokens.access}`, ...(expectJson && { Accept: 'application/json' }),
-      ...(body != null && !multipart && { 'Content-Type': jsonType }),
-    } });
+  const deviceId = sdk ? await s.getDeviceId?.() : undefined;
+  const send = async dispatch => {
+    if (authorize && !await authorize(dispatch)) throw protocolError('vaultClosedDuringSave', 'Vault locked or removed before the save finished');
+    const headers = { Authorization: `Bearer ${s.tokens.access}` };
+    if (expectJson && !sdk) headers.Accept = 'application/json';
+    if (body != null && !multipart) headers['Content-Type'] = sdk ? 'application/json' : jsonType;
+    const options = { method, body: payload, headers };
+    return sdk ? sdkFetch(deviceId, target.href, options) : vaultFetch(target.href, options);
   };
-  let r = await send();
-  if (r.status === 401 && method === 'GET' && !shouldRefresh && s.tokens.refresh) {
-    await refreshSession();
-    r = await send();
+  let r = await send(true);
+  if (r.status === 401 && !sdk && expectJson) {
+    if (tokenNeedsRefresh()) await refreshSession();
+    r = await send(false);
   }
-  if (!r.ok) {
+  const failed = sdk ? r.status >= 400 && r.status < 600 : ![200, 201, 204].includes(r.status);
+  if (failed) {
     const detail = (await r.text()).slice(0, 200);
     throw protocolError('apiFailed', `${method} ${path} failed (${r.status}): ${detail}`, method, path, r.status, detail);
   }
   if (!expectJson) return;
-  const text = await r.text(); // some calls (delete) answer with an empty body
-  return text && JSON.parse(text);
+  const type = r.headers.get('content-type') ?? '';
+  if (sdk) {
+    if (!type.startsWith('application') || !type.includes('json')) {
+      throw new Error(`${method} ${path}: expected a JSON response`);
+    }
+  } else if (r.status === 204 || !type.includes('application/json')) return;
+  return r.json();
 }
 
 // --- vault --------------------------------------------------------------
@@ -384,6 +473,20 @@ export async function checkSyncKey(sync, key) {
   const serverKeyId = responseValue(responseValue(sync, 'UserDecryption'), 'UserKeyId');
   if (typeof serverKeyId === 'string' && serverKeyId && serverKeyId.toLowerCase() !== await vaultKeyId(key)) {
     throw protocolError('vaultKeyChanged', 'The vault encryption key changed. Sign in again to sync it.');
+  }
+}
+
+export async function syncSecurityVersion(profile, key) {
+  if (key.length === 64) return 1;
+  const keys = responseValue(profile, 'AccountKeys');
+  const signingKey = responseValue(responseValue(keys, 'SignatureKeyPair'), 'WrappedSigningKey');
+  const signedState = responseValue(responseValue(keys, 'SecurityState'), 'SecurityState');
+  const signedPublicKey = responseValue(responseValue(keys, 'PublicKeyEncryptionKeyPair'), 'SignedPublicKey');
+  try {
+    if (![signingKey, signedState, signedPublicKey].every(value => typeof value === 'string' && value)) throw new Error();
+    return await verifySecurityState({ signingKey, signedState, signedPublicKey }, key, decrypt, unb64);
+  } catch {
+    throw protocolError('vaultKeyChanged', 'The signed account security state could not be verified');
   }
 }
 
@@ -492,7 +595,7 @@ async function verifiedLoginUris(c, key, profile) {
     } catch { return null; } // A damaged URI does not make the other login fields unavailable.
   }));
   const valid = rows.filter(Boolean);
-  return { uris: valid.map(u => u.uri), m: valid.some(u => u.match != null) ? valid.map(u => u.match) : undefined };
+  return { uris: valid.map(u => u.uri), m: valid.some(u => u.match != null) ? valid.map(u => u.match ?? null) : undefined };
 }
 
 async function readLogin(c, key, purpose, profile, stamp) {
@@ -538,7 +641,7 @@ async function readLogin(c, key, purpose, profile, stamp) {
     value: f.type === 3 ? null : (f.type === 1 && hidden ? '' : await decode(f.value)),
   })));
   return { ...display, raw: c, key, notes, password, totp, fields: custom, reprompt: c.reprompt === 1,
-    organizationId: c.organizationId ?? null, collectionIds: c.collectionIds || [], folderId: c.folderId ?? null,
+    organizationId: c.organizationId ?? null, collectionIds: cipherCollectionIds(c) || [], folderId: c.folderId ?? null,
     favorite: !!c.favorite, autofillOnPageLoad: l.autofillOnPageLoad ?? null,
     httpAuthenticationEnabled: l.httpAuthenticationEnabled === true, hasPasskey: !!l.fido2Credentials?.length, passkeyCreatedAt };
 }
@@ -613,41 +716,77 @@ export async function saveCipher(s, userKey, item, v, authorize, confirm) {
   const c = item ? structuredClone(item.raw) : { type: 1, organizationId: null, folderId: null, favorite: false, reprompt: 0, login: {} };
   const org = v.review?.organizationId, changeOwner = !!org && !c.organizationId;
   if (org && c.organizationId && c.organizationId !== org) throw protocolError('invalidLoginLocation', 'The selected owner is unavailable');
-  let key = item?.key || userKey, generated;
+  let key = item?.key || userKey, generated, ownerKey;
   try {
-    let blob = sealed && await openLoginBlob(sealed, key, decrypt, unb64);
-    if (!item && !org && userKey.length !== 64) {
+    const blob = sealed && await openLoginBlob(sealed, key, decrypt, unb64);
+    const organizationId = org || c.organizationId;
+    if (changeOwner && c.attachments?.some(a => !a.key)) throw protocolError('legacyAttachmentShare', 'This attachment must be migrated before sharing');
+    if (organizationId) ownerKey = await loginOrganizationKey(v.profile, userKey, organizationId);
+    let securityVersion = v.profile?.securityVersion;
+    if (!organizationId && userKey.length !== 64 && !Number.isSafeInteger(securityVersion)) {
+      const sync = await api(s, '/sync', 'GET', undefined, authorize && (() => authorize(false)));
+      await checkSyncKey(sync, userKey);
+      securityVersion = await syncSecurityVersion(sync.profile, userKey);
+    }
+    const useBlob = !organizationId && userKey.length !== 64 && securityVersion >= 2;
+    if (!c.key) {
       generated = crypto.getRandomValues(new Uint8Array(64));
+      if (item) await rotateCipher(c, key, generated);
       key = generated;
-      c.key = await wrapVaultKey(key, userKey);
-      blob = { typeData: { type: 'login', httpAuthenticationEnabled: false } };
     }
-    if (changeOwner) {
-      if (!c.key && c.attachments?.some(a => !a.key)) throw protocolError('legacyAttachmentShare', 'This attachment must be migrated before sharing');
-      const ownerKey = await loginOrganizationKey(v.profile, userKey, org);
-      try {
-        if (!c.key) {
-          generated = crypto.getRandomValues(new Uint8Array(64));
-          if (item) await rotateCipher(c, key, generated);
-          key = generated;
-        }
-        c.key = await wrapVaultKey(key, ownerKey);
-        c.organizationId = org;
-      } finally { clearKey(ownerKey); }
-    }
-    if (blob) {
-      updateLoginBlob(blob, c, item, v);
-      c.data = await sealLoginBlob(blob, key, wrapVaultKey, b64);
+    if (generated || changeOwner) c.key = await wrapVaultKey(key, ownerKey ?? userKey);
+    c.organizationId = organizationId;
+    c.encryptedByKeyId = await vaultKeyId(ownerKey ?? userKey);
+
+    if (blob) updateLoginBlob(blob, c, item, v);
+    else await writeLoginFields(key, item, v, c, !!generated);
+    delete c.data; // Cloud can echo a serialized legacy mirror in the response.
+    if (useBlob) {
+      const content = blob || await loginFieldsToBlob(c, key, item, v);
+      c.data = await sealLoginBlob(content, key, wrapVaultKey, b64);
       for (const field of ['name', 'notes', 'login', 'fields', 'passwordHistory']) delete c[field];
-    } else {
-      // Bitwarden Cloud treats a supplied Data string as authoritative. Its
-      // read response echoes the old legacy payload in Data and Login.
-      delete c.data;
-      await writeLoginFields(key, item, v, c, changeOwner);
-    }
-    if (!c.organizationId) c.encryptedByKeyId = await vaultKeyId(userKey);
+    } else if (blob) await writeLegacyBlobFields(c, blob, key);
     return await submitLoginCipher(s, item, v, c, authorize, changeOwner, confirm);
-  } finally { clearKey(generated); }
+  } finally { clearKey(generated); clearKey(ownerKey); }
+}
+
+async function mapSecretFields(value, names, transform) {
+  return Object.fromEntries(await Promise.all(names.map(async field => [field,
+    value[field] == null ? null : await transform(value[field])])));
+}
+
+async function loginFieldsToBlob(c, key, item, value) {
+  const decode = field => decStr(field, key);
+  const login = c.login;
+  const typeData = { type: 'login', ...await mapSecretFields(login, ['username', 'password', 'totp'], decode),
+    passwordRevisionDate: login.passwordRevisionDate ?? null,
+    autofillOnPageLoad: login.autofillOnPageLoad ?? null, httpAuthenticationEnabled: !!login.httpAuthenticationEnabled,
+    uris: value.uris.map((uri, index) => ({ uri, match: loginUriMatch(item, value.review || {}, uri, index) })) };
+  if (login.fido2Credentials?.length) typeData.fido2Credentials = await Promise.all(login.fido2Credentials.map(async credential => {
+    const plain = await mapSecretFields(credential, PASSKEY_FIELDS, decode);
+    return { ...plain, counter: Number(plain.counter), discoverable: plain.discoverable === 'true', creationDate: credential.creationDate };
+  }));
+  return {
+    ...await mapSecretFields(c, ['name', 'notes'], decode), typeData,
+    fields: await Promise.all((c.fields || []).map(async f => ({ ...f, ...await mapSecretFields(f, ['name', 'value'], decode) }))),
+    passwordHistory: await Promise.all((c.passwordHistory || []).map(async h => ({ ...h, password: await decode(h.password) }))),
+  };
+}
+
+async function writeLegacyBlobFields(c, blob, key) {
+  const encode = value => encrypt(value, key), { type, ...login } = blob.typeData;
+  Object.assign(c, await mapSecretFields(blob, ['name', 'notes'], encode));
+  c.login = { ...login, ...await mapSecretFields(login, ['username', 'password', 'totp'], encode) };
+  if (login.uris) c.login.uris = await Promise.all(login.uris.map(async row => ({ ...row,
+    uri: row.uri == null ? null : await encode(row.uri),
+    uriChecksum: row.uri == null ? null : await encode(b64(await sha256(row.uri))),
+  })));
+  if (login.fido2Credentials) c.login.fido2Credentials = await Promise.all(login.fido2Credentials.map(async credential => ({
+    ...await mapSecretFields({ ...credential, counter: String(credential.counter), discoverable: String(credential.discoverable) }, PASSKEY_FIELDS, encode),
+    creationDate: credential.creationDate,
+  })));
+  if (blob.fields) c.fields = await Promise.all(blob.fields.map(async f => ({ ...f, ...await mapSecretFields(f, ['name', 'value'], encode) })));
+  if (blob.passwordHistory) c.passwordHistory = await Promise.all(blob.passwordHistory.map(async h => ({ ...h, password: await encode(h.password) })));
 }
 
 function copyLoginSettings(c, review) {
@@ -709,7 +848,7 @@ function updateLoginBlob(blob, c, item, value) {
   }
 }
 
-async function writeLoginFields(key, item, v, c, changeOwner) {
+async function writeLoginFields(key, item, v, c, newCipherKey) {
   const e = x => x ? encrypt(x, key) : null;
   const review = v.review || {};
   c.login ||= {};
@@ -749,7 +888,7 @@ async function writeLoginFields(key, item, v, c, changeOwner) {
   }
   // Keep encrypted URLs omitted from an older offline profile's verified view
   // when a user is saving an unrelated field. Never sign an omitted URL.
-  const sameUris = item && !(changeOwner && !item.raw.key) && item.uris.length === v.uris.length && item.uris.every((uri, n) =>
+  const sameUris = item && !newCipherKey && item.uris.length === v.uris.length && item.uris.every((uri, n) =>
     uri === v.uris[n] && (!review.uris || (review.uris[n].match ?? null) === (item.m?.[n] ?? null)));
   if (!sameUris) c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
     return {
@@ -766,22 +905,39 @@ async function writeLoginFields(key, item, v, c, changeOwner) {
 
 function submitLoginCipher(s, item, v, c, authorize, changeOwner, confirm) {
   const review = v.review || {};
-  const request = {
+  const sharing = !!item && changeOwner;
+  const omitNull = object => Object.fromEntries(Object.entries(object).filter(([, value]) => value != null));
+  const revisionDate = item ? c.revisionDate : new Date().toISOString();
+  const dated = typeof revisionDate === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(revisionDate) && Number.isFinite(Date.parse(revisionDate));
+  const iso = dated ? new Date(revisionDate).toISOString() : revisionDate;
+  const login = c.login && omitNull({ ...c.login,
+    uris: c.login.uris?.map(omitNull), fido2Credentials: c.login.fido2Credentials?.map(omitNull),
+  });
+  const attachments = c.attachments ?? (sharing ? [] : undefined);
+  const request = omitNull({
     type: c.type, organizationId: c.organizationId, folderId: c.folderId, favorite: c.favorite,
     reprompt: c.reprompt, key: c.key, archivedDate: c.archivedDate, name: c.name, notes: c.notes,
-    login: c.login, fields: c.fields, passwordHistory: c.passwordHistory, data: c.data,
+    login, fields: c.fields?.map(omitNull) ?? (sharing ? [] : undefined),
+    passwordHistory: c.passwordHistory?.map(omitNull) ?? (sharing ? [] : undefined), data: c.data,
     encryptedByKeyId: c.encryptedByKeyId,
-    encryptedFor: JSON.parse(atob(s.tokens.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub,
-    lastKnownRevisionDate: item ? c.revisionDate : undefined,
-    attachments2: c.attachments ? Object.fromEntries(c.attachments.map(a => [a.id, { fileName: a.fileName, key: a.key }])) : undefined,
-  };
+    encryptedFor: accessTokenClaims(s.tokens.access)?.sub,
+    lastKnownRevisionDate: dated && !sharing ? iso.replace(/\.\d{3}Z$/, 'Z') : iso,
+    attachments2: attachments && Object.fromEntries(attachments.map(a => [a.id, omitNull({ fileName: a.fileName, key: a.key })])),
+  });
   const path = item ? '/ciphers/' + encodeURIComponent(item.id) + (changeOwner ? '/share' : '') : changeOwner ? '/ciphers/create' : '/ciphers';
   const payload = changeOwner ? { cipher: request, collectionIds: review.collectionIds } : request;
-  return api(s, path, item ? 'PUT' : 'POST', payload, authorize).then(response => confirm ? confirm(response, request) : response);
+  return api(s, path, item ? 'PUT' : 'POST', payload, authorize, { sdk: true }).then(response => {
+    const collectionIds = changeOwner ? review.collectionIds : cipherCollectionIds(item?.raw);
+    if (response?.id && collectionIds) {
+      delete response.sharedFolderIds;
+      response.collectionIds = collectionIds;
+    }
+    return confirm ? confirm(response, request) : response;
+  });
 }
 
 // Moves an item to the trash, as the official clients' Delete does (restorable there for 30 days).
-export const deleteCipher = (s, id) => api(s, `/ciphers/${encodeURIComponent(id)}/delete`, 'PUT', undefined, undefined, { expectJson: false });
+export const deleteCipher = (s, id) => api(s, `/ciphers/${encodeURIComponent(id)}/delete`, 'PUT', undefined, undefined, { expectJson: false, sdk: true });
 
 // The list includes ICANN and private suffixes (for example github.io and pages.dev).
 const psl = (() => {

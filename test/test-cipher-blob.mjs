@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pbkdf2Sync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import * as bw from '../bw.js';
 import { cipherPlacement, readVaultIndex, vaultItemIsCurrent } from '../vault-cache.js';
@@ -7,7 +8,7 @@ import { saveManualLogin } from '../save-commit.js';
 // LoginDataV1 known-answer vector from SDK 28bd625, with both keys wrapped
 // using the matching official SDK's PureCrypto.wrap_symmetric_key.
 // https://github.com/bitwarden/sdk-internal/blob/28bd625961c9290641f554ebec8eaa02d11e566f/crates/bitwarden-vault/src/cipher/blob/v1.rs
-const { key: encoded, cipher, modern, sdkV2 } = JSON.parse(await readFile(new URL('./cipher-blob-fixture.json', import.meta.url), 'utf8'));
+const { key: encoded, cipher, modern, sdkV2, signedAccountV2 } = JSON.parse(await readFile(new URL('./cipher-blob-fixture.json', import.meta.url), 'utf8'));
 const key = bw.unb64(encoded);
 const profile = { requireUriChecksums: true };
 const [summary] = await bw.listVault({ profile, ciphers: [cipher] }, key);
@@ -45,6 +46,16 @@ function storage(initial) {
 
 const realFetch = globalThis.fetch;
 {
+  const key = bw.unb64(signedAccountV2.key);
+  const profile = { accountKeys: structuredClone(signedAccountV2.accountKeys) };
+  profile.accountKeys.securityState.securityVersion = 999;
+  assert.equal(await bw.syncSecurityVersion(profile, key), 2, 'the signed version controls cipher format');
+  const state = bw.unb64(profile.accountKeys.securityState.securityState);
+  state[state.length - 1] ^= 1;
+  profile.accountKeys.securityState.securityState = bw.b64(state);
+  await assert.rejects(bw.syncSecurityVersion(profile, key), { messageId: 'vaultKeyChanged' });
+}
+{
   // Public SDK test vector from the v2026.11.0 browser extension's pinned SDK.
   // https://github.com/bitwarden/sdk-internal/blob/5b7fbb413cf0eff108b0abdbc22607945cc36d8b/test-vectors/users/v2-pbkdf2-blob.json
   const { email, password, iterations, salt, wrappedKey, passwordHash, userKey, userKeyId } = sdkV2;
@@ -52,10 +63,17 @@ const realFetch = globalThis.fetch;
   let authSalt = salt, authIterations = iterations;
   try {
     globalThis.fetch = async (url, options) => {
-      if (url.endsWith('/prelogin/password')) return Response.json({ KdfSettings: { ...kdf, Iterations: authIterations }, Salt: authSalt });
+      if (url.endsWith('/config')) return Response.json({ featureStates: { 'pm-27060-password-prelogin-from-sdk': true } });
+      if (url.endsWith('/prelogin/password')) {
+        assert.equal(options.headers['Content-Type'], 'application/json');
+        assert.equal(options.headers['Device-Identifier'], 'test-device');
+        assert.equal(options.headers.Accept, undefined);
+        assert.equal(options.headers['Bitwarden-Package-Type'], undefined);
+        return Response.json({ KdfSettings: { ...kdf, Iterations: authIterations }, Salt: authSalt });
+      }
       assert.ok(url.endsWith('/connect/token'));
-      const expectedHash = authSalt === salt ? passwordHash : await bw.passwordHash(
-        await bw.makeMasterKey(password, email, { kdf: 0, kdfIterations: authIterations, unlockSalt: authSalt }), password);
+      const expectedHash = authSalt === salt ? passwordHash :
+        await bw.passwordHash(pbkdf2Sync(password, authSalt, authIterations, 32, 'sha256'), password);
       const grant = new URLSearchParams(options.body);
       assert.equal(grant.get('password'), expectedHash);
       assert.equal(grant.get('username'), email);
@@ -64,7 +82,7 @@ const realFetch = globalThis.fetch;
         Salt: salt, Kdf: kdf, MasterKeyWrappedUserKey: wrappedKey,
       } } });
     };
-    for (const auth of [{ authSalt: salt, authIterations: iterations }, { authSalt: 'different-account-salt', authIterations: 5000 }]) {
+    for (const auth of [{ authSalt: salt, authIterations: iterations }, { authSalt: ' Different-Account-Salt ', authIterations: 5000 }]) {
       ({ authSalt, authIterations } = auth);
       const login = await bw.login('https://vault.example.test', email.toUpperCase(), password, 'test-device');
       const expected = bw.unb64(userKey);
@@ -99,14 +117,16 @@ try {
     submitted = JSON.parse(options.body);
     return Response.json({ ...submitted, id: cipher.id, revisionDate: '2026-11-19T08:30:00Z' });
   };
-  const saved = await bw.saveCipher({ server: 'https://vault.example.test', tokens: { access: 'a.' + btoa('{"sub":"fixture"}') + '.b' } },
-    key, item, { ...item, name: 'Edited blob 新名称', password: 'changed-fixture-password', uris: ['https://example.test/sign-in'],
+  const session = { server: 'https://vault.example.test', tokens: { access: 'a.' + btoa('{"sub":"fixture"}') + '.b' } };
+  const modernItem = await bw.decryptLogin(modernCipher, profile, modernKey, 'review');
+  const saved = await bw.saveCipher(session,
+    modernKey, modernItem, { ...modernItem, profile: { securityVersion: 2 }, name: 'Edited blob 新名称', password: 'changed-fixture-password', uris: ['https://example.test/sign-in'],
       review: { favorite: true, uris: [{ uri: 'https://example.test/sign-in', match: 3 }], autofillOnPageLoad: false } });
   assert.equal(typeof submitted.data, 'string');
   assert.equal(JSON.parse(submitted.data).format_version, 1);
-  assert.equal(submitted.lastKnownRevisionDate, cipher.revisionDate);
+  assert.equal(submitted.lastKnownRevisionDate, new Date(cipher.revisionDate).toISOString().replace(/\.\d{3}Z$/, 'Z'));
   assert.ok(!('name' in submitted) && !('notes' in submitted) && !('login' in submitted) && !('fields' in submitted));
-  const reopened = await bw.decryptLogin(saved, profile, key, 'review');
+  const reopened = await bw.decryptLogin(saved, profile, modernKey, 'review');
   assert.equal(reopened.name, 'Edited blob 新名称');
   assert.equal(reopened.password, 'changed-fixture-password');
   assert.deepEqual(reopened.uris, ['https://example.test/sign-in']);
@@ -114,14 +134,25 @@ try {
   assert.deepEqual(reopened.fields, item.fields);
   assert.equal(reopened.favorite, true);
   assert.equal(reopened.autofillOnPageLoad, false);
-  assert.deepEqual((await bw.decryptLogin(saved, profile, key, 'passkey')).passkeys, creds.passkeys);
+  assert.deepEqual((await bw.decryptLogin(saved, profile, modernKey, 'passkey')).passkeys, creds.passkeys);
   assert.notEqual(await bw.uriSourceStamp(saved, profile), await bw.uriSourceStamp(cipher, profile));
+
+  const legacy = await bw.saveCipher(session, key, item, { ...item, name: 'Legacy output' });
+  assert.ok(legacy.login && !legacy.data, 'a v1 account writes structured fields even when it reads a blob');
+  assert.deepEqual((await bw.decryptLogin(legacy, profile, key, 'passkey')).passkeys, creds.passkeys);
+  const wrappedLegacy = { ...legacy, key: modern.itemKey };
+  const legacyItem = await bw.decryptLogin(wrappedLegacy, profile, modernKey, 'review');
+  const migrated = await bw.saveCipher(session, modernKey, legacyItem, { ...legacyItem, profile: { securityVersion: 2 } });
+  const migratedItem = await bw.decryptLogin(migrated, profile, modernKey, 'review');
+  assert.ok(migrated.data && !migrated.login, 'a v2 account seals legacy fields into a blob when editing');
+  assert.deepEqual(migratedItem.fields, item.fields);
+  assert.deepEqual((await bw.decryptLogin(migrated, profile, modernKey, 'passkey')).passkeys, creds.passkeys);
 } finally { globalThis.fetch = realFetch; }
 
 {
   const server = 'https://vault.example.test', id = 'blob', slot = id + ':c:' + modernCipher.id;
   const account = { id, server, tokens: { access: 'a.' + btoa('{"sub":"fixture"}') + '.b' } };
-  const local = storage({ accounts: [account], [slot]: modernCipher, 'blob:profile': profile, 'blob:ids': [cipher.id],
+  const local = storage({ accounts: [account], [slot]: modernCipher, 'blob:profile': { ...profile, securityVersion: 2 }, 'blob:ids': [cipher.id],
     'blob:index6': await bw.encrypt(JSON.stringify([{ ...summary, name: '', username: '', uris: [], a: id }]), modernKey) });
   const session = storage({ 'blob:key': modern.key });
   const [item] = await readVaultIndex(local, id, modernKey);

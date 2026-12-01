@@ -1,4 +1,4 @@
-import { api, decrypt, encrypt, loginOrganizationKey, clearKey } from './bw.js';
+import { api, cipherCollectionIds, decrypt, encrypt, loginOrganizationKey, clearKey, usesReleasedCollectionApi } from './bw.js';
 
 const decoder = new TextDecoder();
 const empty = () => ({ organizations: [], folders: [], collections: [], allowPersonal: true });
@@ -74,13 +74,13 @@ export async function prepareLoginLocation(local, accountId, key, item, changes)
   };
   const transferring = location.organizationId && location.organizationId !== item?.organizationId;
   const profileSlot = accountId + ':profile';
-  const profile = transferring ? (await local.get(profileSlot))[profileSlot] : undefined;
+  const profile = (await local.get(profileSlot))[profileSlot];
   const organizationKey = p => p?.organizations?.find(org => org.id === location.organizationId)?.key;
   async function validate() {
     if (!acceptsLoginLocation(await readLoginOptions(local, accountId, key), location, item)) throw issue('invalidLoginLocation');
-    if (!transferring) return;
-    // The catalog, recipient key and sharing permission can change during encryption.
-    const cipherSlot = item && accountId + ':c:' + item.id;
+    if (!location.organizationId) return;
+    // The organization key and sharing permission can change during encryption.
+    const cipherSlot = transferring && item && accountId + ':c:' + item.id;
     const latest = await local.get(cipherSlot ? [profileSlot, cipherSlot] : profileSlot);
     if (!organizationKey(profile) || organizationKey(latest[profileSlot]) !== organizationKey(profile) ||
         (cipherSlot && (!latest[cipherSlot] || latest[cipherSlot].permissions?.share === false))) throw issue('invalidLoginLocation');
@@ -91,8 +91,7 @@ export async function prepareLoginLocation(local, accountId, key, item, changes)
   return { location, profile, validate, assignment };
 }
 
-// An existing organization's collection assignments use a second endpoint.
-// Check the remote membership first so an interrupted assignment can be retried.
+// The SDK updates collections separately and returns the new cipher details.
 export async function applyLoginCollections({ local, accountId, key, server, raw, assignment, authorize }) {
   const { collections, originalCollections } = assignment;
   const organizationId = raw.organizationId;
@@ -103,13 +102,12 @@ export async function applyLoginCollections({ local, accountId, key, server, raw
       { organizationId, collectionIds: originalCollections });
   };
   const path = '/ciphers/' + encodeURIComponent(raw.id);
-  const latest = await api(server, path + '/details', 'GET', undefined, allowed);
-  if (latest?.id !== raw.id || latest.organizationId !== organizationId || latest.edit === false ||
-      latest.viewPassword === false || latest.partialData != null || !Array.isArray(latest.collectionIds)) throw issue('loginChanged');
-  if (sameIds(latest.collectionIds, collections)) return { raw: latest, previousAssignmentRev: raw.revisionDate };
-  if (latest.revisionDate !== raw.revisionDate || !sameIds(latest.collectionIds, originalCollections)) throw issue('loginChanged');
-  const reply = await api(server, path + '/collections_v2', 'PUT', { collectionIds: collections }, allowed);
-  if (reply?.unavailable === true) return { raw, inaccessible: true };
-  if (reply?.cipher?.id !== latest.id || !sameIds(reply.cipher.collectionIds || [], collections)) throw issue('loginChanged');
-  return { raw: reply.cipher, previousAssignmentRev: latest.revisionDate };
+  const released = await usesReleasedCollectionApi(server, local, allowed);
+  const route = released ? '/collections_v2' : '/shared-folders_v2';
+  const body = released ? { collectionIds: collections } : { sharedFolderIds: collections };
+  const reply = await api(server, path + route, 'PUT', body, allowed, { sdk: true });
+  if (reply?.unavailable === true || (reply && reply.cipher == null)) return { raw, inaccessible: true };
+  const cipher = reply?.cipher;
+  if (cipher?.id !== raw.id || !sameIds(cipherCollectionIds(cipher) || [], collections)) throw issue('loginChanged');
+  return { raw: cipher, previousAssignmentRev: raw.revisionDate };
 }

@@ -528,7 +528,7 @@ async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentI
 async function relatedOrigins(rpId, origin) {
   try {
     const r = await fetch(`https://${rpId}/.well-known/webauthn`, { credentials: 'omit', referrerPolicy: 'no-referrer',
-      redirect: 'error', signal: AbortSignal.timeout(5000) });
+      signal: AbortSignal.timeout(5000) });
     return r.ok && r.headers.get('content-type')?.toLowerCase().includes('application/json') && bw.relatedOrigin(await r.json(), origin);
   } catch { return false; }
 }

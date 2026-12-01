@@ -18,6 +18,8 @@ To add another account, open **Manage vaults** at the bottom of **Vault** and ch
 
 Use **new** to add a login or **edit** beside a username to update it. The popup lists login items only. The editor includes website match rules, favorite and master-password re-prompt settings, passkey details, folders and collections, and custom fields. When automatic filling is enabled, you can set a page-load preference for each login. If a login contains a TOTP secret, its current code and remaining time appear beside the account. Click the code to copy it. You can add a secret or an `otpauth://` URI in the editor.
 
+Reassigning an existing organization item requires the server's `shared-folders_v2` endpoint. Vaultwarden 1.37.4 returns 404 for this endpoint. Login field changes can still save separately.
+
 Opening or unlocking the popup refreshes unlocked vaults last synced more than five minutes ago. Click **sync** or press **Ctrl+S** (**Cmd+S** on macOS) in the vault view to fetch changes immediately.
 
 Both Bitwarden's field-level encryption and Cipher Blob v1 work for existing login items. An edited blob login is saved in the same format.

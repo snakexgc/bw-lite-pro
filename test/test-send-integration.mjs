@@ -1,7 +1,8 @@
 // Called by test.mjs --integration with its disposable Vaultwarden account.
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync } from 'node:crypto';
-import { listSends, getSend, createSend, copyTextSend, deleteSend, sendLink } from '../send.js';
+import { api } from '../bw.js';
+import { listSends, readCachedSend, createSend, copyTextSend, deleteSend, sendLink } from '../send.js';
 
 // The recipient has only the public link and an optional password. Use Node's
 // crypto independently of the extension to verify the on-the-wire format.
@@ -55,13 +56,14 @@ async function accessToken(reader, password) {
 
 export async function sendIntegrationChecks({ session, userKey }) {
   const deletionDate = new Date(Date.now() + 86400000).toISOString();
-  const items = () => listSends(session, userKey);
+  const syncedRows = async () => (await api(session, '/sync')).sends;
+  const items = async () => listSends(await syncedRows(), userKey, session.server);
   const textDraft = { type: 'text', name: 'Send 文本', text: 'initial text', notes: 'sender-only note',
     deletionDate, maxAccessCount: 2, hidden: true, hideEmail: true };
   const password = 'temporary recipient password';
   const text = await createSend(session, userKey, { ...textDraft, password });
   const reader = recipient(await sendLink(session.server, text, userKey));
-  const saved = await getSend(session, userKey, (await items()).find(item => item.id === text.id));
+  const saved = await readCachedSend(await syncedRows(), userKey, text);
   assert.equal(saved.text, textDraft.text);
   assert.equal(saved.notes, textDraft.notes);
   assert.equal(saved.hasPassword, true);
@@ -76,11 +78,12 @@ export async function sendIntegrationChecks({ session, userKey }) {
   assert.equal(firstRead.notes, undefined);
   assert.equal(firstRead.key, undefined);
 
-  const latest = (await items()).find(item => item.id === text.id);
+  const rows = await syncedRows();
+  const latest = await readCachedSend(rows, userKey, text);
   const replacement = 'replacement recipient password';
   const editedDraft = { ...textDraft, text: 'edited text', name: 'edited name', maxAccessCount: 1, password: replacement };
-  await assert.rejects(copyTextSend(session, userKey, latest, { ...editedDraft, password: '' }), { messageId: 'sendCopyRestricted' });
-  const copy = await copyTextSend(session, userKey, latest, editedDraft);
+  await assert.rejects(copyTextSend(session, userKey, rows, latest, { ...editedDraft, password: '' }), { messageId: 'sendCopyRestricted' });
+  const copy = await copyTextSend(session, userKey, rows, latest, editedDraft);
   const copyReader = recipient(await sendLink(session.server, copy, userKey));
   assert.notEqual(copy.id, text.id);
   assert.equal((await (await copyReader.token(password)).json()).send_access_error_type, 'password_hash_b64_invalid');

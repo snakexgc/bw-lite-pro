@@ -16,10 +16,11 @@ function matchesSavedLogin(saved, sent, id, item, review) {
   if (!same(saved, sent, ['folderId', 'organizationId', 'key']) ||
       !!saved.favorite !== !!sent.favorite || (saved.reprompt ?? 0) !== (sent.reprompt ?? 0)) return false;
   // The cache also needs the effective permissions from the server.
-  if (saved.object === 'cipherMini' || ['edit', 'viewPassword', 'permissions', 'collectionIds']
-    .some(key => Object.hasOwn(item?.raw ?? {}, key) && !Object.hasOwn(saved, key))) return false;
+  if (saved.object === 'cipherMini' || ['edit', 'viewPassword', 'permissions']
+    .some(key => Object.hasOwn(item?.raw ?? {}, key) && !Object.hasOwn(saved, key)) ||
+    (bw.cipherCollectionIds(item?.raw) && !bw.cipherCollectionIds(saved))) return false;
   if (sent.organizationId && sent.organizationId !== item?.organizationId) {
-    const collections = saved.collectionIds, requested = review.collectionIds || [];
+    const collections = bw.cipherCollectionIds(saved), requested = review.collectionIds || [];
     if (!Array.isArray(collections) || collections.length !== requested.length ||
         !requested.every(id => collections.includes(id))) return false;
   }
@@ -102,9 +103,9 @@ async function submit(local, session, request) {
       // then never turn the next click into a second create.
       const authorize = dispatch => withStateLock(async () => {
         const active = await currentOffer();
-        if (!active || active.commit || (item && !await vaultItemIsCurrent(local, item))) return false;
+        if (!active || (active.commit && !dispatched) || (item && !await vaultItemIsCurrent(local, item))) return false;
         await validate();
-        if (dispatch) {
+        if (dispatch && !dispatched) {
           await session.set({ [slot]: { ...active, draft, commit: { accountId: a } } });
           dispatched = true;
         }
@@ -135,7 +136,7 @@ async function submit(local, session, request) {
     if (receipt.collections) {
       // Bitwarden changes an existing organization's collection assignments with
       // a separate, idempotent PUT. Record the first successful write before
-      // starting the second; a retry checks what the server actually applied.
+      // starting the second, so the same assignment can be repeated after an error.
       await withStateLock(async () => {
         const active = await currentOffer();
         if (!active) throw issue('loginChanged');
@@ -231,20 +232,9 @@ async function writeManualLogin(local, session, request) {
       if (dispatch) dispatched = true;
       return true;
     });
-    const confirm = async (response, sent) => {
+    const confirm = (response, sent) => {
       const id = item?.id ?? response?.id;
-      const matches = raw => matchesSavedLogin(raw, sent, id, item, review);
-      if (matches(response) && response.revisionDate !== item?.rev) return response;
-      if (typeof id === 'string' && id) {
-        const readAllowed = async () => {
-          await checkAccount();
-          return true;
-        };
-        // The write may have succeeded even if the read-back itself fails.
-        const current = await bw.api(server, '/ciphers/' + encodeURIComponent(id) + '/details', 'GET', undefined, readAllowed)
-          .catch(() => null);
-        if (matches(current)) return current;
-      }
+      if (matchesSavedLogin(response, sent, id, item, review)) return response;
       throw issue('loginSaveUnconfirmed');
     };
     const raw = await bw.saveCipher(server, key, item, { name: value.name.trim(), username: value.username,

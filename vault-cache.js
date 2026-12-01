@@ -141,7 +141,7 @@ export async function readVaultIndex(local, id, key) {
 // using the result. Match the actual encrypted item's revision and policies
 // so a stale button cannot authorize an updated or restricted credential.
 export function cipherPlacement(raw) {
-  return JSON.stringify([raw.organizationId ?? null, raw.folderId ?? null, !!raw.favorite, [...(raw.collectionIds || [])].sort()]);
+  return JSON.stringify([raw.organizationId ?? null, raw.folderId ?? null, !!raw.favorite, [...(bw.cipherCollectionIds(raw) || [])].sort()]);
 }
 
 async function selectedCipher(local, summary) {

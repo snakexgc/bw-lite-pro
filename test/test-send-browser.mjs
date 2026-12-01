@@ -6,6 +6,12 @@ const heading = (root, name) => root.getByRole('heading', { name, exact: true })
 
 export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) {
   const textName = 'Browser text fixture', fileName = 'Browser file fixture.txt';
+  const sendRequests = [];
+  const recordSendRequest = request => {
+    const path = new URL(request.url()).pathname;
+    if (/\/api\/(?:sync|sends(?:\/|$))/.test(path)) sendRequests.push([request.method(), path]);
+  };
+  popup.on('request', recordSendRequest);
   await popup.evaluate(() => {
     navigator.clipboard.writeText = async value => { window.fixtureClipboard = value; };
   });
@@ -15,6 +21,9 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await popup.getByLabel('Text', { exact: true }).fill('A private fixture message');
   await button(popup, 'Create Send').click();
   await heading(popup, 'Send created').waitFor();
+  const createdRequests = sendRequests.slice();
+  assert.deepEqual(createdRequests.map(([method, path]) => [method, path.replace(/\/sends\/[^/]+$/, '/sends/:id')]),
+    [['POST', '/api/sends'], ['GET', '/api/sends/:id']]);
   await button(popup, 'Copy link').click();
   await popup.waitForFunction(() => typeof window.fixtureClipboard === 'string');
   const textLink = await popup.evaluate(() => window.fixtureClipboard);
@@ -28,12 +37,18 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await button(textCard, 'Cancel').click();
   await button(textCard, 'View Send').click();
   assert.equal(await popup.locator('[name=text]').isDisabled(), true);
+  assert.deepEqual(sendRequests, createdRequests, 'returning to the list and viewing a Send both reuse synced state');
   await button(popup, 'Create with a new link').click();
   const newName = textName + ' copy';
   await popup.locator('[name=name]').fill(newName);
   await popup.locator('[name=text]').fill('An updated fixture message');
   await button(popup, 'Create Send').click();
   await heading(popup, 'Send created').waitFor();
+  const copyRequests = sendRequests.slice(createdRequests.length);
+  assert.deepEqual(copyRequests.map(([method, path]) => [method, path.replace(/\/sends\/[^/]+$/, '/sends/:id')]),
+    [['POST', '/api/sends'], ['GET', '/api/sends/:id']]);
+  assert.notEqual(copyRequests[1][1], createdRequests[1][1], 'copying reloads only the newly created Send');
+  popup.off('request', recordSendRequest);
   await button(popup, 'Copy link').click();
   await popup.waitForFunction(original => window.fixtureClipboard !== original, textLink);
   await button(popup, 'Back').click();
@@ -45,10 +60,10 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await popup.waitForFunction(original => window.fixtureClipboard === original, textLink);
 
   // The owner still has the authenticated deletion route if the stored seed is unreadable.
-  await popup.route('**/api/sends', async route => {
+  await popup.route('**/api/sync', async route => {
     const response = await route.fetch();
     const data = await response.json();
-    data.data.push({ id: 'damaged-fixture', type: 0, key: 'invalid' });
+    data.sends.push({ id: 'damaged-fixture', type: 0, key: 'invalid' });
     await route.fulfill({ response, json: data });
   });
   await button(popup, 'Refresh').click();
@@ -59,7 +74,7 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await button(damaged, 'Delete').click();
   await damaged.getByText('Permanently delete “damaged-fixture”?').waitFor();
   await button(damaged, 'Cancel').click();
-  await popup.unroute('**/api/sends');
+  await popup.unroute('**/api/sync');
 
   await button(popup.locator('.main-nav'), 'Vault').click();
   await button(popup, 'Manage vaults').click();

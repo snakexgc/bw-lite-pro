@@ -95,7 +95,7 @@ export async function vaultSummaryChecks() {
   assert.equal(edit.fields[0].value, '');
   assert.equal(edit.password, undefined);
   const testSession = { server: 'https://vault.example.test', tokens: { access: 'test.' + btoa('{"sub":"test"}') + '.test' } };
-  const fetch = mock.method(globalThis, 'fetch', async (_url, options) => new Response(options.body));
+  const fetch = mock.method(globalThis, 'fetch', async (_url, options) => Response.json(JSON.parse(options.body)));
   try {
     for (const review of [{ fields: [] }, { removePasskey: true }]) {
       await assert.rejects(bw.saveCipher(testSession, key, edit, { ...edit, review }),

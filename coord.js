@@ -66,7 +66,9 @@ export function vaultApiSession(account, local, updateAccounts, onConflict) {
     await onTokens(next);
     return next;
   }, `bwlite:refresh:${id}`);
-  return { server, tokens: expected, onTokens, refreshTokens };
+  let deviceId;
+  const getDeviceId = async () => deviceId ??= (await local.get('deviceId')).deviceId;
+  return { server, tokens: expected, onTokens, refreshTokens, getDeviceId };
 }
 
 // The caller holds the state lock across this read and any migration write.

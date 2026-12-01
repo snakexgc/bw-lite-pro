@@ -289,10 +289,7 @@ const syncAccount = (a, { force = true, skipTokenRefresh = false } = {}) => with
     const session = sess(a), started = Date.now();
     let unchanged = false;
     if (!force && a.lastSync > 0 && a.lastSync <= started && Array.isArray((await local.get(a.id + ':ids'))[a.id + ':ids'])) {
-      const revision = await bw.api(session, '/accounts/revision-date').catch(error => {
-        if (error.messageId === 'apiFailed' && [404, 405].includes(error.messageArgs?.[2])) return null;
-        throw error;
-      });
+      const revision = await bw.api(session, '/accounts/revision-date');
       if (Number.isFinite(revision) && revision < 0) throw new Error(t('sessionExpired'));
       unchanged = Number.isFinite(revision) && revision <= a.lastSync;
     }
@@ -321,7 +318,10 @@ async function syncAccountNow(a, sync, started) {
   if (acct(a.id) !== a || !keys[a.id]) return;
   const prev = new Map((Array.isArray(lists[a.id]) ? lists[a.id] : []).map((i) => [i.id, i]));
   const stored = await local.get([`${p}ids`, `${p}profile`]);
-  const profile = { privateKey: sync.profile.privateKey, organizations: (sync.profile.organizations || []).map(({ id, key }) => ({ id, key })),
+  const securityVersion = keys[a.id].length === 64 ? 1 : await bw.syncSecurityVersion(sync.profile, keys[a.id]);
+  if (securityVersion < (stored[`${p}profile`]?.securityVersion ?? 1)) throw new Error(t('vaultKeyChanged'));
+  const profile = { privateKey: sync.profile.privateKey ?? sync.profile.accountKeys?.publicKeyEncryptionKeyPair?.wrappedPrivateKey,
+    organizations: (sync.profile.organizations || []).map(({ id, key }) => ({ id, key })), securityVersion,
     requireUriChecksums: !!a.requireUriChecksums || bw.requiresUriChecksums(sync.profile) || bw.requiresUriChecksums(stored[`${p}profile`]) };
   const items = (await bw.listVault({ ...sync, profile }, keys[a.id], prev)).map((i) => ({ ...i, a: a.id }));
   if (acct(a.id) !== a || !keys[a.id]) return;
@@ -338,6 +338,7 @@ async function syncAccountNow(a, sync, started) {
   const next = normalizedAccounts((await local.get('accounts')).accounts)
     .map(row => row.id === a.id ? { ...row, lastSync: started, generatorPolicies, requireUriChecksums: profile.requireUriChecksums } : row);
   await setList(a, items, { accounts: next, [`${p}profile`]: profile, [`${p}loginOptions`]: loginOptions, [`${p}ids`]: ids, [`${p}eq`]: eq,
+    [`${p}sends`]: sync.sends ?? [],
     ...Object.fromEntries(sync.ciphers.map(c => [`${p}c:${c.id}`, c])) }, obsolete);
   adoptAccounts(next);
   await loadEquiv();
@@ -459,7 +460,7 @@ function loginView() {
         try {
           r = verification && challenge?.continueLogin
             ? await challenge.continueLogin(pw.value, verification, trusted)
-            : await bw.login(srv, mail, pw.value, st.deviceId, verification, trusted);
+            : await bw.login(srv, mail, pw.value, st.deviceId, verification, trusted, local);
         } catch (e) {
           if (trusted && (e.methods?.some(m => m !== 'device') || e.messageId === 'unsupportedTwoFactor')) {
             await updateAccounts(list => list.map(a => a.id === old.id && a.rememberedTwoFactorToken === trusted
@@ -590,7 +591,7 @@ async function removeAccount(a) {
     const stored = await local.get(`${p}ids`);
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
     try {
-      await local.remove([...legacyIndexes(a.id), `${p}index8`, `${p}generation`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}loginOptions`, `${p}generatorHistory`, ...ids.map((id) => `${p}c:${id}`)]);
+      await local.remove([...legacyIndexes(a.id), `${p}index8`, `${p}generation`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}loginOptions`, `${p}generatorHistory`, `${p}sends`, ...ids.map((id) => `${p}c:${id}`)]);
     } finally {
       await session.remove([`${p}key`, `${p}summary8`, `${p}summary`, `${p}list`, `${p}sendConfig`]);
     }
@@ -767,7 +768,9 @@ async function saveItem(a, item, value, permitted = async () => true) {
   if (!await authorize()) return false;
   let raw;
   try {
-    raw = await bw.saveCipher(sess(a), key, item, value, authorize);
+    const profileSlot = a.id + ':profile';
+    const profile = (await local.get(profileSlot))[profileSlot] ?? value.profile;
+    raw = await bw.saveCipher(sess(a), key, item, { ...value, profile }, authorize);
   } catch (e) {
     if (e.messageId === 'apiFailed' && e.messageArgs?.[2] === 409) throw new Error(t('loginChanged'));
     throw e;
@@ -912,7 +915,8 @@ async function sendView(accountId = sendAccountId, initialType) {
   if (mode || !account) return;
   sendAccountId = account.id;
   const { id, server, protectedKey } = account;
-  const key = keys[id], keySlot = `${id}:key`;
+  const key = keys[id], keySlot = `${id}:key`, sendsSlot = `${id}:sends`;
+  const cachedSends = async () => (await local.get(sendsSlot))[sendsSlot];
   const panel = h('div', { className: 'main-scroll' });
   showMainTab('send', [], panel);
 
@@ -922,6 +926,15 @@ async function sendView(accountId = sendAccountId, initialType) {
     return current() && open[keySlot] === bw.b64(key) &&
       stored.accounts?.some(a => a.id === id && a.server === server && a.protectedKey === protectedKey);
   };
+  const updateSends = (sendId, row) => withStateLock(async () => {
+    const [stored, { accounts: latest }] = await Promise.all([local.get(sendsSlot), local.get('accounts')]);
+    if (!latest?.some(a => a.id === id && a.server === server && a.protectedKey === protectedKey)) return;
+    const rows = stored[sendsSlot];
+    if (!Array.isArray(rows)) return;
+    const next = rows.filter(entry => entry?.id !== sendId);
+    if (row) next.push(row);
+    await local.set({ [sendsSlot]: next });
+  }, `bwlite:sync:${id}`).catch(() => {});
   try {
     const [api, { createSendView }] = await Promise.all([import('./send.js'), import('./send-view.js')]);
     if (!panel.isConnected || !current()) return;
@@ -942,21 +955,35 @@ async function sendView(accountId = sendAccountId, initialType) {
         return chrome.windows.create({ url: url.href, type: 'popup', width: 400, height: 640 });
       } : undefined,
       operations: {
-        list: () => api.listSends(sess(account), key, authorize),
-        get: item => api.getSend(sess(account), key, item, authorize),
+        list: async refresh => {
+          let rows = await cachedSends();
+          if (refresh || rows === undefined) {
+            if (!await authorize()) throw new Error(t('vaultClosedDuringSave'));
+            await syncAccount(account);
+            rows = await cachedSends();
+          }
+          const items = await api.listSends(rows, key, server);
+          if (!await authorize()) throw new Error(t('vaultClosedDuringSave'));
+          return items;
+        },
+        get: async item => api.readCachedSend(await cachedSends(), key, item, authorize),
         create: async (draft, source) => {
           let leaving = false;
           const onLeave = () => { leaving = true; };
           window.addEventListener('pagehide', onLeave);
           const allowed = () => !leaving && authorize();
           try {
-            const sendSession = { ...sess(account), sendConfig: { storage: session, key: `${id}:sendConfig` } };
-            return await (source ? api.copyTextSend(sendSession, key, source, draft, allowed) :
-              api.createSend(sendSession, key, draft, allowed));
+            const sendSession = sess(account);
+            const onSaved = row => updateSends(row.id, row);
+            return await (source ? api.copyTextSend(sendSession, key, await cachedSends(), source, draft, allowed, onSaved) :
+              api.createSend(sendSession, key, draft, allowed, onSaved));
           }
           finally { window.removeEventListener('pagehide', onLeave); }
         },
-        remove: item => api.deleteSend(sess(account), item.id, authorize),
+        remove: async item => {
+          await api.deleteSend(sess(account), item.id, authorize);
+          await updateSends(item.id);
+        },
         openWebVault: () => chrome.tabs.create({ url: api.sendManagementUrl(server) }),
         link,
       },

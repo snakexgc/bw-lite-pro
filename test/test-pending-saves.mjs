@@ -3,7 +3,7 @@ import { withStateLock } from '../coord.js';
 import { enqueuePendingSave, removePendingSave, restorePendingSaves, revokePendingSaves, updatePendingDraft } from '../pending-saves.js';
 import { commitPendingSave, saveManualLogin } from '../save-commit.js';
 import { cacheSavedCipher, cipherPlacement, vaultItemIsCurrent } from '../vault-cache.js';
-import { encryptedLoginOptions, readLoginOptions } from '../login-options.js';
+import { applyLoginCollections, encryptedLoginOptions, readLoginOptions } from '../login-options.js';
 import * as bw from '../bw.js';
 
 function storage(initial = {}) {
@@ -198,8 +198,10 @@ try {
   assert.deepEqual(await edit.save(proved), { ok: true });
   raw = (await edit.disk.get('work:c:original'))['work:c:original'];
   const changed = await bw.decryptLogin(raw, profile, userKey);
-  assert.deepEqual([changed.uris, changed.notes, raw.fields], [[review.url, 'https://mail.example'], 'keep note', original.fields]);
-  assert.equal(raw.passwordHistory[0].password, original.login.password);
+  const changedReview = await bw.decryptLogin(raw, profile, userKey, 'review');
+  assert.deepEqual([changed.uris, changed.notes, changedReview.fields[0].name], [[review.url, 'https://mail.example'], 'keep note', 'Extra']);
+  assert.notEqual(bw.b64(changed.key), bw.b64(userKey), 'editing a keyless cipher assigns its own key');
+  assert.equal(new TextDecoder().decode(await bw.decrypt(raw.passwordHistory[0].password, changed.key)), 'old pass');
   assert.equal(writes.at(-1).method, 'PUT');
   assert.equal(writes.length, 2);
 
@@ -271,13 +273,12 @@ try {
   globalThis.fetch = async (url, opts) => {
     const path = new URL(url).pathname, body = opts.body && JSON.parse(opts.body);
     calls.push(opts.method + ' ' + path);
-    if (opts.method === 'GET') {
-      assert.ok(path.endsWith('/details'), 'only the details endpoint includes the collection membership on Bitwarden Cloud');
-      return Response.json(remote);
-    }
-    if (path.endsWith('/collections_v2')) {
+    assert.notEqual(opts.method, 'GET', 'the SDK uses the collection write response as the updated cipher');
+    if (path.endsWith('/shared-folders_v2')) {
+      assert.deepEqual(Object.keys(body), ['sharedFolderIds']);
       if (rejectAssignment) { rejectAssignment = false; return Response.json({}, { status: 503 }); }
-      remote = { ...remote, collectionIds: body.collectionIds, revisionDate: String(++revision) };
+      const { collectionIds, ...previous } = remote;
+      remote = { ...previous, sharedFolderIds: body.sharedFolderIds, revisionDate: String(++revision) };
       return Response.json({ cipher: remote, unavailable: false });
     }
     const payload = body.cipher || body;
@@ -304,7 +305,7 @@ try {
   assert.deepEqual(item.uris, advanced.uris.map(u => u.uri));
   assert.deepEqual(item.m, [1,4,5]);
   assert.notEqual(bw.b64(item.key), bw.b64(userKey));
-  assert.equal(remote.fields[3].value, null);
+  assert.equal(Object.hasOwn(remote.fields[3], 'value'), false);
   assert.ok(!JSON.stringify(remote).includes('JBSWY3DPEHPK3PXP'));
 
   const passkeyCreated = '2026-05-12T10:00:00.000Z';
@@ -325,11 +326,13 @@ try {
   const editOrg = await orgFixture(remote);
   const change = { ...verify, draft: { ...review, collectionIds: ['two'], removePasskey: true, uris: [], notes: 'changed' } };
   rejectAssignment = true;
-  assert.equal((await editOrg.save(change)).ok, false);
+  const rejected = await editOrg.save(change);
+  assert.equal(rejected.ok, false);
+  assert.ok(calls.at(-1).endsWith('/shared-folders_v2'), JSON.stringify(rejected));
   assert.ok((await editOrg.memory.get('save:review'))['save:review'].commit.raw);
   assert.deepEqual(await editOrg.save(change), { ok: true });
   assert.equal(calls.filter(call => call === 'PUT /api/ciphers/original').length, 1, 'retry only the collection assignment after a successful cipher update');
-  assert.deepEqual(remote.collectionIds, ['two']);
+  assert.deepEqual(remote.sharedFolderIds, ['two']);
   item = await bw.decryptLogin(remote, orgProfile, userKey, 'review');
   assert.deepEqual(item.uris, []);
   assert.equal(item.hasPasskey, false);
@@ -352,7 +355,7 @@ export async function integrationPendingReview(api, credentials, organizationId,
   const catalog = await readLoginOptions(disk, acct.id, key);
   assert.ok(catalog.collections.some(c => c.id === collection.id && !c.readOnly));
   assert.ok(catalog.folders.some(f => f.id === folder.id && f.name === 'Review folder'));
-  async function write(draft, before) {
+  async function write(draft, before, unsupported) {
     const id = crypto.randomUUID();
     const offer = { kind: before ? 'update' : 'add', origin: 'https://login.example', url: site, accountIds: [acct.id],
       ...(before && { a: acct.id, id: before.id, rev: before.revisionDate, uriStamp: await bw.uriSourceStamp(before, currentProfile) }) };
@@ -360,7 +363,10 @@ export async function integrationPendingReview(api, credentials, organizationId,
     await mem.set({ saveQueue: [id], ['save:' + id]: offer });
     const reply = await commitPendingSave(disk, mem, { id, server: acct.server, protectedKey: acct.protectedKey,
       draft: { ...review, accountId: acct.id, ...draft } });
-    assert.deepEqual(reply, { ok: true });
+    if (unsupported) {
+      assert.equal(reply.error?.messageId, 'apiFailed');
+      assert.deepEqual(reply.error.messageArgs.slice(0, 3), ['PUT', `/ciphers/${before.id}/shared-folders_v2`, 404]);
+    } else assert.deepEqual(reply, { ok: true });
     const result = await bw.api(api, '/sync');
     return result.ciphers.find(cipher => !cipher.deletedDate && (before ? cipher.id === before.id : !synced.ciphers.some(old => old.id === cipher.id)));
   }
@@ -370,21 +376,52 @@ export async function integrationPendingReview(api, credentials, organizationId,
   for (const field of ['organizationId','collectionIds','folderId','favorite','autofillOnPageLoad','httpAuthenticationEnabled','notes','totp','fields'])
     assert.deepEqual(checked[field], extra[field], field);
   assert.deepEqual(checked.m, [1,4,5]);
-  const reassigned = await write({ collectionIds: [collection.id], notes: 'Reassigned' }, created);
-  assert.deepEqual(reassigned.collectionIds, [collection.id]);
-  const item = await bw.decryptLogin(reassigned, currentProfile, key, 'review');
+  const unchangedCollection = await write({ collectionIds: [collection.id], notes: 'Updated notes' }, created, true);
+  assert.deepEqual(unchangedCollection.collectionIds, [collectionId]);
+  const item = await bw.decryptLogin(unchangedCollection, currentProfile, key, 'review');
+  assert.equal(item.notes, 'Updated notes', 'the cipher update is separate from the unavailable collection route');
+  await disk.set({ ['integration:c:' + item.id]: unchangedCollection });
   const manual = await saveManualLogin(disk, mem, { accountId: acct.id, server: acct.server, protectedKey: acct.protectedKey,
     item: { id: item.id, rev: item.rev, uriStamp: item.uriStamp, reprompt: item.reprompt, viewPassword: item.viewPassword,
-      raw: { edit: reassigned.edit }, placement: cipherPlacement(reassigned) },
+      raw: { edit: unchangedCollection.edit }, placement: cipherPlacement(unchangedCollection) },
     value: { name: item.name, username: 'manual organization edit', password: item.password, totp: item.totp, notes: item.notes,
-      uris: item.uris, review: { collectionIds: [collectionId] } } });
-  assert.deepEqual(manual, { ok: true });
+      uris: item.uris, review: { collectionIds: [collection.id] } } });
+  assert.equal(manual.savedLogin, true, JSON.stringify(manual));
+  assert.equal(manual.error.messageId, 'loginCollectionsIncomplete');
   const remote = await bw.api(api, '/ciphers/' + item.id);
   assert.deepEqual(remote.collectionIds, [collectionId]);
   assert.equal((await bw.decryptLogin(remote, currentProfile, key, 'review')).username, 'manual organization edit');
   const cached = (await disk.get('integration:c:' + item.id))['integration:c:' + item.id];
-  assert.deepEqual(cached.collectionIds, remote.collectionIds, 'manual save caches the final collection assignment');
-  await bw.deleteCipher(api, reassigned.id);
+  assert.deepEqual(cached.collectionIds, remote.collectionIds, 'the manual save caches the server collection after the 404');
+
+  const cloudSession = { server: 'https://vault.bitwarden.com', tokens: { access: api.tokens.access } };
+  const requests = [];
+  const localFetch = globalThis.fetch;
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input);
+    assert.equal(url.origin, 'https://api.bitwarden.com');
+    assert.equal(options.headers.Authorization, 'Bearer ' + api.tokens.access);
+    if (url.pathname === '/config') {
+      requests.push([options.method, url.pathname]);
+      return Response.json({ version: '2026.11.1', gitHash: '594bc2ee25617001ac0c0420060f8fc5cc723b29' });
+    }
+    const response = await localFetch(bw.urls(api.server).api + url.pathname, options);
+    requests.push([options.method, url.pathname, JSON.parse(options.body), response.status]);
+    return response;
+  };
+  try {
+    const assign = (raw, desired, from) => applyLoginCollections({ local: disk, accountId: acct.id, key,
+      server: cloudSession, raw, assignment: { collections: [desired], originalCollections: [from] }, authorize: async () => true });
+    const forward = await assign(remote, collection.id, collectionId);
+    assert.deepEqual(bw.cipherCollectionIds(forward.raw), [collection.id]);
+    const back = await assign(forward.raw, collectionId, collection.id);
+    assert.deepEqual(bw.cipherCollectionIds(back.raw), [collectionId]);
+    const route = `/ciphers/${item.id}/collections_v2`;
+    assert.deepEqual(requests, [['GET', '/config'], ['PUT', route, { collectionIds: [collection.id] }, 200],
+      ['PUT', route, { collectionIds: [collectionId] }, 200]]);
+  } finally { globalThis.fetch = localFetch; }
+  assert.deepEqual((await bw.api(api, '/sync')).ciphers.find(cipher => cipher.id === item.id).collectionIds, [collectionId]);
+  await bw.deleteCipher(api, unchangedCollection.id);
 
   const personal = await bw.saveCipher(api, key, null, { ...review, name: 'Move to organization', notes: 'Move this', uris: [site] });
   const moved = await write({ organizationId, collectionIds: [collectionId] }, personal);
@@ -392,5 +429,5 @@ export async function integrationPendingReview(api, credentials, organizationId,
   assert.notEqual(bw.b64(await bw.decrypt(moved.key, ownerKey)), bw.b64(key));
   assert.equal((await bw.decryptLogin(moved, currentProfile, key, 'review')).notes, 'Move this');
   await bw.deleteCipher(api, moved.id);
-  console.log('Vaultwarden pending login field, organization create/share and collection reassignment round-trips ok');
+  console.log('Vaultwarden organization create/share and collection routing for both official SDKs ok');
 }

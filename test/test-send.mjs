@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { createSend, copyTextSend, deleteSend, getSend, listSends, sendLink, sendManagementUrl } from '../send.js';
+import { createSend, copyTextSend, deleteSend, listSends, readCachedSend, sendLink, sendManagementUrl } from '../send.js';
 
 // Check the wire format against an independent recipient implementation, including
 // Azure storage, which the Vaultwarden integration fixture does not implement.
@@ -14,7 +14,8 @@ function openField(value, key) {
   const [iv, ciphertext, mac] = value.slice(2).split('|').map(part => Buffer.from(part, 'base64'));
   return decryptParts(key, iv, ciphertext, mac);
 }
-const session = { server: 'https://vault.example.test/warden', tokens: { access: 'test-token', expires: Date.now() + 3600000 } };
+const session = { server: 'https://vault.example.test/warden', tokens: { access: 'test-token', expires: Date.now() + 3600000 },
+  getDeviceId: async () => 'fixture-device' };
 const key = randomBytes(64);
 const base = { type: 'text', name: '测试 Send', text: 'example secret', hidden: true, notes: 'owner note',
   deletionDate: new Date(Date.now() + 7 * 86400000).toISOString(), maxAccessCount: 3 };
@@ -23,8 +24,9 @@ const draftFile = { ...base, type: 'file', file: new File([fileContents], 'fixtu
 let row, rawRequest, storeType = 0, failUpload = false, deleted = 0;
 let uploaded, authorized = true, changeAccessAfterReservation = false, lockDuringUpload = false;
 let corruptDeleted = false;
-let sdk = false, readBackFailed = false, readBacks = 0, rejectFirstAzurePut = false, renewals = 0;
-let configRequests = 0, configStatus = 200;
+let readBackFailed = false, readBacks = 0, rejectFirstAzurePut = false, renewals = 0;
+const listedSends = () => listSends([{ type: 2 }, row, { ...row, id: 'corrupt', key: 'invalid' },
+  { ...row, id: '../bad' }], key, session.server);
 const originalFetch = globalThis.fetch;
 const sas = 'https://storage.example.test/send-fixture?sv=2022-11-02&sig=fixture';
 globalThis.fetch = async (input, options) => {
@@ -35,12 +37,12 @@ globalThis.fetch = async (input, options) => {
     assert.equal(options.method, 'PUT');
     assert.equal(headers.get('authorization'), null);
     assert.equal(headers.get('x-ms-blob-type'), 'BlockBlob');
-    assert.equal(options.credentials, 'omit');
-    if (sdk) {
-      assert.equal(headers.get('content-type'), 'application/octet-stream');
-      assert.equal(headers.get('x-ms-date'), null);
-      if (rejectFirstAzurePut && !renewals) return new Response(null, { status: 403 });
-    }
+    assert.equal(new Request(url, options).credentials, 'same-origin');
+    assert.equal(headers.get('device-identifier'), 'fixture-device');
+    assert.equal(new Request(url, options).redirect, 'follow');
+    assert.equal(headers.get('content-type'), 'application/octet-stream');
+    assert.equal(headers.get('x-ms-date'), null);
+    if (rejectFirstAzurePut && !renewals) return new Response(null, { status: 403 });
     uploaded = Buffer.from(await options.body.arrayBuffer());
     if (lockDuringUpload) authorized = false;
     return new Response(null, { status: failUpload ? 403 : 201 });
@@ -48,14 +50,6 @@ globalThis.fetch = async (input, options) => {
   assert.equal(url.origin, new URL(session.server).origin);
   assert.equal(headers.get('authorization'), 'Bearer test-token');
   const path = url.pathname.replace('/warden/api', '');
-  if (path === '/config') {
-    assert.equal(options.method, 'GET');
-    configRequests++;
-    return Response.json({ featureStates: { 'pm-30110-sdk-sends-api': sdk } }, { status: configStatus });
-  }
-  if (path === '/sends' && options.method === 'GET') return Response.json({ data: [
-    { type: 2 }, row, { ...row, id: 'corrupt', key: 'invalid' }, { ...row, id: '../bad' },
-  ] });
   if (path === '/sends/' + row?.id && options.method === 'GET') {
     readBacks++;
     return Response.json(row, { status: readBackFailed ? 503 : 200 });
@@ -117,14 +111,17 @@ try {
   assert.equal(rawRequest.authType, 1);
   assert.equal(item.hasPassword, true);
   assert.equal(item.hidden, true);
-  const [readable, damaged, ...other] = await listSends(session, key);
+  const [readable, damaged, ...other] = await listedSends();
+  const reads = readBacks;
+  assert.equal((await readCachedSend([row], key, readable)).text, base.text);
+  assert.equal(readBacks, reads, 'opening a synced Send does not fetch its detail');
   assert.equal(readable.name, base.name, 'corrupt and unsupported Sends do not block other rows');
   assert.deepEqual(damaged, { id: 'corrupt', server: session.server, type: 'text', unreadable: true });
   for (const field of ['text', 'notes', 'urlKey']) assert.equal(field in readable, false);
   const validNote = row.notes;
   row.notes = 'unreadable note';
-  assert.equal((await listSends(session, key))[0].name, base.name);
-  await assert.rejects(getSend(session, key, readable));
+  assert.equal((await listedSends())[0].name, base.name);
+  await assert.rejects(readCachedSend([row], key, readable));
   row.notes = validNote;
   await deleteSend(session, damaged.id);
   assert.ok(corruptDeleted);
@@ -137,7 +134,7 @@ try {
   for (const server of ['http://example.test', 'http://127.0.0.1.example.test', 'http://localhost.example.test']) {
     const insecure = { ...session, server };
     await assert.rejects(createSend(insecure, key, base), { messageId: 'sendRequiresHttps' });
-    await assert.rejects(listSends(insecure, key), { messageId: 'sendRequiresHttps' });
+    await assert.rejects(listSends([], key, server), { messageId: 'sendRequiresHttps' });
     await assert.rejects(deleteSend(insecure, damaged.id), { messageId: 'sendRequiresHttps' });
     await assert.rejects(sendLink(server, { ...item, server }, key), { messageId: 'sendRequiresHttps' });
   }
@@ -153,18 +150,23 @@ try {
   for (const change of [{ disabled: false }, { hidden: false }, { hideEmail: false }, { password: '' },
     { expirationDate: null }, { maxAccessCount: null }, { maxAccessCount: 3 },
     { deletionDate: new Date(Date.parse(base.deletionDate) + 86400000).toISOString() }]) {
-    await assert.rejects(copyTextSend(session, key, readable, { ...guarded, ...change }), { messageId: 'sendCopyRestricted' });
+    await assert.rejects(copyTextSend(session, key, [row], readable, { ...guarded, ...change }), { messageId: 'sendCopyRestricted' });
   }
+  await assert.rejects(copyTextSend(session, key, [], readable, guarded), { messageId: 'sendInvalidResponse' });
+  const newer = new Date(Date.parse(row.revisionDate) + 1000).toISOString();
+  await assert.rejects(copyTextSend(session, key, [{ ...row, revisionDate: newer }], readable, guarded),
+    { messageId: 'sendCopyRestricted' });
   const originalRow = row;
-  const independent = await copyTextSend(session, key, readable, guarded);
+  const independent = await copyTextSend(session, key, [row], readable, guarded);
+  assert.equal(readBacks, reads + 1, 'the only detail request is the newly created Send readback');
   assert.notEqual(await sendLink(session.server, independent, key), link);
   assert.equal(originalRow.disabled, true);
   row = originalRow;
   row.authType = 0;
   row.emails = 'reader@example.test';
-  const [restricted] = await listSends(session, key);
+  const [restricted] = await listedSends();
   assert.ok(restricted.readOnly);
-  await assert.rejects(copyTextSend(session, key, readable, guarded), { messageId: 'sendCopyRestricted' });
+  await assert.rejects(copyTextSend(session, key, [row], readable, guarded), { messageId: 'sendCopyRestricted' });
   assert.equal(row.authType, 0);
   for (storeType of [0, 1]) {
     const file = await createSend(session, key, draftFile);
@@ -180,6 +182,7 @@ try {
   await assert.rejects(createSend(session, key, draftFile), { messageId: 'sendUploadFailed' });
   assert.equal(deleted, 1, 'failed uploads roll the reservation back');
   failUpload = false;
+  renewals = 0;
   storeType = 0;
   changeAccessAfterReservation = true;
   await assert.rejects(createSend(session, key, draftFile, () => authorized), { messageId: 'vaultClosedDuringSave' });
@@ -194,7 +197,6 @@ try {
   }
   await assert.rejects(createSend(session, key, { ...base, deletionDate: 'invalid' }), { messageId: 'sendInvalidData' });
 
-  sdk = true;
   lockDuringUpload = false;
   const readsBeforeCreate = readBacks;
   const sdkDraft = { ...base, notes: '', maxAccessCount: null };
@@ -206,44 +208,18 @@ try {
   assert.equal((await createSend(session, key, sdkDraft)).text, base.text);
   assert.equal(deleted, deletesBeforeReadFailure, 'a failed readback does not undo a confirmed Send');
   readBackFailed = false;
+  const rowBeforeText = row;
+  let confirmedText;
+  await assert.rejects(createSend(session, key, sdkDraft, () => row === rowBeforeText, saved => { confirmedText = saved; }),
+    { messageId: 'vaultClosedDuringSave' });
+  assert.equal(deleted, deletesBeforeReadFailure, 'locking after a successful text creation does not delete the Send');
+  assert.deepEqual(confirmedText, row, 'the accepted encrypted response still updates the account cache');
   storeType = 1;
+  renewals = 0;
   rejectFirstAzurePut = true;
   const sdkFile = await createSend(session, key, draftFile);
   assert.equal(sdkFile.fileName, draftFile.file.name);
   assert.equal(renewals, 1, 'the SDK upload renews a rejected SAS URL once');
-
-  const accountConfig = new Map();
-  const storage = {
-    get: async key => ({ [key]: accountConfig.get(key) }),
-    set: async entries => { for (const [key, value] of Object.entries(entries)) accountConfig.set(key, value); },
-  };
-  const firstSend = () => createSend({ ...session, sendConfig: { storage, key: 'first:sendConfig' } }, key, sdkDraft);
-  const beforeCache = configRequests;
-  await firstSend();
-  await firstSend();
-  assert.equal(configRequests, beforeCache + 1, 'new Send sessions for the same account share the cached mode');
-  assert.equal('notes' in rawRequest, false);
-
-  sdk = false;
-  await createSend({ ...session, sendConfig: { storage, key: 'second:sendConfig' } }, key, sdkDraft);
-  assert.equal(configRequests, beforeCache + 2, 'accounts on the same server still have independent config');
-  assert.equal(rawRequest.notes, null);
-
-  accountConfig.get('first:sendConfig').checkedAt -= 61 * 60e3;
-  configStatus = 503;
-  await firstSend();
-  assert.equal('notes' in rawRequest, false, 'a failed config refresh keeps the previous mode');
-  configStatus = 200;
-  await firstSend();
-  assert.equal(configRequests, beforeCache + 4);
-  assert.equal(rawRequest.notes, null, 'a successful refresh adopts the new mode');
-
-  accountConfig.delete('first:sendConfig');
-  configStatus = 404;
-  await firstSend();
-  await firstSend();
-  assert.equal(configRequests, beforeCache + 5, 'a legacy server without config is not checked again until the cache expires');
-  assert.equal(rawRequest.notes, null);
 
   // Encrypted by the published Bitwarden 2026.11.0 WASM SDK using synthetic
   // inputs (user key 0..63, Send seed sixteen 0x07 bytes).
@@ -256,8 +232,8 @@ try {
     hideEmail: true, deletionDate: '2026-12-01T01:02:03Z', authType: 2,
   };
   const officialKey = Uint8Array.from({ length: 64 }, (_, i) => i);
-  const [summary] = await listSends(session, officialKey);
-  const official = await getSend(session, officialKey, summary);
+  const [summary] = await listSends([row], officialKey, session.server);
+  const official = await readCachedSend([row], officialKey, summary);
   assert.equal(official.name, 'Upstream SDK fixture');
   assert.equal(official.text, 'Shared text from Bitwarden');
   assert.equal(official.notes, 'private fixture note');

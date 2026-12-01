@@ -116,23 +116,31 @@ async function checkLargeVault(context, popupUrl) {
 }
 
 async function checkBlobEditor(context, popupUrl) {
-  const { cipher, modern } = JSON.parse(await readFile(new URL('./cipher-blob-fixture.json', import.meta.url), 'utf8'));
+  const { cipher, modern, signedAccountV2 } = JSON.parse(await readFile(new URL('./cipher-blob-fixture.json', import.meta.url), 'utf8'));
   const server = 'https://blob.vault.test', popup = await context.newPage();
   await popup.goto(popupUrl);
   await popup.locator('#search').waitFor();
-  await popup.evaluate(async ({ cipher, modern, server }) => {
+  await popup.evaluate(async ({ cipher, modern, signedAccountV2, server }) => {
     const bw = await import('./bw.js');
-    const [previous] = await bw.listVault({ ciphers: [{ ...cipher, key: modern.itemKey }], profile: { requireUriChecksums: true } }, bw.unb64(modern.key));
+    const { encryptCoseValue } = await import('./cipher-blob.js');
+    const userKey = bw.unb64(signedAccountV2.key);
+    const itemKey = await bw.decrypt(modern.itemKey, bw.unb64(modern.key));
+    const raw = { ...cipher, key: '7.' + bw.b64(await encryptCoseValue(itemKey, userKey, true)) };
+    const securityVersion = await bw.syncSecurityVersion({ accountKeys: signedAccountV2.accountKeys }, userKey);
+    const profile = { requireUriChecksums: true, securityVersion };
+    const [previous] = await bw.listVault({ ciphers: [raw], profile }, userKey);
     const old = JSON.stringify([{ ...previous, a: 'blob', uriStamp: 'blob:previous-index' }]);
     await chrome.storage.local.set({
       accounts: [{ id: 'blob', email: 'blob@example.test', label: 'Blob fixture', server, lastSync: Date.now(),
         tokens: { access: 'fixture.' + btoa('{"sub":"fixture"}') + '.fixture' } }],
-      'blob:ids': [cipher.id], 'blob:profile': { requireUriChecksums: true },
-      ['blob:c:' + cipher.id]: { ...cipher, key: modern.itemKey },
-      'blob:index7': await bw.encrypt(old, bw.unb64(modern.key)),
+      'blob:ids': [cipher.id], 'blob:profile': profile,
+      ['blob:c:' + cipher.id]: raw,
+      'blob:index7': await bw.encrypt(old, userKey),
     });
-    await chrome.storage.session.set({ 'blob:key': modern.key, 'blob:summary7': old });
-  }, { cipher, modern, server });
+    await chrome.storage.session.set({ 'blob:key': signedAccountV2.key, 'blob:summary7': old });
+    bw.clearKey(itemKey);
+    bw.clearKey(userKey);
+  }, { cipher, modern, signedAccountV2, server });
 
   let written;
   await context.route(server + '/api/ciphers/' + cipher.id, async route => {

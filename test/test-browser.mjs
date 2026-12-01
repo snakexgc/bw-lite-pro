@@ -86,11 +86,15 @@ async function checkManualEditor(context, popup, server, readVault, requireRepro
   await context.route(path, emptyReply);
   try {
     await popup.getByLabel('Username', { exact: true }).fill('edited-with-empty-response');
-    await save(true);
-    await openEditor(initial.name);
-    assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), 'edited-with-empty-response');
+    await popup.keyboard.press('ControlOrMeta+s');
+    await popup.locator('form .err').filter({ hasText: 'did not confirm the saved login' }).waitFor();
     await popup.getByRole('button', { name: 'Cancel', exact: true }).click();
   } finally { await context.unroute(path, emptyReply); }
+  await popup.locator('#sync').click();
+  await popup.getByRole('button', { name: 'sync', exact: true }).waitFor();
+  await openEditor(initial.name);
+  assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), 'edited-with-empty-response');
+  await popup.getByRole('button', { name: 'Cancel', exact: true }).click();
   const latest = (await readVault()).find(i => i.id === initial.id);
   // Vaultwarden ignores differences under two whole seconds when checking
   // lastKnownRevisionDate. Let the last edit age while exercising the fields.
@@ -162,7 +166,7 @@ async function checkManualEditor(context, popup, server, readVault, requireRepro
   const newer = (await readVault()).find(item => item.id === initial.id);
   assert.equal(newer.username, latest.username);
   assert.equal(newer.reprompt, true);
-  console.log('Chromium manual login edits reopen immediately, confirm empty or stale responses, and preserve concurrent server changes');
+  console.log('Chromium login edits handle empty/stale write responses and preserve concurrent server changes');
   return retained;
 }
 
@@ -210,8 +214,20 @@ export async function browserChecks({ server, email, secondEmail, masterPassword
     await popup.getByLabel('Server', { exact: true }).fill(server);
     await popup.getByLabel('Email', { exact: true }).fill(email);
     await popup.getByLabel('Master password', { exact: true }).fill(masterPassword);
-    await popup.getByRole('button', { name: 'Log in', exact: true }).click();
+    const redirects = [[server + '/identity/connect/token', 307, 'POST'], [server + '/api/sync', 308, 'GET']];
+    for (const [url, status] of redirects) {
+      await popup.route(url, route => route.fulfill({ status, headers: { Location: url + '?redirected=1' } }));
+    }
+    const responses = redirects.map(([url]) => popup.waitForResponse(url + '?redirected=1'));
+    const followed = await Promise.all([...responses, popup.getByRole('button', { name: 'Log in', exact: true }).click()]);
     await popup.locator('#search').waitFor();
+    for (const [index, [url, , method]] of redirects.entries()) {
+      assert.equal(followed[index].status(), 200);
+      assert.equal(followed[index].request().method(), method);
+      assert.equal(followed[index].request().redirectedFrom().url(), url);
+      await popup.unroute(url);
+    }
+    console.log('Chromium followed the login POST 307 and vault sync GET 308');
     const manuallyEdited = await checkManualEditor(context, popup, server, readVault, requireReprompt);
     await checkCloseDuringManualSave(context, popup, server, readVault, manuallyEdited);
     await popup.close();

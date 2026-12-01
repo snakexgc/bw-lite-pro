@@ -34,6 +34,46 @@ await assert.rejects(bw.decrypt(await bw.encrypt('x', k), crypto.getRandomValues
 const jwt = `x.${Buffer.from(JSON.stringify({ sub: 'user' })).toString('base64url')}.x`;
 const oldFetch = globalThis.fetch;
 {
+  const session = { server: 'https://vault.example', tokens: { access: 'fixture-token' } };
+  const sdk = { sdk: true };
+  const read = options => bw.api(session, '/sync', 'GET', undefined, undefined, options);
+  try {
+    globalThis.fetch = async () => new Response('{"valid":true}', { headers: { 'Content-Type': 'text/plain' } });
+    assert.equal(await read(), undefined, 'TypeScript JSON endpoints ignore a text body');
+    await assert.rejects(read(sdk), /expected a JSON response/);
+    globalThis.fetch = async () => new Response('{"valid":true}', { headers: { 'Content-Type': 'application/vnd.bitwarden+json' } });
+    assert.deepEqual(await read(sdk), { valid: true });
+    assert.equal(await read(), undefined);
+    globalThis.fetch = async () => new Response(null, { status: 204 });
+    assert.equal(await read(), undefined);
+    await assert.rejects(read(sdk), /expected a JSON response/);
+    assert.equal(await bw.api(session, '/ciphers/item/delete', 'PUT', undefined, undefined, { sdk: true, expectJson: false }), undefined);
+    globalThis.fetch = async () => Response.json({ valid: true }, { status: 202 });
+    await assert.rejects(read(), { messageId: 'apiFailed' });
+    assert.deepEqual(await read(sdk), { valid: true });
+  } finally { globalThis.fetch = oldFetch; }
+}
+{
+  const configRequests = [];
+  const saved = {};
+  const storage = { get: async key => ({ [key]: saved[key] }), set: async values => Object.assign(saved, values) };
+  globalThis.fetch = async (url, options) => {
+    configRequests.push([new URL(url).pathname, options.headers['Content-Type']]);
+    return url.endsWith('/config') ? Response.json({ featureStates: { 'pm-27060-password-prelogin-from-sdk': true } }) :
+      Response.json({ kdf: 0, kdfIterations: 5000, salt: 'Synthetic server salt' });
+  };
+  try {
+    const server = 'https://config-cache.example';
+    await bw.prelogin(server, 'alice@example.test', 'device', storage);
+    const reopened = await import('../bw.js?reopened-config-cache');
+    const kdf = await reopened.prelogin(server, 'alice@example.test', 'device', storage);
+    assert.equal(kdf.unlockSalt, 'Synthetic server salt');
+    assert.deepEqual(configRequests, [['/api/config', undefined],
+      ['/identity/accounts/prelogin/password', 'application/json'], ['/identity/accounts/prelogin/password', 'application/json']],
+    'reopening the popup reads the current server flag without repeating the config request');
+  } finally { globalThis.fetch = oldFetch; }
+}
+{
   const requests = [];
   globalThis.fetch = async (url, options) => {
     requests.push({ url, options });
@@ -66,21 +106,25 @@ const oldFetch = globalThis.fetch;
       assert.equal(bw.urls(base + '/').api, new URL(base).href + '/api');
     }
     assert.equal(bw.urls('HTTPS://VAULT.BITWARDEN.EU:443/').identity, 'https://identity.bitwarden.eu');
+    assert.deepEqual(bw.urls('https://vault.bitwarden-gov.com/'), { api: 'https://api.bitwarden-gov.com', identity: 'https://identity.bitwarden-gov.com' });
     assert.deepEqual(bw.urls(session.server + '///'), { api: session.server + '/api', identity: session.server + '/identity' });
     await bw.prelogin(session.server, 'alice@example.test');
     await bw.api(session, '/sync');
-    assert.deepEqual(requests.map(r => r.url), [session.server + '/identity/accounts/prelogin/password',
+    assert.deepEqual(requests.map(r => r.url), [session.server + '/api/config', session.server + '/identity/accounts/prelogin/password',
       session.server + '/identity/connect/token', session.server + '/api/sync']);
     assert.equal(requests[0].options.headers['Bitwarden-Client-Version'], '2026.11.0');
     assert.equal(requests[0].options.headers['Bitwarden-Package-Type'], 'Chrome Extension');
     assert.equal(requests[0].options.headers.Accept, 'application/json');
-    assert.equal(requests[2].options.headers.Pragma, 'no-cache');
+    assert.equal(requests[3].options.headers.Pragma, 'no-cache');
     await bw.api(session, '/sync', 'GET', undefined, undefined, { refreshBefore: true });
     assert.deepEqual(requests.slice(-2).map(r => new URL(r.url).pathname), ['/warden/identity/connect/token', '/warden/api/sync']);
     session.tokens.expires = Date.now() + 4 * 60e3;
     await bw.api(session, '/sync');
     assert.deepEqual(requests.slice(-2).map(r => new URL(r.url).pathname), ['/warden/identity/connect/token', '/warden/api/sync'],
       'an ordinary API call renews a token with less than five minutes remaining');
+    const soon = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 240, client_id: 'fixture-browser' })).toString('base64url')}.x`;
+    await bw.api({ ...session, tokens: { access: soon, refresh: 'fixture-refresh', expires: Infinity } }, '/sync');
+    assert.equal(new URLSearchParams(requests.at(-2).options.body).get('client_id'), 'fixture-browser');
     await bw.api({ server: 'https://vault.bitwarden.com', tokens: { access: 'fixture-access' } }, '/sync');
     await bw.api({ server: 'https://vault.bitwarden.eu', tokens: { access: 'fixture-access' } }, '/ciphers/item', 'PUT', { type: 1 });
     assert.deepEqual(requests.slice(-2).map(r => r.url), [
@@ -88,41 +132,50 @@ const oldFetch = globalThis.fetch;
     ], 'cloud APIs use their single-slash root');
     await bw.deleteCipher(session, 'item');
     assert.equal(requests.at(-1).options.headers.Accept, undefined, 'soft delete does not request a JSON response');
+    await bw.api({ ...session, getDeviceId: async () => 'fixture-device' }, '/ciphers', 'POST', { type: 1 }, undefined, { sdk: true });
+    const sdkWrites = requests.splice(-2);
+    for (const { url, options } of sdkWrites) {
+      assert.equal(new Request(url, options).credentials, 'same-origin');
+      assert.equal(new Request(url, options).cache, 'default');
+      assert.equal(options.headers['Bitwarden-Package-Type'], undefined);
+      assert.equal(options.headers.Accept, undefined);
+    }
+    assert.equal(sdkWrites[1].options.headers['Device-Identifier'], 'fixture-device');
+    assert.equal(sdkWrites[1].options.headers['Content-Type'], 'application/json');
     for (const { options } of requests) {
-      assert.equal(options.redirect, 'error');
-      assert.equal(options.credentials, 'omit');
-      assert.equal(options.referrerPolicy, 'no-referrer');
+      assert.equal(new Request('https://vault.example', options).redirect, 'follow');
+      assert.equal(options.credentials, 'include');
+      assert.equal(new Request('https://vault.example', options).referrerPolicy, '');
     }
   } finally { globalThis.fetch = oldFetch; }
 }
 {
   const paths = [];
-  let preloginStatus = 404, legacyStatus = 404, iterations = 5000;
+  let preloginStatus = 404, iterations = 5000;
   globalThis.fetch = async url => {
-    const { hostname, pathname } = new URL(url);
+    const { pathname } = new URL(url);
     paths.push(pathname);
-    const status = pathname.endsWith('/password') ? preloginStatus
-      : hostname === 'identity.bitwarden.com' || pathname.startsWith('/identity/') ? legacyStatus : 200;
-    return Response.json({ kdf: 0, kdfIterations: iterations }, { status });
+    if (pathname.endsWith('/config')) return Response.json({});
+    return Response.json({ kdf: 0, kdfIterations: iterations }, { status: preloginStatus });
   };
   try {
-    await bw.prelogin('https://vault.example', 'login@example.test');
-    assert.deepEqual(paths.splice(0), ['/identity/accounts/prelogin/password', '/identity/accounts/prelogin', '/api/accounts/prelogin']);
+    await assert.rejects(bw.prelogin('https://vault.example', 'login@example.test'), { messageId: 'preloginFailed' });
+    assert.deepEqual(paths.splice(0), ['/api/config', '/identity/accounts/prelogin/password']);
     await assert.rejects(bw.prelogin('https://vault.bitwarden.com', 'login@example.test'), { messageId: 'preloginFailed' });
-    assert.deepEqual(paths.splice(0), ['/accounts/prelogin/password']);
+    assert.deepEqual(paths.splice(0), ['/config', '/accounts/prelogin/password']);
     preloginStatus = 429;
     await assert.rejects(bw.prelogin('https://vault.example', 'login@example.test'), { messageId: 'preloginFailed' });
     assert.deepEqual(paths.splice(0), ['/identity/accounts/prelogin/password']);
     preloginStatus = 200;
     iterations = 4999;
     await assert.rejects(bw.login('https://vault.example', 'login@example.test', PASSWORD, 'device'), { messageId: 'invalidPreloginKdf' });
-    assert.deepEqual(paths, ['/identity/accounts/prelogin/password'], 'a KDF downgrade sends no password grant');
+    assert.deepEqual(paths, ['/api/config', '/identity/accounts/prelogin/password'], 'a KDF downgrade sends no password grant');
   } finally { globalThis.fetch = oldFetch; }
 }
 {
   const account = { id: 'concurrent-refresh', server: 'https://vault.example', protectedKey: 'current',
-    tokens: { access: 'old', refresh: 'refresh-old', expires: Infinity } };
-  let accounts = [account], grants = 0;
+    tokens: { access: 'old', refresh: 'refresh-old', expires: 0 } };
+  let accounts = [account], grants = 0, rejectReads = false;
   const calls = [];
   const local = {
     get: async () => ({ accounts: structuredClone(accounts) }),
@@ -132,21 +185,29 @@ const oldFetch = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
     if (url.endsWith('/connect/token')) {
       grants++;
-      assert.equal(new URLSearchParams(options.body).get('refresh_token'), 'refresh-old');
-      return Response.json({ access_token: 'fresh', refresh_token: 'refresh-new', expires_in: 3600 });
+      assert.equal(new URLSearchParams(options.body).get('refresh_token'), grants === 1 ? 'refresh-old' : 'refresh-new');
+      return Response.json({ access_token: grants === 1 ? 'fresh' : 'renewed', refresh_token: 'refresh-new', expires_in: 3600 });
     }
     calls.push([options.method, options.headers.Authorization]);
-    return Response.json({}, { status: options.headers.Authorization === 'Bearer fresh' ? 200 : 401 });
+    const accepted = options.headers.Authorization === 'Bearer renewed' ||
+      (!rejectReads && options.headers.Authorization === 'Bearer fresh');
+    return Response.json({}, { status: accepted ? 200 : 401 });
   };
   try {
     await Promise.all([bw.api(session(), '/sync'), bw.api(session(), '/sync')]);
-    assert.equal(grants, 1, 'concurrent unauthorized reads share one rotating refresh token');
+    assert.equal(grants, 1, 'concurrent reads share one near-expiry token refresh');
     assert.equal(accounts[0].tokens.refresh, 'refresh-new');
     assert.equal(calls.filter(([, auth]) => auth === 'Bearer fresh').length, 2);
-    const writes = () => calls.filter(([method]) => method === 'POST').length;
-    await assert.rejects(bw.api(session(), '/ciphers', 'POST', { type: 1 }, () => true), { messageId: 'apiFailed' });
-    assert.equal(writes(), 1, 'a rejected mutation keeps its single dispatch');
+    rejectReads = true;
+    await assert.rejects(bw.api(session(), '/sync'), { messageId: 'apiFailed' });
+    assert.deepEqual(calls.slice(-2), [['GET', 'Bearer fresh'], ['GET', 'Bearer fresh']],
+      'an unauthorized read is retried with the normal expiration check');
     assert.equal(grants, 1);
+    await assert.rejects(bw.api(session(), '/sends/file', 'POST', new FormData(), undefined, { sdk: true, expectJson: false }), { messageId: 'apiFailed' });
+    assert.deepEqual(calls.slice(-1), [['POST', 'Bearer fresh']]);
+    await assert.rejects(bw.api(session(), '/ciphers', 'POST', { type: 1 }, undefined, { sdk: true }), { messageId: 'apiFailed' });
+    assert.deepEqual(calls.slice(-2), [['POST', 'Bearer fresh'], ['POST', 'Bearer fresh']]);
+    assert.equal(grants, 1, 'the browser SDK returns 401 for client-managed tokens without replaying the write');
   } finally { globalThis.fetch = oldFetch; }
 }
 {
@@ -158,7 +219,8 @@ const oldFetch = globalThis.fetch;
   let challenge = { TwoFactorProviders2: { '0': null, '1': { Email: 'l***@example.test' }, '7': {} } };
   globalThis.fetch = async (url, options) => {
     requests.push({ url, ...options });
-    if (url.endsWith('/accounts/prelogin/password')) return Response.json(kdf);
+    if (url.endsWith('/config')) return Response.json({ featureStates: { 'pm-27060-password-prelogin-from-sdk': false } });
+    if (url.endsWith('/accounts/prelogin/password')) return Response.json({ ...kdf, salt: 'ignored with the SDK flag off' });
     if (url.endsWith('/two-factor/send-email-login') || url.endsWith('/accounts/resend-new-device-otp'))
       return { ok: true, status: 204, json() { assert.fail('sending verification email does not use the response body'); } };
     return Response.json(challenge, { status: 400 });
@@ -170,17 +232,20 @@ const oldFetch = globalThis.fetch;
     assert.deepEqual(required.methods, ['2fa', 'email'], 'only supported two-step login methods are offered');
     assert.equal(grant().get('twoFactorProvider'), '5', 'try the remembered token first');
     assert.equal(grant().get('twoFactorToken'), 'old-token');
-    assert.equal(requests.length, 2, 'opening the authenticator prompt sends no email');
+    assert.equal(requests.length, 3, 'opening the authenticator prompt sends no email');
+    assert.equal(requests[0].url, `${server}/api/config`);
     assert.equal(requests[0].headers['Device-Identifier'], deviceId);
-    assert.equal(requests[1].headers['Auth-Email'], undefined);
+    assert.equal(requests[1].headers['Device-Identifier'], deviceId);
+    assert.equal(requests[2].headers['Auth-Email'], undefined);
     assert.equal(grant().get('deviceName'), 'chrome');
-    assert.match(requests[1].body, /(?:^|&)scope=api%20offline_access(?:&|$)/);
+    assert.match(requests[2].body, /(?:^|&)scope=api%20offline_access(?:&|$)/);
     const hash = grant().get('password');
+    assert.equal(hash, await bw.passwordHash(await bw.makeMasterKey(PASSWORD, email, kdf), PASSWORD));
     await required.sendEmail();
     const sent = requests.at(-1);
     assert.equal(sent.url, `${server}/api/two-factor/send-email-login`);
     assert.equal(sent.headers['Device-Identifier'], deviceId);
-    assert.equal(sent.redirect, 'error', 'email OTP requests cannot forward the reusable login hash');
+    assert.equal(new Request(sent.url, sent).redirect, 'follow');
     assert.deepEqual(JSON.parse(sent.body), { email, masterPasswordHash: hash, deviceIdentifier: deviceId,
       ssoEmail2FaSessionToken: '', authRequestAccessCode: '', authRequestId: '' });
 
@@ -217,7 +282,10 @@ const oldFetch = globalThis.fetch;
   }
 }
 let savedBody;
-globalThis.fetch = async (_url, options) => (savedBody = JSON.parse(options.body), { ok: true, text: async () => JSON.stringify({ id: 'saved' }) });
+globalThis.fetch = async (_url, options) => {
+  savedBody = JSON.parse(options.body);
+  return Response.json({ id: 'saved' });
+};
 const rawUnknown = { id: 'raw', revisionDate: '1', type: 1, data: { opaque: 'old response data' }, futureField: { opaque: 'keep' }, login: {} };
 await bw.saveCipher({ server: 'https://vault.example', tokens: { access: jwt, expires: Date.now() + 60e3 } }, k,
   { id: 'raw', raw: rawUnknown, key: k, password: 'old', uris: [] },
@@ -225,7 +293,7 @@ await bw.saveCipher({ server: 'https://vault.example', tokens: { access: jwt, ex
 const submittedBody = savedBody;
 {
   const otherSecret = await bw.encrypt('unused secret', k);
-  const raw = { ...rawUnknown, viewPassword: false, login: { password: otherSecret, totp: otherSecret,
+  const raw = { ...rawUnknown, key: await bw.encrypt(k, k), viewPassword: false, login: { password: otherSecret, totp: otherSecret,
     fido2Credentials: [{ keyValue: 'unreadable private key' }] },
     fields: [{ type: 1, value: 'unreadable custom field' }] };
   const editable = await bw.decryptLogin(raw, {}, k, 'edit');
@@ -319,7 +387,10 @@ assert.deepEqual(bw.forSite(grouped, 'https://shared.example/', (i) => perVaultE
 { // an edited URL keeps the match type of the URL in its place
   const k = crypto.getRandomValues(new Uint8Array(64)), realFetch = globalThis.fetch;
   let body;
-  globalThis.fetch = async (_, o) => ((body = JSON.parse(o.body)), { ok: true, text: async () => '{}' });
+  globalThis.fetch = async (_, options) => {
+    body = JSON.parse(options.body);
+    return Response.json({});
+  };
   const s = { server: 'https://vault.example', tokens: { access: `x.${btoa('{"sub":"u"}')}.y`, expires: Infinity } };
   const old = { id: 'c', key: k, uris: ['https://old.example'], raw: { id: 'c', login: { uris: [{ uri: '2.x', match: 3 }] } } };
   await bw.saveCipher(s, k, old, { name: 'n', uris: ['https://new.example'] }).finally(() => (globalThis.fetch = realFetch));
@@ -796,6 +867,23 @@ await sendRuntime({ bwliteReq: 'rp-3', kind: 'create', options: {
 } }, { origin: 'https://localhost', tab: { id: 3 }, url: 'https://localhost/' });
 // One pending request per tab (tab 1 still has rp-2); WebAuthn L3 tolerates unknown transports and empty pubKeyCredParams.
 const create = (extra = {}) => ({ challenge: 'c', rp: { name: 'x' }, user: { id: 'u', name: 'u' }, pubKeyCredParams: [{ alg: -7 }], ...extra });
+{
+  const origin = 'https://signin.example.org', rpId = 'example.net';
+  let request;
+  globalThis.fetch = async (url, options) => {
+    request = new Request(url, options);
+    return Response.json({ origins: [origin] });
+  };
+  try {
+    const result = await sendRuntime({ bwliteReq: 'rp-related', kind: 'create', options: create({ rp: { id: rpId, name: 'x' } }) },
+      { origin, tab: { id: 6 }, url: origin + '/' });
+    assert.equal(result, null, 'an authorized related origin may open the passkey popup');
+    assert.equal(request.url, 'https://example.net/.well-known/webauthn');
+    assert.equal(request.redirect, 'follow');
+    assert.equal(request.credentials, 'omit');
+    assert.equal(request.referrerPolicy, 'no-referrer');
+  } finally { globalThis.fetch = oldFetch; }
+}
 const dup = await sendRuntime({ bwliteReq: 'rp-dup', kind: 'create', options: create() },
   { origin: 'https://login.github.io', tab: { id: 1 }, url: 'https://login.github.io/' });
 assert.equal(dup.error?.name, 'NotAllowedError', 'a second passkey request from the same tab opens no window');
@@ -1140,9 +1228,13 @@ const encryptPopupField = value => bw.encrypt(value, bw.unb64(popupKey));
   let begun = Promise.withResolvers(), resume = Promise.withResolvers(), pauseNext = true;
   let downloads = 0, remote = [raw];
   const refreshAttempts = [];
+  const revisionFailure = Object.assign(new Error('Revision lookup failed'), {
+    messageId: 'apiFailed', messageArgs: ['GET', '/accounts/revision-date', 404],
+  });
   const popup = makePopup('', { local: { accounts: [account], [rawSlot]: raw, [id + ':ids']: [raw.id],
     [id + ':profile']: { requireUriChecksums: false } }, session: { [id + ':key']: popupKey, [slot]: JSON.stringify([row]) } },
-  { bw: { api: async (_session, _path, _method, _body, _authorize, { refreshBefore }) => {
+  { bw: { api: async (_session, path, _method, _body, _authorize, { refreshBefore } = {}) => {
+    if (path === '/accounts/revision-date') throw revisionFailure;
     const ciphers = remote;
     downloads++;
     refreshAttempts.push(refreshBefore);
@@ -1151,6 +1243,8 @@ const encryptPopupField = value => bw.encrypt(value, bw.unb64(popupKey));
   }, deleteCipher: async () => { remote = []; } } });
   await popup.api.start();
   const [current] = popup.api.getAccounts();
+  await assert.rejects(popup.api.syncAccount(current, { force: false }), error => error === revisionFailure);
+  assert.equal(downloads, 0, 'a failed revision lookup does not fall through to a full download');
   const sync = popup.api.syncAccount(current);
   await begun.promise;
   await popup.api.deleteItem(row);
@@ -1787,7 +1881,7 @@ assert.equal(vault.length, 1);
 assert.deepEqual([vault[0].name, vault[0].username, vault[0].password, vault[0].uris], ['Example', 'ben', 'pw1', ['https://example.com']]);
 // add a custom field the extension doesn't show, to make sure edits keep it
 const raw = vault[0].raw;
-await bw.api(s, `/ciphers/${raw.id}`, 'PUT', { ...raw, encryptedFor: me, attachments: undefined, fields: [{ type: 0, name: await bw.encrypt('pin', r.userKey), value: await bw.encrypt('1234', r.userKey) }] });
+await bw.api(s, `/ciphers/${raw.id}`, 'PUT', { ...raw, encryptedFor: me, attachments: undefined, fields: [{ type: 0, name: await bw.encrypt('pin', vault[0].key), value: await bw.encrypt('1234', vault[0].key) }] });
 vault = await bw.decryptVault(await bw.api(s, '/sync'), r.userKey);
 await bw.saveCipher(s, r.userKey, vault[0], { ...vault[0], password: 'pw2', uris: ['https://example.com', 'https://login.example.org'] });
 const sync = await bw.api(s, '/sync');
@@ -1797,8 +1891,8 @@ assert.deepEqual(vault[0].uris, ['https://example.com', 'https://login.example.o
 const c = sync.ciphers[0];
 assert.deepEqual(vault[0].fields, [{ type: 0, name: 'pin', value: '1234' }]);
 assert.equal(c.fields.length, 1, 'custom field kept');
-assert.equal(new TextDecoder().decode(await bw.decrypt(c.passwordHistory[0].password, r.userKey)), 'pw1');
-assert.equal(new TextDecoder().decode(await bw.decrypt(c.login.uris[1].uriChecksum, r.userKey)),
+assert.equal(new TextDecoder().decode(await bw.decrypt(c.passwordHistory[0].password, vault[0].key)), 'pw1');
+assert.equal(new TextDecoder().decode(await bw.decrypt(c.login.uris[1].uriChecksum, vault[0].key)),
   bw.b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('https://login.example.org'))));
 console.log('create + edit ok (custom field kept, password history, uri checksum)');
 
@@ -1842,7 +1936,7 @@ await bw.api(s, '/ciphers/create', 'POST', {
 vault = await bw.decryptVault(await bw.api(s, '/sync'), r.userKey);
 let shared = vault.find((i) => i.name === 'Shared');
 assert.equal(shared.password, 'orgpw');
-await bw.saveCipher(s, r.userKey, shared, { ...shared, password: 'orgpw2' });
+await bw.saveCipher(s, r.userKey, shared, { ...shared, profile: (await bw.api(s, '/sync')).profile, password: 'orgpw2' });
 shared = (await bw.decryptVault(await bw.api(s, '/sync'), r.userKey)).find((i) => i.name === 'Shared');
 assert.equal(shared.password, 'orgpw2');
 console.log('organization item read + edit ok');
@@ -1856,10 +1950,9 @@ assert.ok(!(await bw.decryptVault(await bw.api(s, '/sync'), r.userKey)).some((i)
 console.log('delete to trash ok');
 
 // Token refresh
-s.tokens.expires = 0;
 let refreshed;
 s.onTokens = (t) => (refreshed = t);
-await bw.api(s, '/sync');
+await bw.api(s, '/sync', 'GET', undefined, undefined, { refreshBefore: true });
 assert.ok(refreshed?.access && refreshed.expires > Date.now());
 console.log('token refresh ok');
 

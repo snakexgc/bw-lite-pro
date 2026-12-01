@@ -68,7 +68,7 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
     cancel.focus();
   }
 
-  async function showList(message = '') {
+  async function showList(message = '', refresh = false) {
     const newFile = btn(t('sendNewFile'), async () => {
       if (!openFileWindow) return showForm('file');
       newFile.disabled = true;
@@ -85,25 +85,25 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
     status.textContent = t('sendLoading');
     let response;
     try {
-      response = await operations.list();
+      response = await operations.list(refresh);
     } catch (error) {
       if (content.isConnected) {
         status.textContent = '';
         alert.textContent = errorText(error);
-        content.append(btn(t('genRetry'), () => showList()));
+        content.append(btn(t('genRetry'), () => showList('', true)));
       }
       return;
     }
     if (!content.isConnected) return;
     status.textContent = message;
-    const refresh = btn(t('sendRefresh'), () => showList(), 'quiet');
+    const refreshButton = btn(t('sendRefresh'), () => showList('', true), 'quiet');
     const items = response.sort((a, b) => (Date.parse(b.revisionDate) || 0) - (Date.parse(a.revisionDate) || 0) ||
       (a.name || a.id).localeCompare(b.name || b.id));
     const unreadable = items.filter(item => item.unreadable).length;
     if (unreadable) alert.textContent = t('sendUnreadable', unreadable);
     if (!items.length) {
       if (!response.length) content.append(h('p', { className: 'send-empty' }, t('sendEmpty')));
-      content.append(refresh);
+      content.append(refreshButton);
       return;
     }
     const list = h('ul', { className: 'send-list' });
@@ -148,7 +148,7 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
     }
     const search = h('input', { type: 'search', value: query, ariaLabel: t('sendSearch'), placeholder: t('sendSearch'),
       oninput: event => { query = event.target.value; filter(); } });
-    content.append(h('div', { className: 'send-search' }, search, refresh), list);
+    content.append(h('div', { className: 'send-search' }, search, refreshButton), list);
     filter();
   }
 
