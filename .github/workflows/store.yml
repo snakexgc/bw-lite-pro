@@ -1,7 +1,8 @@
 name: Stores
 
-# Submits a published GitHub release to Firefox Add-ons and the Chrome Web Store. Not every release goes to the stores,
-# so this runs by hand: Actions → Stores → Run workflow, or `gh workflow run store.yml -f tag=v0.4.2`.
+# Submits a published GitHub release to Firefox Add-ons and the Chrome Web Store by hand: Actions → Stores → Run
+# workflow, or `gh workflow run store.yml -f tag=v0.4.2`. Tag pushes already submit Chrome automatically (release.yml),
+# so this is for Firefox, for a release whose automatic submission failed, or for an older tag.
 # Secrets: AMO_JWT_ISSUER / AMO_JWT_SECRET (addons.mozilla.org/developers/addon/api/key/) and
 # CWS_CLIENT_ID / CWS_CLIENT_SECRET / CWS_REFRESH_TOKEN (github.com/fregante/chrome-webstore-upload-keys).
 on:
@@ -34,7 +35,7 @@ jobs:
       CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
       CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
       REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
-      EXTENSION_ID: dfjjkaikjkemjhjnpmbimmlbbccngmjb
+      EXTENSION_ID: akifnpgnbmfnngelhaafammlncemhdeg
       PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }} # the Web Store publisher id; a repository variable only because its UUID shape trips secret scanning
     steps:
       - uses: actions/setup-node@v7

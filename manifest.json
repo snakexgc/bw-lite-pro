@@ -5,7 +5,7 @@
   "version": "0.0.1.1",
   "description": "__MSG_extensionDescription__",
   "homepage_url": "https://github.com/snakexgc/bw-lite-pro",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp0GywNNCIZoYfioyrV51xUuxMfPZU23/diSfHxfa9O/oYSxm8N4iTxC8Eui/ucyGdXS+X7jEm1TFL0eujbNJr8lerKlC6XNzpyPbvSVUxMjEDVP0yZx6bkYdxd9tvp6gRS/e2LqwFYMWpWyD9IDBng8oNDW/XkusIDTnbwjTAD36wpKMl01bm0pzw5l5WTsmeGqrOiW/4baD6wyHswULec5gP6MMTJGZCge0/EwhuLeQ91m78MLHkdRGtcW4tueDvoV5941Z00AsLy80mVz+vlrmhP0CShDcaGCzGGipX9eTsTM09YEsv2nZfFAIYbJLpXgJkQg/pKT89WVBZQea1QIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAovIe82DEx5BM4XC8C0hP1ChprtWTNwDR8xOE11ftlDLZ5iHdI8SaBzcyMlm7ZvkVexbI+LByvTEIu31yphn5M9K4qcXT3Qwf4PszxhBFJ6/qnOpQRrMo9HMytYSlhXTi3xNoByGYo17ra5sYyTPcy39nQdqbiklJ6aQeSYduR6eBCpYjyp85aRLHYx45MMmJGmdaGH79HdFX58BecA1pUggzuezx+Xd2k+n+HG7enHutPAq0+JcR/gHLyU9Vd1La1TrKEkybwUcq/YnsIyv6oJyAeRYbqb/a/tJg5XrHbMkaAboadAZkaOHuebGiFAip4MOh0qBbzUKTSCo0X/J4RQIDAQAB",
   "minimum_chrome_version": "121",
   "icons": {
     "16": "icons/16.png",

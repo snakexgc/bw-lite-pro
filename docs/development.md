@@ -49,11 +49,11 @@ Run `./pack.sh` in a POSIX shell with Node.js and `zip` available. It rebuilds t
 | `bw-lite-pro-<version>-chrome.zip` | Chrome Web Store upload, with the manifest at the archive root. |
 | `bw-lite-pro-<version>-firefox.zip` | Unsigned Firefox package, with background scripts in the Firefox manifest. |
 
-The unpacked Chromium extension keeps the ID `edggmjogcnhnppgfidekhhdjpdjcpdmk` across releases.
+The unpacked Chromium extension keeps the ID `akifnpgnbmfnngelhaafammlncemhdeg` across releases. It is the ID of the Chrome Web Store listing: `manifest.json` carries that item's public key, so the two builds share an identity and cannot be installed side by side in one Chrome profile.
 
 CI runs the full test suite on pushes to `main` and on pull requests. It packages the extension and runs `npx --yes web-ext@10.8.0 lint --source-dir dist/firefox`. [CI workflow](../.github/workflows/ci.yml)
 
-To publish a release, commit the new version in `manifest.json` and push a matching annotated tag, such as `v0.0.1` for version `0.0.1`. The Release workflow runs CI, checks the tag against the manifest, and publishes the three ZIPs plus a source archive of the tagged commit. The tag annotation supplies the release notes. To submit a published release to a store, run **Actions → Stores → Run workflow**, enter its tag, and select Firefox Add-ons, the Chrome Web Store, or both. [Release workflow](../.github/workflows/release.yml) · [Stores workflow](../.github/workflows/store.yml)
+To publish a release, commit the new version in `manifest.json` and push a matching annotated tag, such as `v0.0.1` for version `0.0.1`. The Release workflow runs CI, checks the tag against the manifest, and publishes the three ZIPs plus a source archive of the tagged commit. The tag annotation supplies the release notes. The same run then uploads the Chrome package to the Chrome Web Store and submits it for review. Firefox Add-ons submissions, and Chrome re-submissions, run by hand: **Actions → Stores → Run workflow**, enter its tag, and select the stores. [Release workflow](../.github/workflows/release.yml) · [Stores workflow](../.github/workflows/store.yml)
 
 ## Source and licenses
 

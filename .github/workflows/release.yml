@@ -1,8 +1,12 @@
 name: Release
 
 # Push an annotated tag like v0.3.2 that matches manifest.json; its message becomes the release notes and the
-# tested build is published as a GitHub release. Store submission is a separate, manual step: see store.yml.
-# Rebuilding an existing tag replaces the ZIPs on its release page.
+# tested build is published as a GitHub release, then its Chrome package is uploaded to the Chrome Web Store and
+# submitted for review. Firefox Add-ons and re-submissions stay manual: see store.yml.
+# Rebuilding an existing tag replaces the ZIPs on its release page; the store rejects a version it has already
+# published, so re-runs only pass the chrome job while that version is still a draft.
+# Secrets: CWS_CLIENT_ID / CWS_CLIENT_SECRET / CWS_REFRESH_TOKEN (github.com/fregante/chrome-webstore-upload-keys)
+# and the CWS_PUBLISHER_ID repository variable.
 on:
   push:
     tags: ['v*']
@@ -41,3 +45,24 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/*.zip --title "bw lite+ ${GITHUB_REF_NAME#v}" --notes-from-tag --verify-tag
           fi
+
+  chrome:
+    needs: release # only after the GitHub release exists, so a store failure never blocks it
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+      CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+      REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+      EXTENSION_ID: akifnpgnbmfnngelhaafammlncemhdeg
+      PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }} # the Web Store publisher id; a repository variable only because its UUID shape trips secret scanning
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Submit to the Chrome Web Store
+        run: npx --yes chrome-webstore-upload-cli@4.0.2 --source "dist/bw-lite-pro-${GITHUB_REF_NAME#v}-chrome.zip" # no sub-command: upload, then publish
