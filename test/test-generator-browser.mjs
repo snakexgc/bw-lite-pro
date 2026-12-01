@@ -108,6 +108,7 @@ async function checkEditorOwner(page) {
   });
   assert.equal(leaked, false);
   await button(card('Second login'), 'edit').click();
+  await page.locator('#save-password').waitFor(); // openEdit awaits loadItem before the form and editingItem exist
   await page.evaluate(async () => {
     const slot = 'second:c:normal';
     await chrome.storage.local.set({ [slot]: { ...(await chrome.storage.local.get(slot))[slot], viewPassword: false } });
