@@ -251,7 +251,12 @@ try {
     'an entry without a name or website starts with its username');
 
   for (const theme of ['dark', 'light']) {
-    if (theme === 'light') await popup.getByRole('button', { name: 'day', exact: true }).click();
+    if (theme === 'light') {
+      const tabs = popup.getByRole('navigation', { name: 'Main navigation' });
+      await tabs.getByRole('button', { name: 'Settings', exact: true }).click();
+      await popup.getByLabel('Theme', { exact: true }).selectOption('light');
+      await tabs.getByRole('button', { name: 'Vault', exact: true }).click();
+    }
     assert.equal(await popup.locator('html').evaluate(el => getComputedStyle(el).colorScheme), theme);
     assert.equal(await popup.evaluate(() => document.documentElement.scrollWidth), 380);
     const uri = workspace.getByText(longUrl, { exact: true });

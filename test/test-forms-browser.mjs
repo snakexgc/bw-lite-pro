@@ -264,7 +264,7 @@ test('explicit fill keeps replacement passwords untouched even when the URL sugg
   }
 });
 
-test('a matching login fills a no-form signup only after a popup or field-menu selection', async t => {
+test('page-load URI settings drive the form filler, while a no-form signup requires an explicit selection', async t => {
   const extension = fileURLToPath(new URL('../', import.meta.url));
   const context = await chromium.launchPersistentContext('', {
     channel: 'chromium', headless: true, locale: 'en-US', env: { ...process.env, LANGUAGE: 'en_US' },
@@ -273,24 +273,26 @@ test('a matching login fills a no-form signup only after a popup or field-menu s
   t.after(() => context.close());
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const origin = 'https://registration.example.test';
+  const savedUri = origin + '/sign-in/?source=vault';
   const setup = await context.newPage();
   await setup.goto(new URL('popup.html', worker.url()).href);
   // Let the first-run popup finish initializing storage before installing the fixture.
   await setup.getByRole('button', { name: 'Log in', exact: true }).waitFor();
-  await setup.evaluate(async origin => {
+  await setup.evaluate(async uri => {
     const bw = await import('./bw.js');
     const key = crypto.getRandomValues(new Uint8Array(64));
     const item = { id: 'one', a: 'test', name: 'Example account', username: 'Alice@example.test', password: 'saved-password',
-      totp: 'JBSWY3DPEHPK3PXP', uris: [origin] };
+      totp: 'JBSWY3DPEHPK3PXP', uris: [uri] };
     await chrome.storage.local.set({ accounts: [{ id: 'test', email: 'fixture@example.test', label: 'Fixture',
       server: 'https://vault.example.test', lastSync: Date.now() }], autoFill: true,
       'test:c:one': { id: item.id, type: 1, name: await bw.encrypt(item.name, key),
         login: { username: await bw.encrypt(item.username, key), password: await bw.encrypt(item.password, key),
-          totp: await bw.encrypt(item.totp, key), uris: [{ uri: await bw.encrypt(origin, key) }] } } });
+          totp: await bw.encrypt(item.totp, key), uris: [{ uri: await bw.encrypt(uri, key) }] } } });
     await chrome.storage.session.set({ 'test:key': bw.b64(key), 'test:summary8': JSON.stringify([bw.toVaultSummary(item)]) });
-  }, origin);
+  }, savedUri);
   await setup.close();
-  await context.route(origin + '/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+  await context.route(url => url.protocol === 'https:' && ['registration.example.test', 'accounts.example.test'].includes(url.hostname),
+    route => route.fulfill({ contentType: 'text/html; charset=utf-8',
     body: route.request().url().endsWith('/sign-up/') ? signup : '<form><input autocomplete="username">' + current + '<button>Sign in</button></form>' }));
   const site = await context.newPage();
   await site.goto(origin + '/sign-in/');
@@ -330,6 +332,63 @@ test('a matching login fills a no-form signup only after a popup or field-menu s
     assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get('popupClipboardWritten')).popupClipboardWritten),
       undefined, 'registration does not copy a TOTP from the popup');
   }
+  const settings = await context.newPage();
+  await settings.goto(new URL('popup.html', worker.url()).href);
+  await settings.getByRole('button', { name: 'Settings', exact: true }).click();
+  const match = settings.getByRole('combobox', { name: 'Default URI match detection', exact: true });
+  for (const [mode, target] of [['domain', 'https://accounts.example.test/sign-in/'],
+    ['hostname', 'https://registration.example.test:8443/sign-in/'], ['hostPath', origin + '/sign-in/?return=%2F#form']]) {
+    await match.selectOption(mode);
+    await match.and(settings.locator(':enabled')).waitFor();
+    await site.bringToFront();
+    await site.goto(target);
+    await site.waitForFunction(() => document.querySelector('#password').value === 'saved-password');
+    assert.equal(await site.locator('[autocomplete="username"]').inputValue(), 'Alice@example.test');
+  }
+
+  await settings.evaluate(async savedUri => {
+    const bw = await import('./bw.js');
+    const stored = await chrome.storage.session.get(['test:key', 'test:summary8']);
+    const key = bw.unb64(stored['test:key']);
+    const recent = { id: 'recent', a: 'test', name: 'Recent account', username: 'recent@example.test',
+      password: 'recent-password', uris: [savedUri] };
+    await chrome.storage.local.set({ autoFill: false, used: { 'test:recent': Date.now() },
+      'test:c:recent': { id: recent.id, type: 1, name: await bw.encrypt(recent.name, key),
+        login: { username: await bw.encrypt(recent.username, key), password: await bw.encrypt(recent.password, key),
+          uris: [{ uri: await bw.encrypt(savedUri, key) }] } } });
+    await chrome.storage.session.set({ 'test:summary8': JSON.stringify([
+      ...JSON.parse(stored['test:summary8']), bw.toVaultSummary(recent),
+    ]) });
+  }, savedUri);
+  await site.bringToFront();
+  await site.goto(origin + '/sign-in/');
+  const username = site.locator('[autocomplete="username"]');
+  await username.click();
+  const menu = site.locator('bwlite-menu');
+  const oldMenu = await menu.elementHandle();
+  await username.fill('Alice@example.test');
+  await site.waitForFunction(el => !el.isConnected, oldMenu);
+  const cdp = await context.newCDPSession(site);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+  const host = root.children.find(node => node.nodeName === 'HTML').children.find(node => node.nodeName === 'BWLITE-MENU');
+  const [shadow] = host.shadowRoots;
+  assert.equal(shadow.shadowRootType, 'closed');
+  const cards = shadow.children.find(node => node.nodeName === 'DIV').children;
+  assert.deepEqual(cards.map(card => card.children.map(node => node.children[0].nodeValue)), [
+    ['Alice@example.test', savedUri], ['recent@example.test', savedUri],
+  ], 'each matching account has its own card with the complete saved URI');
+  for (const card of cards) {
+    const { computedStyle } = await cdp.send('CSS.getComputedStyleForNode', { nodeId: card.nodeId });
+    const styles = Object.fromEntries(computedStyle.map(({ name, value }) => [name, value]));
+    assert.equal(styles['border-top-width'], '1px');
+    assert.equal(styles['border-top-left-radius'], '8px');
+  }
+  await cdp.detach();
+  await menu.click({ position: { x: 12, y: 10 } });
+  await site.waitForFunction(() => document.querySelector('#password').value !== '');
+  assert.equal(await site.locator('#password').inputValue(), 'saved-password', 'typing the username moves that account to the first row');
 });
 
 for (const attr of ['readonly', 'disabled']) {

@@ -107,34 +107,53 @@
 
   // --- menu under a login field: logins for this frame's site, from background.js. A closed shadow root keeps the
   // usernames out of the page's reach; only a real click fills.
-  let menu, menuFor;
+  let menu, menuFor, menuInputTimer;
   let menuRequest = 0;
-  const closeMenu = () => { menuRequest++; menu?.remove(); menu = menuFor = null; };
+  const closeMenu = () => {
+    clearTimeout(menuInputTimer);
+    menuRequest++;
+    menu?.remove();
+    menu = menuFor = null;
+  };
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
   function showMenu(field, logins, expectedRoot, kind) {
     const r = field.getBoundingClientRect(), href = location.href;
+    const width = Math.min(Math.max(r.width, 220), window.innerWidth - 8);
+    const left = Math.max(4, Math.min(r.left, window.innerWidth - width - 4));
+    const below = window.innerHeight - r.bottom - 6, above = r.top - 6;
+    const placeAbove = below < 140 && above > below;
+    const position = placeAbove ? `bottom: ${window.innerHeight - r.top + 2}px` : `top: ${r.bottom + 2}px`;
+    const height = Math.max(0, Math.min(340, placeAbove ? above : below));
     menuFor = field;
-    menu = document.createElement('bwlite-menu');
-    menu.lang = t('interfaceLanguage');
-    menu.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${r.left}px; top: ${r.bottom + 2}px;`;
-    const root = menu.attachShadow({ mode: 'closed' });
+    const host = menu = document.createElement('bwlite-menu');
+    host.lang = t('interfaceLanguage');
+    host.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${left}px; ${position};`;
+    const root = host.attachShadow({ mode: 'closed' });
     root.append(el('style', `
-      div { min-width: ${Math.max(r.width, 220)}px; max-width: 360px; background: #000; color: #fff; border: 1px solid #555;
-        font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      @media (prefers-color-scheme: light) { div { background: #fff; color: #000; border-color: #bbb; } }
-      button { all: unset; display: block; box-sizing: border-box; width: 100%; padding: 6px 9px; cursor: pointer; }
-      button:hover { background: #8884; }
-      b, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      small { opacity: .6; }`));
+      div { display: grid; box-sizing: border-box; width: ${width}px; max-height: ${height}px;
+        overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; color-scheme: dark;
+        --bg: #000; --fg: #fff; --muted: #8c8c8c; --line: #333;
+        color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      @media (prefers-color-scheme: light) {
+        div { color-scheme: light; --bg: #fff; --fg: #000; --muted: #6b6b6b; --line: #d0d0d0; }
+      }
+      button { all: unset; box-sizing: border-box; display: block; padding: 7px 10px; cursor: pointer;
+        background: var(--bg); border: 1px solid var(--line); border-radius: 8px; text-align: start; }
+      button:hover { border-color: var(--muted); }
+      button:focus-visible { outline: 1px solid var(--fg); outline-offset: -2px; }
+      b, small { display: block; overflow-wrap: anywhere; }
+      small { color: var(--muted); font-size: 11px; }`));
     const box = root.appendChild(document.createElement('div'));
     for (const l of logins) {
       const b = box.appendChild(document.createElement('button'));
-      b.append(el('b', l.username || t('noUsername')), el('small', l.name));
+      const name = el('b', l.username || t('noUsername'));
+      name.title = l.name || '';
+      b.append(name, el('small', l.uri || l.name));
       b.addEventListener('click', async (e) => {
-        if (!e.isTrusted) return;
+        if (!e.isTrusted || menu !== host) return;
         // the page can focus the field itself, hide this menu and draw a decoy under it: fill only a click on the visible menu
-        const cs = getComputedStyle(menu);
-        if (cs.opacity !== '1' || cs.visibility !== 'visible' || document.elementFromPoint(e.clientX, e.clientY) !== menu) return closeMenu();
+        const cs = getComputedStyle(host);
+        if (cs.opacity !== '1' || cs.visibility !== 'visible' || document.elementFromPoint(e.clientX, e.clientY) !== host) return closeMenu();
         closeMenu();
         const group = forms.analyze(field);
         if (href !== location.href || group?.root !== expectedRoot || group.kind !== kind || !globalThis.bwliteSafeAction(group)) return;
@@ -145,25 +164,36 @@
       });
     }
     root.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field so the click lands
-    document.documentElement.append(menu);
+    document.documentElement.append(host);
   }
-  async function maybeShow(f) {
-    if (f === menuFor) return;
-    closeMenu();
+  async function maybeShow(f, refresh = false) {
+    if (!refresh && f === menuFor) return;
+    if (f !== menuFor) closeMenu();
     if (globalThis.origin === 'null' || !(f instanceof HTMLInputElement)) return;
     const group = forms.analyze(f);
     const targets = group?.fillTargets;
-    if (!targets || !globalThis.bwliteSafeAction(group) || (f !== targets.user && !targets.passwords.includes(f) && f !== targets.otp)) return;
-    const request = menuRequest, href = location.href;
-    const logins = await chrome.runtime.sendMessage({ bwliteMenu: true }).catch(() => null);
-    if (logins?.length && href === location.href && f.isConnected && f.getRootNode().activeElement === f
-      && request === menuRequest) showMenu(f, logins, group.root, group.kind);
+    if (!targets || !globalThis.bwliteSafeAction(group) || (f !== targets.user && !targets.passwords.includes(f) && f !== targets.otp)) return closeMenu();
+    const username = targets.user?.value || (group.fixedUsers.length === 1 ? group.fixedUsers[0].value : '');
+    const request = ++menuRequest, href = location.href;
+    const logins = await chrome.runtime.sendMessage({ bwliteMenu: true, username: username.slice(0, 512) }).catch(() => null);
+    if (href !== location.href || !f.isConnected || f.getRootNode().activeElement !== f || request !== menuRequest) return;
+    if (!logins?.length) return closeMenu();
+    menu?.remove();
+    showMenu(f, logins, group.root, group.kind);
   }
   // A field with autofocus may already be focused when the content script starts.
   document.addEventListener('focusin', e => maybeShow(e.composedPath()[0]), true);
   document.addEventListener('click', e => {
     const f = e.composedPath()[0];
     if (e.isTrusted && f === f.getRootNode().activeElement) maybeShow(f);
+  }, true);
+  document.addEventListener('input', e => {
+    const f = e.composedPath()[0];
+    if (!e.isTrusted || e.isComposing || !(f instanceof HTMLInputElement) || f.type === 'password'
+      || f.getRootNode().activeElement !== f || forms.analyze(f)?.fillTargets?.user !== f) return;
+    clearTimeout(menuInputTimer);
+    menuRequest++;
+    menuInputTimer = setTimeout(() => maybeShow(f, true), 80);
   }, true);
   let focused = document.activeElement;
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;

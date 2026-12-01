@@ -24,7 +24,7 @@ async function seedVault(popup) {
       password: 'fixture-password', uris: ['https://account.example.test/'] }]);
     await chrome.storage.local.set({
       accounts: [{ id, email, label: 'Fixture', server: 'https://vault.example.test', kdf, protectedKey, generatorPolicies: [], lastSync: Date.now() }],
-      'fixture:profile': { organizations: [] }, 'fixture:ids': ['sample'],
+      'fixture:profile': { organizations: [] }, 'fixture:ids': ['sample'], 'fixture:sends': [],
       'fixture:c:sample': { id: 'sample', type: 1, name: await bw.encrypt('Sample login', key),
         login: { username: await bw.encrypt('fixture-member', key), password: await bw.encrypt('fixture-password', key),
           uris: [{ uri: await bw.encrypt('https://account.example.test/', key) }] } },
@@ -217,16 +217,16 @@ async function checkNavHover(page) {
   const bar = nav(page), vault = button(bar, 'Vault'), generator = button(bar, 'Generator');
   const background = tab => tab.evaluate(el => getComputedStyle(el).backgroundColor);
   const bounds = await bar.boundingBox();
-  for (const toggle of ['day', 'night']) {
+  for (const theme of ['dark', 'light']) {
     for (const tab of [generator, vault]) {
-      await button(page, toggle).hover();
+      await page.locator('.bar .brand').hover();
       const idle = await background(tab);
       await tab.hover();
       const hover = await background(tab);
       assert.notEqual(hover, idle, 'hovering the button highlights it without clicking');
       assert.notEqual(hover, await page.locator('body').evaluate(el => getComputedStyle(el).color),
         'the navigation uses a subtle hover color in either theme');
-      if (tab === generator && toggle === 'day') {
+      if (tab === generator && theme === 'dark') {
         await page.waitForTimeout(1100); // Longer than the previous hover animation.
         assert.equal(await background(tab), hover, 'the highlight stays under a stationary pointer');
       }
@@ -243,7 +243,9 @@ async function checkNavHover(page) {
       assert.equal(await background(tab), idle, 'moving directly outside the viewport clears the highlight');
     }
     assert.equal(await generator.getAttribute('aria-current'), null, 'hover leaves the selected tab alone');
-    await button(page, toggle).click();
+    await button(bar, 'Settings').click();
+    await page.getByLabel('Theme', { exact: true }).selectOption(theme === 'dark' ? 'light' : 'dark');
+    await vault.click();
   }
   await button(nav(page), 'Vault').focus();
   await page.keyboard.press('Tab');
@@ -268,8 +270,8 @@ async function checkToolbarLayout(driver) {
     };
     return {
       width: w.innerWidth, height: w.innerHeight, pageTop: d.scrollingElement.scrollTop,
-      brand: rect('.bar .brand'), lock: rect('[title="Lock all vaults"]'), theme: rect('.bar nav button:last-child'),
-      nav: rect('.main-nav'), vaultButton: rect('.nav-vault'), generatorButton: rect('.nav-generator'),
+      brand: rect('.bar .brand'), lock: rect('[title="Lock all vaults"]'), nav: rect('.main-nav'),
+      vaultButton: rect('.nav-vault'), generatorButton: rect('.nav-generator'), settingsButton: rect('.nav-settings'),
     };
   });
   const checkShort = async popup => {
@@ -289,6 +291,43 @@ async function checkToolbarLayout(driver) {
   }, [popup, selector]);
   const select = (popup, selector) => popup.evaluate((w, s) => w.document.querySelector(s).click(), selector);
   const ready = (popup, selector) => driver.waitForFunction(([w, s]) => w.document.querySelector(s), [popup, selector]);
+  const checkSwitches = async popup => {
+    await driver.waitForFunction(w => w.outerHeight >= w.innerHeight, popup);
+    const changes = await popup.evaluate(async w => {
+      const tab = id => w.document.querySelector(`.nav-${id}`);
+      const bounds = () => [w.innerWidth, w.innerHeight, w.outerWidth, w.outerHeight];
+      const frame = () => new Promise(resolve => w.requestAnimationFrame(resolve));
+      await frame();
+      await frame();
+      const before = bounds();
+      const changes = [];
+      const check = () => {
+        const after = bounds();
+        const nav = w.document.querySelector('.main-nav').getBoundingClientRect();
+        const navAtEdge = Math.abs(nav.width - w.innerWidth) < 0.1 && Math.abs(nav.bottom - w.innerHeight) < 0.1;
+        if (changes.length < 6 && (!navAtEdge || after.some((value, i) => value !== before[i]))) {
+          changes.push({ tab: w.document.querySelector('main').dataset.mainTab, before, after, navAtEdge });
+        }
+      };
+      const permutations = tabs => tabs.length === 1 ? [tabs] : tabs.flatMap(id =>
+        permutations(tabs.filter(other => other !== id)).map(rest => [id, ...rest]));
+      w.addEventListener('resize', check);
+      try {
+        for (const order of permutations(['vault', 'generator', 'send', 'settings'])) {
+          for (const id of order) {
+            tab(id).click();
+            check();
+            await frame();
+            check();
+          }
+        }
+        await frame();
+        check();
+      } finally { w.removeEventListener('resize', check); }
+      return changes;
+    });
+    assert.deepEqual(changes, [], 'the native popup has one size across all 24 tab orders');
+  };
 
   let popup = await open();
   const short = await measure(popup);
@@ -304,6 +343,14 @@ async function checkToolbarLayout(driver) {
   await ready(popup, '.generator-history-list');
   await checkShort(popup);
   assert.deepEqual(await measure(popup), short);
+  await select(popup, '.nav-settings');
+  await ready(popup, '#setting-theme');
+  await checkShort(popup);
+  assert.deepEqual(await measure(popup), short, 'settings keeps the shared controls in place');
+  await select(popup, '.settings-link');
+  await ready(popup, '.settings-heading button');
+  assert.deepEqual(await measure(popup), short, 'vault management keeps the settings tab visible');
+  await checkSwitches(popup);
   await popup.evaluate(w => w.close());
   await driver.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length);
 
@@ -354,11 +401,16 @@ async function checkToolbarLayout(driver) {
   const compact = await measure(window);
   assert.equal(compact.nav.width, 340);
   assert.equal(compact.nav.y + compact.nav.height, 300);
+  assert.equal(await driver.evaluate(() => document.documentElement.scrollWidth), 340);
   await openGenerator(driver);
   await driver.getByRole('radio', { name: 'Password', exact: true }).check();
   await button(driver, 'Generator history').scrollIntoViewIfNeeded();
   assert.ok(await driver.locator('.main-scroll').evaluate(area => area.scrollTop > 0));
   assert.deepEqual(await measure(window), compact, 'short viewports keep the bar and navigation outside the scrolling options');
+  await button(nav(driver), 'Settings').click();
+  await driver.getByLabel('Theme', { exact: true }).scrollIntoViewIfNeeded();
+  assert.ok(await driver.locator('.main-scroll').evaluate(area => area.scrollTop > 0));
+  assert.deepEqual(await measure(window), compact, 'settings scrolls within the same compact viewport');
 }
 
 const context = await chromium.launchPersistentContext('', {
@@ -381,8 +433,7 @@ try {
       window.lastCopied = value;
     };
   });
-  assert.deepEqual(await nav(popup).getByRole('button').allTextContents(), ['Vault', 'Generator', 'Send'],
-    'the bottom navigation exposes the vault, generator and Send');
+  assert.deepEqual(await nav(popup).getByRole('button').allTextContents(), ['Vault', 'Generator', 'Send', 'Settings']);
   assert.equal(await button(nav(popup), 'Vault').getAttribute('aria-current'), 'page');
   const cardBox = await popup.getByText('fixture-member', { exact: true }).boundingBox();
   const navBox = await nav(popup).boundingBox();
@@ -402,9 +453,9 @@ try {
   const initial = await record(popup);
   await checkHistory(popup, expected);
   await checkStatusIcons(popup);
-  await button(popup, 'day').click();
+  await popup.locator('html').evaluate(el => { el.dataset.theme = 'light'; });
   await checkStatusIcons(popup);
-  await button(popup, 'night').click();
+  await popup.locator('html').evaluate(el => { delete el.dataset.theme; });
   const migratedRow = historyRows(popup).filter({ has: popup.getByText(migrated, { exact: true }) });
   await button(migratedRow, 'Copy').click();
   await migratedRow.getByRole('img', { name: 'Copied', exact: true }).waitFor();
@@ -529,6 +580,12 @@ try {
   for (const value of [legacy, initial.value, alias.value, phrase.value]) {
     assert.ok(!lockedSnapshot.includes(value), 'locking removes plaintext from the popup and extension storage');
   }
+  await button(reopened, 'Settings').click();
+  await button(reopened, 'Manage vaults').click();
+  assert.equal(await nav(reopened).count(), 0, 'locked settings do not expose the unlocked tabs');
+  assert.equal(await button(reopened, 'Sync now').count(), 0);
+  await button(reopened, 'Back').click();
+  await button(reopened, 'Back').click();
   await reopened.getByLabel('Master password', { exact: true }).fill(master);
   await button(reopened, 'Unlock').click();
   await openGenerator(reopened);

@@ -225,6 +225,27 @@
   "navGenerator": {
     "message": "生成器"
   },
+  "navSettings": {
+    "message": "设置"
+  },
+  "settingsSecurity": {
+    "message": "密码库安全"
+  },
+  "settingsAutofill": {
+    "message": "自动填充"
+  },
+  "settingsAppearance": {
+    "message": "外观"
+  },
+  "settingsTheme": {
+    "message": "主题"
+  },
+  "themeDark": {
+    "message": "深色"
+  },
+  "themeLight": {
+    "message": "浅色"
+  },
   "manageVaults": {
     "message": "管理密码库"
   },
@@ -436,26 +457,35 @@
       }
     }
   },
-  "vaultLabelHint": {
-    "message": "此密码库中的登录项会显示这个名称"
-  },
   "removeVaultHint": {
     "message": "退出登录并从 bw lite+ 移除此密码库"
   },
   "locked": {
     "message": "已锁定"
   },
-  "raisePriority": {
-    "message": "提高自动填充优先级"
-  },
-  "lowerPriority": {
-    "message": "降低自动填充优先级"
-  },
-  "vaultOrderHint": {
-    "message": "自动填充优先使用排在前面的密码库。如果上次在此网站用过其他登录项，则优先使用上次的登录项。"
-  },
   "autoFillHttps": {
     "message": "在 HTTPS 页面上仅有一个匹配登录项时自动填充"
+  },
+  "defaultUriMatchDetection": {
+    "message": "默认 URI 匹配检测"
+  },
+  "autoFillMatchHostname": {
+    "message": "主机名"
+  },
+  "autoFillMatchHostPath": {
+    "message": "主机和路径"
+  },
+  "autoFillMatchDomainHint": {
+    "message": "匹配基础域名及其子域名，端口不限。"
+  },
+  "autoFillMatchHostnameHint": {
+    "message": "匹配完整域名，端口不限。"
+  },
+  "autoFillMatchHostHint": {
+    "message": "匹配完整域名和端口。这是默认设置。"
+  },
+  "autoFillMatchHostPathHint": {
+    "message": "匹配完整域名、端口和路径，忽略查询参数与片段。"
   },
   "masterPasswordFor": {
     "message": "请输入主密码以访问「$LOGIN$」",
@@ -592,6 +622,9 @@
   "syncNow": {
     "message": "立即同步（Ctrl+S）"
   },
+  "syncAction": {
+    "message": "立即同步"
+  },
   "syncNowWithTime": {
     "message": "立即同步（Ctrl+S）· 上次同步：$TIME$",
     "placeholders": {
@@ -645,14 +678,6 @@
   },
   "lockedCount": {
     "message": "已锁：$COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "vaultCount": {
-    "message": "密码库 ($COUNT$)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -882,6 +907,9 @@
   },
   "forgetTwoFactor": {
     "message": "清除此设备记住的两步验证"
+  },
+  "forgetDeviceButton": {
+    "message": "忘记设备"
   },
   "sendEmailCode": {
     "message": "发送验证码"

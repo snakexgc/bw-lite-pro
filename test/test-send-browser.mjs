@@ -76,7 +76,7 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await button(damaged, 'Cancel').click();
   await popup.unroute('**/api/sync');
 
-  await button(popup.locator('.main-nav'), 'Vault').click();
+  await button(popup.locator('.main-nav'), 'Settings').click();
   await button(popup, 'Manage vaults').click();
   await button(popup, 'Add vault').click();
   await popup.getByLabel('Email', { exact: true }).fill(secondEmail);

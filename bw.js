@@ -1073,6 +1073,55 @@ export function matches(item, url, equiv) {
   });
 }
 
+// Return the saved address that best explains why the field menu matched.
+export function bestMatchingUri(item, page, equiv) {
+  const domain = baseDomain(page.hostname);
+  let best;
+  for (const [index, uri] of item.uris.entries()) {
+    const strategy = item.m?.[index];
+    if (!matches({ uris: [uri], m: [strategy] }, page.href, equiv)) continue;
+    best ??= { uri, strength: 0 };
+    if (strategy === 4) continue;
+    let saved;
+    try { saved = toURL(uri); } catch { continue; }
+    if (!/^https?:$/.test(saved.protocol)) continue;
+    if (saved.href === page.href) return { uri, strength: 6 };
+    let strength = 0;
+    if (saved.origin === page.origin) {
+      const path = saved.pathname;
+      const prefix = path !== '/' && page.pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
+      strength = path === page.pathname ? 5 : prefix ? 4 : 3;
+    } else if (saved.hostname === page.hostname) {
+      strength = 2;
+    } else if (baseDomain(saved.hostname) === domain) {
+      strength = 1;
+    }
+    if (strength > best.strength) best = { uri, strength };
+  }
+  return best;
+}
+
+const autoFillMatchModes = ['domain', 'hostname', 'host', 'hostPath'];
+export const normalizeAutoFillMatch = value => autoFillMatchModes.includes(value) ? value : 'host';
+
+// Page-load autofill requires a concrete saved HTTPS address. The global
+// setting defines its scope, and an explicit per-URI rule can narrow it further.
+export function matchesAutoFill(item, page, mode) {
+  if (page.protocol !== 'https:' || !Array.isArray(item?.uris)) return false;
+  const domain = mode === 'domain' && baseDomain(page.hostname);
+  return item.uris.some((uri, index) => {
+    const strategy = item.m?.[index];
+    if (strategy === 5) return false;
+    let saved;
+    try { saved = toURL(uri); } catch { return false; }
+    if (saved.protocol !== 'https:') return false;
+    if (domain ? baseDomain(saved.hostname) !== domain : saved.hostname !== page.hostname) return false;
+    if (!domain && mode !== 'hostname' && saved.port !== page.port) return false;
+    if (mode === 'hostPath' && saved.pathname !== page.pathname) return false;
+    return strategy == null || matches({ uris: [uri], m: [strategy] }, page.href);
+  });
+}
+
 // A domain or host match may cover HTTP even when the entry was saved for HTTPS.
 export function allowsFillTransport(item, href, equiv) {
   let page;

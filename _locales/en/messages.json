@@ -225,6 +225,27 @@
   "navGenerator": {
     "message": "Generator"
   },
+  "navSettings": {
+    "message": "Settings"
+  },
+  "settingsSecurity": {
+    "message": "Vault security"
+  },
+  "settingsAutofill": {
+    "message": "Autofill"
+  },
+  "settingsAppearance": {
+    "message": "Appearance"
+  },
+  "settingsTheme": {
+    "message": "Theme"
+  },
+  "themeDark": {
+    "message": "Dark"
+  },
+  "themeLight": {
+    "message": "Light"
+  },
   "manageVaults": {
     "message": "Manage vaults"
   },
@@ -436,26 +457,35 @@
       }
     }
   },
-  "vaultLabelHint": {
-    "message": "Label shown on this vault's items"
-  },
   "removeVaultHint": {
     "message": "Log out and remove this vault from bw lite+"
   },
   "locked": {
     "message": "locked"
   },
-  "raisePriority": {
-    "message": "Higher autofill priority"
-  },
-  "lowerPriority": {
-    "message": "Lower autofill priority"
-  },
-  "vaultOrderHint": {
-    "message": "Order is the autofill priority: the first vault with a login for the site fills, unless you last used another one there."
-  },
   "autoFillHttps": {
     "message": "Automatically fill a single matching login on HTTPS pages"
+  },
+  "defaultUriMatchDetection": {
+    "message": "Default URI match detection"
+  },
+  "autoFillMatchHostname": {
+    "message": "Hostname"
+  },
+  "autoFillMatchHostPath": {
+    "message": "Host and path"
+  },
+  "autoFillMatchDomainHint": {
+    "message": "Match the base domain, including its subdomains, on any port."
+  },
+  "autoFillMatchHostnameHint": {
+    "message": "Match the full hostname on any port."
+  },
+  "autoFillMatchHostHint": {
+    "message": "Match the full hostname and port. This is the default."
+  },
+  "autoFillMatchHostPathHint": {
+    "message": "Match the full hostname, port, and path. Ignore the query and fragment."
   },
   "masterPasswordFor": {
     "message": "Master password for $LOGIN$",
@@ -592,6 +622,9 @@
   "syncNow": {
     "message": "Sync now (Ctrl+S)"
   },
+  "syncAction": {
+    "message": "Sync now"
+  },
   "syncNowWithTime": {
     "message": "Sync now (Ctrl+S) · last synced $TIME$",
     "placeholders": {
@@ -645,14 +678,6 @@
   },
   "lockedCount": {
     "message": "$COUNT$ locked",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "vaultCount": {
-    "message": "Vaults ($COUNT$)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -882,6 +907,9 @@
   },
   "forgetTwoFactor": {
     "message": "Forget two-step login on this device"
+  },
+  "forgetDeviceButton": {
+    "message": "Forget device"
   },
   "sendEmailCode": {
     "message": "Send code"

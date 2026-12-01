@@ -2,13 +2,24 @@
 
 ## Automatic filling
 
-Unlock your vault and open a saved HTTPS site. If exactly one login matches and the entry includes that exact origin (scheme, host and port), bw lite+ can fill a recognized sign-in form in the main page. This also works when the form appears later or the site asks for the username and password on separate steps.
+Unlock your vault and open an HTTPS site. If exactly one login matches, bw lite+ can fill a recognized sign-in form in the main page. This also works when the form appears later or the site asks for the username and password on separate steps.
 
-Automatic filling requires a same-origin form destination. It preserves existing input and leaves submission to you. To turn it off, open vault management from the **Vault** tab and clear **Automatically fill a single matching login on HTTPS pages**.
+Choose **Default URI match detection** under **Settings → Autofill**.
+
+| Option | What matches |
+| --- | --- |
+| Base domain | The registrable domain, including sibling subdomains and all ports |
+| Hostname | The full hostname, including subdomains, on any port |
+| Host (default) | The full hostname and port |
+| Host and path | The full hostname, port, and exact path, ignoring query parameters and fragments |
+
+The setting applies to autofill on page load. It matches a saved HTTPS address and respects any stricter URI rule on that address. The popup, field menu and keyboard shortcut use the saved login’s URI rules and equivalent domains.
+
+Automatic filling requires a same-origin form destination. It preserves existing input and leaves submission to you. To turn it off, open **Settings** and clear **Automatically fill a single matching login on HTTPS pages** under **Autofill**.
 
 ## Choose a login
 
-- Click a username or password field and choose an account, or open the popup and click **Fill** under **Autofill suggestions**. Suggestions use the entry’s Bitwarden URI match settings and equivalent domains. For an entry that requires your master password again, use the popup.
+- Click a username or password field and choose an account, or open the popup and click **Fill** under **Autofill suggestions**. Suggestions use the entry’s Bitwarden URI match settings and equivalent domains. Each card below a field shows the username and the saved address that best matched the current page. The menu ranks matches by the username shown on the form, then by how closely the saved address matches the page. Recent use breaks ties. For an entry that requires your master password again, use the popup.
 - Press **Ctrl+Shift+L** (**Cmd+Shift+L** on macOS) to fill the top matching login. For an embedded sign-in form, click the intended field first. The extension matches the embedded page’s own URL and shows its host in the popup when it differs from the main page. If the shortcut cannot choose between providers, it opens the picker.
 - On a recognized sign-up form, choose an account to fill its username, password and password confirmation. If you use the site’s **Show password** control, you can still fill a recognized password field manually. The site’s visibility setting stays in effect.
 

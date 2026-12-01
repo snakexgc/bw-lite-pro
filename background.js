@@ -14,6 +14,8 @@ const https = (url) => /^https:\/\//i.test(url || '');
 const accountId = (id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id);
 const requestId = (id) => typeof id === 'string' && id.length > 0 && id.length < 200;
 const sessionKeyBytes = bw.vaultKeyBytes;
+const autoFillSettings = ['autoFill', 'autoFillMatch'];
+const sameAutoFillPolicy = (stored, v) => stored.autoFill !== false && bw.normalizeAutoFillMatch(stored.autoFillMatch) === v.autoFillMatch;
 
 // Only extension pages and the worker need access to the account and vault stores.
 for (const store of [local, session]) {
@@ -43,7 +45,7 @@ async function build() {
   // old key/summary after a lock or account removal in another extension window.
   const snapshot = await withStateLock(async () => {
     const version = stateVersion;
-    const stored = await local.get(['accounts', 'used', 'neverSave', 'autoFill']);
+    const stored = await local.get(['accounts', 'used', 'neverSave', ...autoFillSettings]);
     const seen = new Set();
     const records = Array.isArray(stored.accounts) ? stored.accounts.filter(a => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
     const accounts = records.map(({ id, label, server, protectedKey }) => ({ id, label, server, protectedKey }));
@@ -88,7 +90,7 @@ async function build() {
     return { accounts, items, open, retry,
       used: stored.used && typeof stored.used === 'object' ? stored.used : {},
       neverSave: Array.isArray(stored.neverSave) ? stored.neverSave.filter(h => typeof h === 'string') : [],
-      autoFill: stored.autoFill !== false, rank: id => order.get(id),
+      autoFill: stored.autoFill !== false, autoFillMatch: bw.normalizeAutoFillMatch(stored.autoFillMatch), rank: id => order.get(id),
       equiv: new Map(accounts.map(a => [a.id, bw.equivalents(eq[`${a.id}:eq`])])),
       version,
     };
@@ -109,10 +111,11 @@ async function readSelected(item, purpose, vault, automatic = false) {
   const encoded = (await session.get(slot))[slot];
   const key = sessionKeyBytes(encoded);
   if (!key || version !== stateVersion) return null;
+  const settings = automatic ? ['accounts', ...autoFillSettings] : 'accounts';
   const current = async () => {
     if (version !== stateVersion) return false;
-    const [stored, open, valid] = await Promise.all([local.get('accounts'), session.get(slot), vaultItemIsCurrent(local, item, automatic)]);
-    return valid && version === stateVersion && open[slot] === encoded &&
+    const [stored, open, valid] = await Promise.all([local.get(settings), session.get(slot), vaultItemIsCurrent(local, item, automatic)]);
+    return valid && (!automatic || sameAutoFillPolicy(stored, vault)) && version === stateVersion && open[slot] === encoded &&
       stored.accounts?.some(a => a.id === item.a && a.server === account.server && a.protectedKey === account.protectedKey);
   };
   try {
@@ -221,29 +224,29 @@ function hasSavedOrigin(item, url) {
   });
 }
 
-// Unattended fill is limited to the top document on an explicitly saved HTTPS origin.
-// Broader Bitwarden URI/equivalent-domain matches remain available in the picker.
+// Unattended fill is limited to the top HTTPS document and the selected saved URI scope.
 async function autoLogin(sender, request) {
   if (sender.frameId !== 0 || !https(sender.url) || sender.url !== request.href
     || !['login', 'username'].includes(request.kind)) return null;
   const v = await vault(), version = v.version;
   if (!v.autoFill) return null;
-  const candidates = forSite(v, sender.url);
+  const page = new URL(sender.url);
+  const candidates = v.items.filter(item => bw.matchesAutoFill(item, page, v.autoFillMatch));
   if (candidates.length !== 1 || candidates[0].reprompt) return null;
   const item = candidates[0];
-  if (!hasSavedOrigin(item, sender.url)) return null;
   const tab = await chrome.tabs.get(sender.tab.id).catch(() => null);
   const key = `${item.a}:key`, slot = `pending:${sender.tab.id}`;
   const passwordStep = request.kind === 'login' && request.passwordOnly === true;
   const stored = await session.get(passwordStep ? [key, slot] : key);
-  if (!stored[key] || version !== stateVersion || tab?.url !== sender.url) return null;
+  if (!stored[key] || version !== stateVersion || tab?.url !== sender.url || tab.pendingUrl) return null;
   const step = stored[slot];
-  if (passwordStep && step && !step.key && step.frameId === sender.frameId && step.origin === new URL(sender.url).origin
+  if (passwordStep && step && !step.key && step.frameId === sender.frameId && step.origin === page.origin
     && typeof step.username === 'string' && step.username && step.at <= Date.now() && Date.now() - step.at < 60e3
     && (step.registration || step.username !== item.username)) return null;
   if (request.kind === 'username') {
-    if (!await vaultItemIsCurrent(local, item, true) || version !== stateVersion ||
-        (await session.get(key))[key] !== stored[key]) return null;
+    if (!await vaultItemIsCurrent(local, item, true)) return null;
+    const [open, preferences] = await Promise.all([session.get(key), local.get(autoFillSettings)]);
+    if (open[key] !== stored[key] || !sameAutoFillPolicy(preferences, v) || version !== stateVersion) return null;
     return { username: item.username, password: '' };
   }
   const selected = await readSelected(item, 'password', v, true);
@@ -450,7 +453,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.bwliteCommitPending && toolbarSender(sender) ? commitPendingSave(local, session, m.bwliteCommitPending)
     : m?.bwlitePendingDraft && toolbarSender(sender) ? updatePendingDraft(session, m.bwlitePendingDraft.id, m.bwlitePendingDraft.draft).then(ok => ({ ok }))
     : m?.bwliteAuto && webSender ? inTab(sender.tab.id, () => autoLogin(sender, m.bwliteAuto))
-    : m?.bwliteMenu === true && webSender ? menu(sender)
+    : m?.bwliteMenu === true && webSender ? menu(sender, m.username)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && webSender ? fillFromMenu(m.bwliteFillKey, sender)
     : m?.bwliteSubmit && webSender ? inTab(sender.tab.id, () => submitted(sender, m.bwliteSubmit)).then(() => null)
     : m?.bwliteUsed && typeof m.bwliteUsed.a === 'string' && m.bwliteUsed.a.length < 65
@@ -461,14 +464,24 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   return true;
 });
 
-// The menu sees usernames and names only; the password goes out on a click, to the frame whose URL matches.
-async function menu(sender) {
+// The field menu receives display metadata. A click requests credentials for the matching frame.
+async function menu(sender, username) {
   if (!http(sender.url)) return [];
   const v = await vault();
+  const page = new URL(sender.url);
   const multi = v.accounts.length > 1;
-  return forSite(v, sender.url).filter(i => !i.reprompt && bw.allowsFillTransport(i, sender.url, v.equiv.get(i.a))).slice(0, 8).map((i) => ({
-    k: `${i.a}:${i.id}`, username: i.username, name: multi ? `${i.name} · ${v.accounts.find((a) => a.id === i.a)?.label}` : i.name,
-  }));
+  const typed = typeof username === 'string' && username.length <= 512 ? username.trim() : '';
+  const query = typed.toLowerCase();
+  const usernameStrength = saved => {
+    if (!query || !saved) return 0;
+    const normalized = saved.toLowerCase();
+    return saved === typed ? 3 : normalized === query ? 2 : normalized.startsWith(query) ? 1 : 0;
+  };
+  return forSite(v, sender.url).filter(i => !i.reprompt && bw.allowsFillTransport(i, sender.url, v.equiv.get(i.a)))
+    .map(item => ({ item, user: usernameStrength(item.username), match: bw.bestMatchingUri(item, page, v.equiv.get(item.a)) }))
+    .sort((a, b) => b.user - a.user || (b.match?.strength ?? 0) - (a.match?.strength ?? 0)).slice(0, 8).map(({ item: i, match }) => ({
+      k: `${i.a}:${i.id}`, username: i.username, uri: match?.uri, name: multi ? `${i.name} · ${v.accounts.find(a => a.id === i.a)?.label}` : i.name,
+    }));
 }
 
 async function fillFromMenu(k, sender) {

@@ -662,6 +662,45 @@ await sessionStore.set({ 'a:key': testSessionKey, 'a:summary8': '{bad' });
 await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'u', password: 'p', uris: ['https://two.example'] }]);
 const menu = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.equal(menu[0].username, 'u', 'one corrupt account must not hide another account');
+{
+  const origin = 'https://login.two.example';
+  const savedUri = origin + '/portal/login';
+  const target = { tab: { id: 1 }, url: savedUri };
+  const entry = { password: 'fixture-password', uris: [savedUri] };
+  const recent = { ...entry, id: 'recent', username: 'recent-user' };
+  const exact = { ...entry, id: 'wanted', username: 'wanted-user', uris: ['https://unrelated.example/portal', origin + '/portal', savedUri] };
+  const suggestions = username => sendRuntime({ bwliteMenu: true, username }, target);
+  const choices = async username => (await suggestions(username)).map(i => i.username);
+  try {
+    const otherLogins = Array.from({ length: 8 }, (_, i) => ({ ...recent, id: `recent-${i}`, username: `other-${i}` }));
+    await seedBackgroundItems('b', [recent, ...otherLogins, exact]);
+    await localStore.set({ used: { 'b:recent': 100 } });
+    assert.equal((await choices())[0], recent.username);
+    for (const typed of ['wanted-user', 'WANTED-USER', 'wanted-']) {
+      assert.equal((await choices(typed))[0], exact.username, 'the username is ranked before truncating the menu');
+    }
+    const addresses = [
+      { id: 'sibling', uris: ['https://accounts.two.example/portal/login'] },
+      { id: 'never', uris: [savedUri, 'https://accounts.two.example'], m: [5, null] },
+      { id: 'hostname', uris: ['https://login.two.example:8443/portal/login'] },
+      { id: 'origin', uris: [origin + '/port'] },
+      { id: 'prefix', uris: [origin + '/portal'] },
+      { id: 'path', uris: [savedUri + '?tenant=one'] },
+      { id: 'regex', uris: ['^https://login\\.two\\.example/portal/login$'], m: [4] },
+    ];
+    await seedBackgroundItems('b', [...addresses.map(a => ({ ...entry, ...a, username: a.id })), exact]);
+    await localStore.set({ autoFillMatch: 'hostPath', used: { 'b:sibling': 10, 'b:origin': 9 } });
+    assert.deepEqual(await choices(), ['wanted-user', 'path', 'prefix', 'origin', 'hostname', 'sibling', 'never', 'regex']);
+    const byUsername = new Map((await suggestions()).map(({ username, uri }) => [username, uri]));
+    assert.equal(byUsername.get('wanted-user'), savedUri);
+    assert.equal(byUsername.get('path'), savedUri + '?tenant=one');
+    assert.equal(byUsername.get('never'), 'https://accounts.two.example');
+    assert.equal(byUsername.get('regex'), addresses.at(-1).uris[0]);
+  } finally {
+    await localStore.remove(['used', 'autoFillMatch']);
+    await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'u', password: 'p', uris: ['https://two.example'] }]);
+  }
+}
 const httpForm = { tab: { id: 1 }, url: 'http://two.example/login' };
 assert.deepEqual(await sendRuntime({ bwliteMenu: true }, httpForm), []);
 assert.equal(await sendRuntime({ bwliteFillKey: 'b:b1' }, httpForm), null);
@@ -829,6 +868,67 @@ for (const entries of [[{ ...autoEntry, reprompt: true }], [autoEntry, { ...auto
   [{ ...autoEntry, uris: ['https://login.two.example'] }], [{ ...autoEntry, m: [5] }]]) {
   await seedBackgroundItems('b', entries);
   assert.equal(await automatic(autoPage), null);
+}
+{
+  const saved = 'https://login.example.co.uk:8443/sign-in';
+  const entry = { ...autoEntry, uris: [saved] };
+  const tabsGet = chrome.tabs.get;
+  let url;
+  chrome.tabs.get = async id => ({ id, url });
+  const attempt = (href, kind) => {
+    url = href;
+    return automatic({ ...autoPage, url, origin: new URL(url).origin }, kind);
+  };
+  const samePath = saved + '?return=%2F#form';
+  const otherPath = saved + '/other';
+  const otherPort = saved.replace(':8443', '');
+  const otherSubdomain = saved.replace('login.', 'accounts.');
+  try {
+    await seedBackgroundItems('b', [entry]);
+    for (const [mode, allowed] of Object.entries({
+      domain: [true, true, true, true], hostname: [true, true, true, false],
+      host: [true, true, false, false], hostPath: [true, false, false, false], invalid: [true, true, false, false],
+    })) {
+      await localStore.set({ autoFillMatch: mode });
+      for (const [i, target] of [samePath, otherPath, otherPort, otherSubdomain].entries()) {
+        assert.equal((await attempt(target))?.password, allowed[i] ? 'p' : undefined, `${mode} on ${target}`);
+      }
+    }
+    await localStore.set({ autoFillMatch: 'domain', 'b:eq': [['example.co.uk', 'example.com']] });
+    assert.equal(await attempt(saved.replace('example.co.uk', 'unrelated.co.uk')), null);
+    assert.equal(await attempt(saved.replace('example.co.uk', 'example.com')), null, 'equivalent domains only apply to manual fill');
+    assert.equal(await attempt(saved.replace('https:', 'http:')), null);
+    await seedBackgroundItems('b', [{ ...entry, uris: [saved.replace('https:', 'http:')] }]);
+    assert.equal(await attempt(saved), null, 'a saved HTTP URL does not authorize page-load autofill');
+    await seedBackgroundItems('b', [{ ...entry, uris: [saved, otherSubdomain], m: [5, 3] }]);
+    assert.equal(await attempt(saved), null, 'a different allowed URI does not override Never on the matched address');
+    assert.equal(await attempt(otherSubdomain + '?q=1'), null, 'explicit Exact still checks the full URI');
+    assert.equal((await attempt(otherSubdomain))?.password, 'p');
+    await seedBackgroundItems('b', [entry, { ...entry, id: 'two', uris: [otherSubdomain] }]);
+    assert.equal(await attempt(saved), null, 'base-domain mode declines to choose among several logins');
+    await localStore.set({ autoFillMatch: 'host' });
+    assert.equal((await attempt(saved))?.password, 'p', 'only actual matches count in Host mode');
+    await seedBackgroundItems('b', [entry]);
+    const get = localStore.get.bind(localStore);
+    try {
+      for (const kind of ['login', 'username']) {
+        await localStore.set({ autoFillMatch: 'domain' });
+        localStore.get = async keys => {
+          const value = await get(keys);
+          if ([keys].flat().includes('b:c:one')) localStore.data.set('autoFillMatch', 'host');
+          return value;
+        };
+        assert.equal(await attempt(otherSubdomain, kind), null, `${kind} delivery respects a narrower preference before notification`);
+      }
+    } finally { localStore.get = get; }
+    await localStore.set({ autoFillMatch: 'domain' });
+    await seedBackgroundItems('b', [{ ...entry, uris: ['https://team-one.github.io/sign-in'] }]);
+    assert.equal(await attempt('https://team-two.github.io/sign-in'), null, 'private public suffixes do not merge different tenants');
+  } finally {
+    chrome.tabs.get = tabsGet;
+    await localStore.remove(['autoFillMatch', 'b:eq']);
+    await seedBackgroundItems('b', [{ ...autoEntry, m: [5] }]);
+  }
 }
 await Promise.all([
   sendRuntime({ bwliteUsed: { a: 'b', id: 'b1' } }, {}),
@@ -1044,7 +1144,7 @@ const popupSource = await readSource('popup.js');
 const popupProgram = i18nSource.replace(/^export /gm, '') + '\n' + popupSource
   .replace(/^import[^\n]*\n/gm, '')
   .replace(/\nstart\(\)\.catch\([\s\S]*\);\s*$/, '\n')
-  + `\nthis.__popup = { start, move, adoptAccounts, loginView, setList, setKey, loadItem, syncAccount, deleteItem, saveItem, storeCipher, sess, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
+  + `\nthis.__popup = { start, adoptAccounts, loginView, setList, setKey, loadItem, syncAccount, deleteItem, saveItem, storeCipher, sess, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
 
 function popupStorage(name, initial, notify) {
   const data = new Map(Object.entries(initial || {}));
@@ -1401,6 +1501,17 @@ assert.ok(findButton(excludePk.app, '1 locked'), 'a locked vault can be unlocked
 const textOf = (node) => `${node?.textContent || ''} ${(node?.children || []).map(textOf).join(' ')}`;
 const findById = (node, id) => node?.id === id ? node : (node?.children || []).reduce((f, c) => f || findById(c, id), null);
 {
+  const legacy = popupAccount('legacy');
+  const popup = makePopup('', { local: { server: legacy.server, email: legacy.email,
+    protectedKey: 'legacy wrapper', deviceId: 'legacy device', neverLock: true, autoFill: false } });
+  await popup.api.start();
+  const migrated = await popup.local.get(['accounts', 'protectedKey', 'neverLock', 'autoFill']);
+  assert.equal(migrated.accounts[0].protectedKey, 'legacy wrapper');
+  assert.equal(migrated.protectedKey, undefined, 'the old wrapper is removed after migrating the account');
+  assert.equal(migrated.neverLock, true);
+  assert.equal(migrated.autoFill, false);
+}
+{
   const a = { ...popupAccount('old-http'), server: 'http://intranet.example.test', kdf: { kdf: 0, kdfIterations: 1 }, lastSync: Date.now() };
   const key = bw.unb64(popupKey);
   a.protectedKey = await bw.encrypt(key, await bw.stretch(await bw.makeMasterKey(PASSWORD, a.email, a.kdf)));
@@ -1412,6 +1523,7 @@ const findById = (node, id) => node?.id === id ? node : (node?.children || []).r
   form.listeners.submit({ preventDefault() {} });
   for (let n = 0; n < 100 && !findById(popup.app, 'search'); n++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(textOf(popup.app).includes('Offline entry'), 'an existing remote HTTP vault still opens its encrypted offline data');
+  await findButton(popup.app, 'Settings').onclick();
   await findButton(popup.app, 'Manage vaults').onclick();
   const remove = findButton(popup.app, 'Remove');
   await remove.onclick();
@@ -1475,13 +1587,6 @@ adoptPopup.api.adoptAccounts([{ ...staleAccount }]);
 assert.equal(adoptPopup.api.getAccounts()[0].persistKey, undefined, 'an omitted persisted key is removed from the existing account object');
 await adoptPopup.api.start();
 assert.equal(adoptPopup.api.getAccounts()[0].persistKey, undefined, 'adopting current storage removes a stale persisted key');
-
-const moveA = popupAccount('move-a'), moveB = popupAccount('move-b'), moveC = popupAccount('move-c');
-const movePopup = makePopup('', { local: { accounts: [moveA, moveB, moveC] } });
-movePopup.api.adoptAccounts([moveA, moveB]);
-await movePopup.api.move(0, 1);
-assert.equal(JSON.stringify((await movePopup.local.get('accounts')).accounts.map((a) => a.id)), JSON.stringify(['move-b', 'move-a', 'move-c']),
-  'moving a stale account snapshot preserves a concurrently added account');
 
 const saveBase = {
   kind: 'add', name: 'Website title', username: 'user', password: 'new', origin: 'https://example.com',
@@ -1802,7 +1907,7 @@ await racePopup.session.remove('race:key');
 finishRead({ password: 'stale password' });
 await copyingFromClosedVault;
 assert.deepEqual(staleCopies, [], 'a late decrypt cannot write to clipboard after lock');
-console.log('popup storage, passkey, account, pending login review, and move checks ok');
+console.log('popup storage, passkey, account, and pending login review checks ok');
 // page.js: the credential it hands the page takes the toJSON that @github/webauthn-json assigns (in strict mode).
 {
   const listeners = [];

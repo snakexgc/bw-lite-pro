@@ -90,8 +90,13 @@ async function checkManualEditor(context, popup, server, readVault, requireRepro
     await popup.locator('form .err').filter({ hasText: 'did not confirm the saved login' }).waitFor();
     await popup.getByRole('button', { name: 'Cancel', exact: true }).click();
   } finally { await context.unroute(path, emptyReply); }
-  await popup.locator('#sync').click();
-  await popup.getByRole('button', { name: 'sync', exact: true }).waitFor();
+  await popup.locator('.nav-settings').click();
+  await popup.getByRole('button', { name: 'Manage vaults', exact: true }).click();
+  const manualSync = popup.getByRole('button', { name: 'Sync now', exact: true });
+  await manualSync.click();
+  await manualSync.and(popup.locator(':enabled')).waitFor();
+  assert.equal(await popup.getByRole('alert').filter({ visible: true }).count(), 0);
+  await popup.locator('.nav-vault').click();
   await openEditor(initial.name);
   assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), 'edited-with-empty-response');
   await popup.getByRole('button', { name: 'Cancel', exact: true }).click();

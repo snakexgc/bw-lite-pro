@@ -8,9 +8,9 @@ Use the final HTTPS address of your self-hosted vault, including its path prefix
 
 If your account has two-step login, enter the code from your authenticator or email. When both methods are available, the popup starts with the authenticator. Choose **Switch method** to receive an email code. If Bitwarden asks you to verify a new device, enter the code it emails you.
 
-Select **Remember this device for two-step login** to reuse the server’s trust token on this browser. The checkbox starts off. To remove a saved token locally, choose **Forget two-step login on this device** in **Manage vaults**.
+Select **Remember this device for two-step login** to reuse the server’s trust token on this browser. The checkbox starts off. To remove a saved token locally, choose **Forget device** beside the account in **Manage vaults**.
 
-To add another account, open **Manage vaults** at the bottom of **Vault** and choose **Add vault**. Give each account a label so you can tell entries apart when a list includes several vaults. Use the arrows in vault management to change their autofill priority.
+To add another account, go to **Settings → Manage vaults** and choose **Add vault**. Accounts appear under their server domains.
 
 ## Find and manage logins
 
@@ -20,7 +20,7 @@ Use **new** to add a login or **edit** beside a username to update it. The popup
 
 Reassigning an existing organization item requires the server's `shared-folders_v2` endpoint. Vaultwarden 1.37.4 returns 404 for this endpoint. Login field changes can still save separately.
 
-Opening or unlocking the popup refreshes unlocked vaults last synced more than five minutes ago. Click **sync** or press **Ctrl+S** (**Cmd+S** on macOS) in the vault view to fetch changes immediately.
+Opening or unlocking the popup refreshes unlocked vaults last synced more than five minutes ago. Click **sync** in **Vault** or **Sync now** in **Settings → Manage vaults** to fetch changes immediately. You can also press **Ctrl+S** (**Cmd+S** on macOS) in either view.
 
 Both Bitwarden's field-level encryption and Cipher Blob v1 work for existing login items. An edited blob login is saved in the same format.
 

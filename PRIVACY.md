@@ -12,7 +12,7 @@ Send encrypts the share name, text, file name, file contents and private notes i
 
 The extension has no analytics, tracking, advertising, or telemetry. The developer does not collect, sell, or share user data from the extension.
 
-The extension checks the current page for login fields. On a saved HTTPS origin it can automatically fill one matching login from an unlocked vault. You can disable automatic filling in Vaults or pick a login manually. The extension also handles passkey requests from that site.
+The extension checks the current page for login fields. On HTTPS pages it can automatically fill one matching login from an unlocked vault. You can choose how the page matches a saved address or turn off automatic filling in **Settings → Autofill**. The field menu uses the username shown on the form to rank suggestions locally. The extension handles passkey requests from the site.
 
 Submitting a login, registration or password change can create a pending login in the toolbar popup. Extension session memory holds the submitted username, password, page title, website and draft edits, including any authenticator key, notes or custom values you enter. The stored website omits URL credentials, query strings and fragments from the submitted page. Each pending bubble shows the name, username and site. Opening the toolbar acknowledges the reminder. Saving or discarding removes the review. It also clears when its eligible vaults are locked or removed, or the browser session ends.
 
