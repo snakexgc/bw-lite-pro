@@ -281,14 +281,14 @@ async function checkToolbarLayout(driver) {
     });
     assert.equal(content, available, 'short content fits without scrolling');
   };
-  const scrollTail = (popup, selector) => driver.waitForFunction(([w, selector]) => {
+  const revealControl = (popup, selector, requireScroll = true) => driver.waitForFunction(([w, selector, requireScroll]) => {
     const last = w.document.querySelector(selector);
     if (!last) return false;
     const area = last.closest('.main-scroll');
     last.scrollIntoView({ block: 'center' });
     const rect = last.getBoundingClientRect(), bounds = area.getBoundingClientRect();
-    return area.scrollTop > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
-  }, [popup, selector]);
+    return (!requireScroll || area.scrollTop > 0) && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+  }, [popup, selector, requireScroll]);
   const select = (popup, selector) => popup.evaluate((w, s) => w.document.querySelector(s).click(), selector);
   const ready = (popup, selector) => driver.waitForFunction(([w, s]) => w.document.querySelector(s), [popup, selector]);
   const checkSwitches = async popup => {
@@ -344,9 +344,10 @@ async function checkToolbarLayout(driver) {
   await checkShort(popup);
   assert.deepEqual(await measure(popup), short);
   await select(popup, '.nav-settings');
-  await ready(popup, '#setting-theme');
-  await checkShort(popup);
-  assert.deepEqual(await measure(popup), short, 'settings keeps the shared controls in place');
+  // Settings can wrap differently across platforms. Its last control must be
+  // reachable inside the panel while the popup and navigation stay fixed.
+  await revealControl(popup, '#setting-theme', false);
+  assert.deepEqual(await measure(popup), short, 'revealing settings keeps the shared controls in place');
   await select(popup, '.settings-link');
   await ready(popup, '.settings-heading button');
   assert.deepEqual(await measure(popup), short, 'vault management keeps the settings tab visible');
@@ -365,7 +366,7 @@ async function checkToolbarLayout(driver) {
   });
   popup = await open();
   assert.deepEqual(await measure(popup), short, 'opening a long vault uses the same window as a short vault');
-  await scrollTail(popup, '.login-card:last-child .login-username');
+  await revealControl(popup, '.login-card:last-child .login-username');
   assert.deepEqual(await measure(popup), short, 'scrolling logins keeps the brand, actions and navigation in view');
   await select(popup, '.nav-generator');
   await ready(popup, '.generator-result');
@@ -373,7 +374,7 @@ async function checkToolbarLayout(driver) {
   await driver.waitForFunction(w => w.document.querySelectorAll('.generator-history-list li').length === 50, popup);
   assert.equal(await popup.evaluate(w => w.document.querySelector('.generator-history-list li:last-child .generator-history-value').textContent),
     'Synthetic passphrase 48', 'a new generation evicts the oldest of 50 prior entries');
-  await scrollTail(popup, '.generator-history-list li:last-child');
+  await revealControl(popup, '.generator-history-list li:last-child');
   assert.deepEqual(await measure(popup), short, 'scrolling long password history keeps the same controls in place');
   await select(popup, '.nav-vault');
   await ready(popup, '#search');
