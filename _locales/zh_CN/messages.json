@@ -229,7 +229,7 @@
     "message": "设置"
   },
   "settingsSecurity": {
-    "message": "密码库安全"
+    "message": "账号安全"
   },
   "settingsAutofill": {
     "message": "自动填充"
@@ -459,6 +459,15 @@
   },
   "removeVaultHint": {
     "message": "退出登录并从 bw lite+ 移除此密码库"
+  },
+  "logOut": {
+    "message": "注销"
+  },
+  "logOutHint": {
+    "message": "注销会清除此浏览器中该账号的会话和密码库缓存。重新登录后即可访问密码库。"
+  },
+  "openingVault": {
+    "message": "正在打开密码库…"
   },
   "locked": {
     "message": "已锁定"
@@ -1181,5 +1190,188 @@
   },
   "legacyAttachmentShare": {
     "message": "请先迁移旧格式附件，再将项目转移到组织。"
+  },
+  "settingsVaultOptions": {
+    "message": "密码库选项"
+  },
+  "transferImport": {
+    "message": "导入密码库"
+  },
+  "transferExport": {
+    "message": "导出密码库"
+  },
+  "transferLoading": {
+    "message": "正在加载…"
+  },
+  "transferLoadFailed": {
+    "message": "无法加载密码库导入导出表单。请用完整的扩展包重新加载后再试。"
+  },
+  "transferPaste": {
+    "message": "粘贴文件内容"
+  },
+  "transferFileContents": {
+    "message": "文件内容"
+  },
+  "transferPastedContents": {
+    "message": "粘贴的内容"
+  },
+  "transferChooseSource": {
+    "message": "请选择导入文件，或粘贴文件内容。"
+  },
+  "transferUnlockFirst": {
+    "message": "解锁密码库后即可导入或导出。"
+  },
+  "transferSelectAccount": {
+    "message": "选择账号"
+  },
+  "transferDestination": {
+    "message": "导入到个人密码库"
+  },
+  "transferSource": {
+    "message": "从个人密码库导出"
+  },
+  "transferFormat": {
+    "message": "文件格式"
+  },
+  "transferPasswordJson": {
+    "message": "加密 JSON（密码保护）"
+  },
+  "transferAccountJson": {
+    "message": "加密 JSON（限原账号）"
+  },
+  "transferPlainJson": {
+    "message": "JSON（明文）"
+  },
+  "transferBitwardenJson": {
+    "message": "Bitwarden JSON（明文或加密）"
+  },
+  "transferBitwardenCsv": {
+    "message": "Bitwarden CSV"
+  },
+  "transferFilePassword": {
+    "message": "文件密码"
+  },
+  "transferConfirmPassword": {
+    "message": "确认文件密码"
+  },
+  "transferPasswordMismatch": {
+    "message": "两次输入的文件密码不一致。"
+  },
+  "transferPasswordHint": {
+    "message": "可用此文件和文件密码导入任意账号。"
+  },
+  "transferAccountHint": {
+    "message": "恢复时需要使用此账号及其当前的加密密钥。"
+  },
+  "transferPlainHint": {
+    "message": "任何能打开此文件的人都能看到密码和其他密码库数据。"
+  },
+  "transferCsvHint": {
+    "message": "CSV 为明文，仅包含登录项和安全笔记。若要保留通行密钥、更多项目类型和完整字段，请使用 JSON。"
+  },
+  "transferExportScope": {
+    "message": "导出范围不含组织项目、附件、回收站项目和 Send。"
+  },
+  "transferImportFile": {
+    "message": "导入文件"
+  },
+  "transferDuplicates": {
+    "message": "导入会新建项目。重复导入同一文件可能产生重复项目。"
+  },
+  "transferReview": {
+    "message": "检查导入文件"
+  },
+  "transferReviewing": {
+    "message": "正在读取文件…"
+  },
+  "transferImporting": {
+    "message": "正在导入…"
+  },
+  "transferExporting": {
+    "message": "正在导出…"
+  },
+  "transferReviewText": {
+    "message": "$FILE$ 包含 $ITEMS$ 个项目和 $FOLDERS$ 个文件夹。",
+    "placeholders": {
+      "file": {
+        "content": "$1"
+      },
+      "items": {
+        "content": "$2"
+      },
+      "folders": {
+        "content": "$3"
+      }
+    }
+  },
+  "transferChangeFile": {
+    "message": "更改文件或账号"
+  },
+  "transferImportAnother": {
+    "message": "导入其他文件"
+  },
+  "transferExported": {
+    "message": "已开始下载。"
+  },
+  "transferImported": {
+    "message": "已导入 $ITEMS$ 个项目和 $FOLDERS$ 个文件夹。",
+    "placeholders": {
+      "items": {
+        "content": "$1"
+      },
+      "folders": {
+        "content": "$2"
+      }
+    }
+  },
+  "transferImportedSyncError": {
+    "message": "已导入 $ITEMS$ 个项目和 $FOLDERS$ 个文件夹。请使用「立即同步」刷新密码库。",
+    "placeholders": {
+      "items": {
+        "content": "$1"
+      },
+      "folders": {
+        "content": "$2"
+      }
+    }
+  },
+  "transferInvalidFile": {
+    "message": "文件内容与所选格式不符或已损坏。"
+  },
+  "transferInvalidVault": {
+    "message": "服务器返回的密码库数据不完整。"
+  },
+  "transferEmptyFile": {
+    "message": "文件中没有可导入的项目或文件夹。"
+  },
+  "transferPersonalOnly": {
+    "message": "请选择个人密码库的导出文件。"
+  },
+  "transferUnsupportedItem": {
+    "message": "密码库包含此扩展无法导入或导出的项目类型。"
+  },
+  "transferPasswordRequired": {
+    "message": "请输入此文件的密码。"
+  },
+  "transferWrongFilePassword": {
+    "message": "文件密码错误。"
+  },
+  "transferWrongAccount": {
+    "message": "此备份需要使用原账号及其加密密钥。"
+  },
+  "transferExportBlocked": {
+    "message": "组织策略禁止导出个人密码库。"
+  },
+  "transferImportBlocked": {
+    "message": "组织策略禁止导入个人密码库。"
+  },
+  "transferImportUnconfirmed": {
+    "message": "服务器未确认导入结果。请先同步并检查密码库，再决定是否重试。"
+  },
+  "transferFileTooLarge": {
+    "message": "导入文件过大。"
+  },
+  "transferImportRejected": {
+    "message": "服务器拒绝了导入。请检查文件和密码库权限。"
   }
 }

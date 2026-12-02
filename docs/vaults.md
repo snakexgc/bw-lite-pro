@@ -10,7 +10,17 @@ If your account has two-step login, enter the code from your authenticator or em
 
 Select **Remember this device for two-step login** to reuse the server’s trust token on this browser. The checkbox starts off. To remove a saved token locally, choose **Forget device** beside the account in **Manage vaults**.
 
-To add another account, go to **Settings → Manage vaults** and choose **Add vault**. Accounts appear under their server domains.
+To add another account, go to **Settings → Vault options → Manage vaults** and choose **Add vault**. Accounts appear under their server domains.
+
+To end an account session on this browser, choose **Log out** on the unlock screen or under **Settings → Account security**. When multiple accounts are available, choose which one to log out and confirm. Logging out clears that account’s local session and cache. Sign in again to reopen its vault.
+
+## Import and export a personal vault
+
+Under **Settings → Vault options**, choose **Import vault** or **Export vault**, then select an unlocked account. Import accepts a file or pasted file contents. Review the item and folder counts before confirming. Each import creates new records, so importing the same file twice can create duplicates.
+
+Bitwarden JSON supports folders, logins, secure notes, cards, identities, SSH keys, bank accounts, driver's licenses, passports and saved passkeys. Bitwarden CSV covers logins and secure notes. The transfer covers personal vault items. Organization data, attachments, trash and Sends are outside its scope.
+
+Export starts with password-protected JSON selected. Use the file password to restore into another account. Account-restricted JSON requires the original account and the same vault encryption key. Plain JSON and CSV expose the contained secrets to anyone who can open the file. Export asks for the selected account’s master password, fetches current data from its server and creates the download locally.
 
 ## Find and manage logins
 
@@ -20,7 +30,7 @@ Use **new** to add a login or **edit** beside a username to update it. The popup
 
 Reassigning an existing organization item requires the server's `shared-folders_v2` endpoint. Vaultwarden 1.37.4 returns 404 for this endpoint. Login field changes can still save separately.
 
-Opening or unlocking the popup refreshes unlocked vaults last synced more than five minutes ago. Click **sync** in **Vault** or **Sync now** in **Settings → Manage vaults** to fetch changes immediately. You can also press **Ctrl+S** (**Cmd+S** on macOS) in either view.
+Opening or unlocking the popup refreshes unlocked vaults last synced more than five minutes ago. Click **sync** in **Vault** or **Sync now** in **Settings → Vault options** to fetch changes immediately. You can also press **Ctrl+S** (**Cmd+S** on macOS) in either view.
 
 Both Bitwarden's field-level encryption and Cipher Blob v1 work for existing login items. An edited blob login is saved in the same format.
 

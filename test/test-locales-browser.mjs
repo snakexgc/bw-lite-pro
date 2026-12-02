@@ -4,7 +4,8 @@ import { chromium } from 'playwright';
 
 const extension = fileURLToPath(new URL('../', import.meta.url));
 const english = { lang: 'en', login: 'Log in', save: 'Save', settings: 'Settings', manage: 'Manage vaults',
-  addVault: 'Add vault', neverLock: 'Never lock', autoFill: 'Automatically fill a single matching login on HTTPS pages',
+  addVault: 'Add vault', security: 'Account security', autofill: 'Autofill', vaultOptions: 'Vault options',
+  neverLock: 'Never lock', autoFill: 'Automatically fill a single matching login on HTTPS pages',
   matchDetection: 'Default URI match detection', matchModes: ['Base domain', 'Hostname', 'Host', 'Host and path'],
   forgetDevice: 'Forget device', remove: 'Remove',
   server: 'Server', email: 'Email', password: 'Master password', authenticatorCode: 'Authenticator code',
@@ -14,7 +15,8 @@ const english = { lang: 'en', login: 'Log in', save: 'Save', settings: 'Settings
   description: 'Minimal unofficial', command: 'Fill the top login for this site' };
 const cases = [
   { browser: 'zh-CN', lang: 'zh-CN', login: '登录', save: '保存', settings: '设置', manage: '管理密码库',
-    addVault: '添加密码库', neverLock: '永不锁定', autoFill: '在 HTTPS 页面上仅有一个匹配登录项时自动填充',
+    addVault: '添加密码库', security: '账号安全', autofill: '自动填充', vaultOptions: '密码库选项',
+    neverLock: '永不锁定', autoFill: '在 HTTPS 页面上仅有一个匹配登录项时自动填充',
     matchDetection: '默认 URI 匹配检测', matchModes: ['基础域名', '主机名', '主机', '主机和路径'],
     forgetDevice: '忘记设备', remove: '移除',
     server: '服务器', email: '邮箱', password: '主密码', authenticatorCode: '身份验证器验证码',
@@ -44,6 +46,10 @@ async function checkSettings(page, locale) {
   const neverLock = page.getByRole('checkbox', { name: locale.neverLock, exact: true });
   const autoFill = page.getByRole('checkbox', { name: locale.autoFill, exact: true });
   const matchDetection = page.getByRole('combobox', { name: locale.matchDetection, exact: true });
+  const security = page.locator('#account-security');
+  const autofill = page.locator('#autofill-settings');
+  const vaultOptions = page.getByRole('button', { name: locale.vaultOptions, exact: true });
+  const back = page.getByRole('button', { name: locale.back, exact: true });
   const appearance = el => {
     const style = getComputedStyle(el);
     return [style.border, style.borderRadius, style.padding, style.backgroundColor];
@@ -57,6 +63,7 @@ async function checkSettings(page, locale) {
   assert.equal(await settings.getAttribute('aria-current'), 'page');
   assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H1');
   await checkWidth(page);
+  await autofill.click();
   assert.ok(await autoFill.isChecked());
   const enabled = page.locator(':enabled');
   assert.equal(await matchDetection.inputValue(), 'host');
@@ -67,8 +74,11 @@ async function checkSettings(page, locale) {
   await matchDetection.and(enabled).waitFor();
   assert.notEqual(await help.textContent(), defaultHelp);
   await autoFill.uncheck();
-  await neverLock.check();
   await autoFill.and(enabled).waitFor();
+  await back.click();
+  assert.ok(await autofill.evaluate(button => document.activeElement === button));
+  await security.click();
+  await neverLock.check();
   await neverLock.and(enabled).waitFor();
   assert.ok(await page.evaluate(async () => {
     const data = await chrome.storage.local.get(['autoFill', 'neverLock', 'accounts']);
@@ -77,15 +87,18 @@ async function checkSettings(page, locale) {
   }));
   await page.reload();
   await settings.click();
+  await autofill.click();
   assert.equal(await autoFill.isChecked(), false);
-  assert.ok(await neverLock.isChecked());
   assert.equal(await matchDetection.inputValue(), 'hostPath');
   await matchDetection.selectOption('host');
   await matchDetection.and(enabled).waitFor();
-  await neverLock.uncheck();
   await autoFill.check();
-  await neverLock.and(enabled).waitFor();
   await autoFill.and(enabled).waitFor();
+  await back.click();
+  await security.click();
+  assert.ok(await neverLock.isChecked());
+  await neverLock.uncheck();
+  await neverLock.and(enabled).waitFor();
   assert.ok(await page.evaluate(async () => {
     const data = await chrome.storage.local.get(['autoFill', 'neverLock', 'accounts']);
     const open = await chrome.storage.session.get(['one:key', 'two:key']);
@@ -98,6 +111,7 @@ async function checkSettings(page, locale) {
   });
   await page.reload();
   await settings.click();
+  await vaultOptions.click();
   await manage.click();
   assert.equal(await settings.getAttribute('aria-current'), 'page');
   const cards = page.locator('.vault-server-card');
@@ -187,6 +201,89 @@ async function checkVerification(page, locale) {
   assert.equal(await emailCode.inputValue(), '', 'changing credentials clears the previous challenge');
 }
 
+async function checkFirstLoginAfterVerification(page, locale) {
+  const server = 'https://first-login.example.test', email = 'first@example.test', password = 'fixture master password';
+  await page.evaluate(async () => {
+    await chrome.storage.local.set({ accounts: [] });
+    await chrome.storage.session.clear();
+  });
+  await page.reload();
+  const wrapped = await page.evaluate(async ({ email, password }) => {
+    const bw = await import('./bw.js');
+    const wrapping = await bw.stretch(await bw.makeMasterKey(password, email, { kdf: 0, kdfIterations: 5000 }));
+    return bw.encrypt(new Uint8Array(64).fill(2), wrapping);
+  }, { email, password });
+  await page.route(`${server}/api/config`, route => route.fulfill({ json: { featureStates: {} } }));
+  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdf: 0, kdfIterations: 5000 } }));
+  await page.route(`${server}/identity/connect/token`, route => {
+    const body = new URLSearchParams(route.request().postData());
+    if (body.get('newDeviceOtp') !== '123456') return route.fulfill({ status: 400, json: { error_description: 'New device verification required' } });
+    return route.fulfill({ json: { Key: wrapped, access_token: 'first-login-access', expires_in: 3600 } });
+  });
+  const finishSync = Promise.withResolvers();
+  await page.route(`${server}/api/sync`, async route => {
+    await finishSync.promise;
+    await route.fulfill({ json: { profile: {}, ciphers: [] } });
+  });
+  const gate = await page.evaluateHandle(() => {
+    const set = chrome.storage.session.set.bind(chrome.storage.session);
+    const reached = Promise.withResolvers(), proceed = Promise.withResolvers();
+    let showedUnlock = false;
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === Node.ELEMENT_NODE && [...node.querySelectorAll('button')].some(button => button.textContent === 'Unlock'))
+            showedUnlock = true;
+        }
+      }
+    });
+    observer.observe(document.getElementById('app'), { childList: true, subtree: true });
+    chrome.storage.session.set = async values => {
+      if (Object.keys(values).some(slot => slot.endsWith(':key'))) {
+        const { accounts } = await chrome.storage.local.get('accounts');
+        reached.resolve(accounts.length);
+        await proceed.promise;
+      }
+      return set(values);
+    };
+    return { reached: reached.promise, proceed: proceed.resolve, sawUnlock: () => { observer.disconnect(); return showedUnlock; } };
+  });
+  const login = page.getByRole('button', { name: locale.login, exact: true });
+  await page.getByLabel(locale.server, { exact: true }).fill(server);
+  await page.getByLabel(locale.email, { exact: true }).fill(email);
+  await page.getByLabel(locale.password, { exact: true }).fill(password);
+  await login.click();
+  await page.locator('#login-code').fill('123456');
+  let publishedAccounts;
+  try {
+    const sync = page.waitForRequest(`${server}/api/sync`, { timeout: 10000 });
+    await login.click();
+    publishedAccounts = await gate.evaluate(g => g.reached);
+    await gate.evaluate(g => g.proceed());
+    await sync;
+    await page.evaluate(async () => {
+      await chrome.storage.session.set({ 'other-popup:key': 'old key' });
+      const observed = new Promise(resolve => {
+        const listener = (changes, area) => {
+          if (area !== 'session' || changes['other-popup:key']?.newValue !== undefined || !changes['other-popup:key']) return;
+          chrome.storage.onChanged.removeListener(listener);
+          resolve();
+        };
+        chrome.storage.onChanged.addListener(listener);
+      });
+      await chrome.storage.session.remove('other-popup:key');
+      await observed;
+    });
+    assert.equal(await page.getByRole('button', { name: 'Unlock', exact: true }).count(), 0,
+      'the first sign-in must not show the serverless unlock form during sync');
+    await page.getByRole('button', { name: 'Opening vault…', exact: true }).waitFor();
+    assert.equal(await page.getByLabel(locale.server, { exact: true }).inputValue(), server);
+    assert.equal(publishedAccounts, 0, 'a new account must not become visible before its session key');
+  } finally { finishSync.resolve(); }
+  await page.locator('#search').waitFor();
+  assert.equal(await gate.evaluate(g => g.sawUnlock()), false, 'the unlock screen never renders during first sign-in');
+}
+
 async function checkReloginAfterVerification(page, locale) {
   const credentials = { server: 'https://relogin.example.test', email: 'existing@example.test', password: 'fixture master password' };
   const wrapped = await page.evaluate(async ({ server, email, password }) => {
@@ -221,6 +318,7 @@ async function checkReloginAfterVerification(page, locale) {
   await other.locator('#search').waitFor();
   await page.reload();
   await page.locator('.nav-settings').click();
+  await page.getByRole('button', { name: locale.vaultOptions, exact: true }).click();
   await page.getByRole('button', { name: locale.manage, exact: true }).click();
   await page.getByRole('button', { name: locale.addVault, exact: true }).click();
   const serverField = page.getByLabel(locale.server, { exact: true });
@@ -246,6 +344,54 @@ async function checkReloginAfterVerification(page, locale) {
   await other.close();
 }
 
+async function checkLogout(page, locale) {
+  const ids = ['logout-one', 'logout-two'];
+  await page.evaluate(async ids => {
+    const key = btoa(String.fromCharCode(...new Uint8Array(64)));
+    await chrome.storage.session.clear();
+    await chrome.storage.local.set({ accounts: ids.map(id => ({ id, server: 'https://logout.example.test',
+      email: `${id}@example.test`, label: id, lastSync: Date.now(), tokens: { access: 'fixture' }, persistKey: key,
+      rememberedTwoFactorToken: 'fixture-trust' })),
+    'logout-one:c:stale': 'orphan fixture', 'logout-one:generatorHistory': 'fixture', 'logout-two:c:kept': 'fixture',
+    used: { 'logout-one:item': 1, 'logout-two:item': 2 } });
+    await chrome.storage.session.set(Object.fromEntries(ids.flatMap(id => [[`${id}:key`, key], [`${id}:summary8`, '[]'],
+      [`${id}:sendConfig`, { fixture: true }]])));
+  }, ids);
+  const other = await page.context().newPage();
+  try {
+    await other.goto(page.url());
+    await other.locator('#search').waitFor();
+    await page.reload();
+    await page.locator('.nav-settings').click();
+    await page.locator('#account-security').click();
+    await page.locator('#logout-settings').click();
+    await checkWidth(page);
+    const target = page.locator('#logout-account');
+    assert.equal(await target.inputValue(), '', 'merged vaults require an explicit logout target');
+    await target.selectOption(ids[0]);
+    await page.getByRole('button', { name: locale.back, exact: true }).click();
+    assert.equal(await page.evaluate(async () => (await chrome.storage.local.get('accounts')).accounts.length), 2);
+    await page.locator('#logout-settings').click();
+    await target.selectOption(ids[0]);
+    await page.locator('.logout-form .primary').click();
+    await page.locator('#search').waitFor();
+    assert.deepEqual(await page.evaluate(async id => {
+      const local = await chrome.storage.local.get(null), session = await chrome.storage.session.get(null);
+      return { ids: local.accounts.map(a => a.id), oldSlots: [...Object.keys(local), ...Object.keys(session), ...Object.keys(local.used)]
+        .filter(slot => slot.startsWith(`${id}:`)), keptCipher: local['logout-two:c:kept'], keptKey: !!session['logout-two:key'] };
+    }, ids[0]), { ids: [ids[1]], oldSlots: [], keptCipher: 'fixture', keptKey: true });
+
+    await other.getByRole('button', { name: 'lock', exact: true }).click();
+    const logout = page.getByRole('button', { name: 'Log out', exact: true });
+    await logout.click();
+    await page.getByText('logout-two@example.test · https://logout.example.test', { exact: true }).waitFor();
+    await page.locator('.logout-form .primary').click();
+    await page.getByLabel(locale.server, { exact: true }).waitFor();
+    await other.getByLabel(locale.server, { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(async () => (await chrome.storage.local.get('accounts')).accounts), []);
+  } finally { await other.close(); }
+}
+
 for (const locale of cases) {
   const context = await chromium.launchPersistentContext('', {
     channel: 'chromium', headless: true, locale: locale.browser, viewport: { width: 380, height: 580 },
@@ -267,7 +413,11 @@ for (const locale of cases) {
     assert.ok(manifest.description.startsWith(locale.description));
     assert.equal(manifest.commands.autofill.description, locale.command);
     await checkVerification(page, locale);
-    if (locale.browser === 'en-US') await checkReloginAfterVerification(page, locale);
+    if (locale.browser === 'en-US') {
+      await checkFirstLoginAfterVerification(page, locale);
+      await checkReloginAfterVerification(page, locale);
+      await checkLogout(page, locale);
+    }
 
     await page.evaluate(async () => {
       const accounts = ['one', 'two'].map(id => ({

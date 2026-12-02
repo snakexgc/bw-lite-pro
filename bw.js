@@ -1,6 +1,6 @@
 // Bitwarden protocol: key derivation, EncString crypto, API calls, TOTP. No chrome.* here so it runs in Node tests too.
 import { PUBLIC_SUFFIX_LIST } from './vendor/public_suffix_list.js';
-import { cipherBlob, decryptCoseValue, encryptCoseValue, isVaultKey, openLoginBlob, sealLoginBlob, vaultKeyId, verifySecurityState } from './cipher-blob.js';
+import { cipherBlob, decryptCoseValue, encryptCoseValue, isVaultKey, openCipherBlob, sealCipherBlob, vaultKeyId, verifySecurityState } from './cipher-blob.js';
 const subtle = crypto.subtle, te = new TextEncoder(), td = new TextDecoder();
 const protocolVersion = '2026.11.0';
 const tokenRefreshWindow = 5 * 60e3;
@@ -130,7 +130,7 @@ export async function decrypt(s, key) {
   if (!(await subtle.verify('HMAC', hmacKey, mac, concat(iv, ct)))) throw protocolError('macMismatch', 'MAC mismatch');
   return new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv }, aes, ct));
 }
-async function decStr(s, key) {
+export async function decStr(s, key) {
   if (!s) return '';
   const bytes = await decrypt(s, key);
   try { return td.decode(bytes); }
@@ -151,7 +151,7 @@ export async function encrypt(data, key) {
   return `2.${b64(iv)}|${b64(ct)}|${b64(mac)}`;
 }
 
-const wrapVaultKey = async (value, key) => key.length === 64 ? encrypt(value, key) : '7.' + b64(await encryptCoseValue(value, key, true));
+export const wrapVaultKey = async (value, key) => key.length === 64 ? encrypt(value, key) : '7.' + b64(await encryptCoseValue(value, key, true));
 
 export function vaultKeyBytes(encoded) {
   if (typeof encoded !== 'string') return null;
@@ -600,7 +600,7 @@ async function verifiedLoginUris(c, key, profile) {
 
 async function readLogin(c, key, purpose, profile, stamp) {
   const sealed = cipherBlob(c);
-  const blob = sealed && await openLoginBlob(sealed, key, decrypt, unb64);
+  const blob = sealed && await openCipherBlob(sealed, key, decrypt, unb64, 'login');
   const source = blob || c, l = blob?.typeData ?? c.login ?? {};
   const decode = blob ? value => value == null ? '' : String(value) : encrypted => decStr(encrypted, key);
   const base = { id: c.id, rev: c.revisionDate, reprompt: c.reprompt === 1 || undefined,
@@ -718,7 +718,7 @@ export async function saveCipher(s, userKey, item, v, authorize, confirm) {
   if (org && c.organizationId && c.organizationId !== org) throw protocolError('invalidLoginLocation', 'The selected owner is unavailable');
   let key = item?.key || userKey, generated, ownerKey;
   try {
-    const blob = sealed && await openLoginBlob(sealed, key, decrypt, unb64);
+    const blob = sealed && await openCipherBlob(sealed, key, decrypt, unb64, 'login');
     const organizationId = org || c.organizationId;
     if (changeOwner && c.attachments?.some(a => !a.key)) throw protocolError('legacyAttachmentShare', 'This attachment must be migrated before sharing');
     if (organizationId) ownerKey = await loginOrganizationKey(v.profile, userKey, organizationId);
@@ -743,7 +743,7 @@ export async function saveCipher(s, userKey, item, v, authorize, confirm) {
     delete c.data; // Cloud can echo a serialized legacy mirror in the response.
     if (useBlob) {
       const content = blob || await loginFieldsToBlob(c, key, item, v);
-      c.data = await sealLoginBlob(content, key, wrapVaultKey, b64);
+      c.data = await sealCipherBlob(content, key, wrapVaultKey, b64);
       for (const field of ['name', 'notes', 'login', 'fields', 'passwordHistory']) delete c[field];
     } else if (blob) await writeLegacyBlobFields(c, blob, key);
     return await submitLoginCipher(s, item, v, c, authorize, changeOwner, confirm);

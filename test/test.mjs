@@ -1524,6 +1524,7 @@ const findById = (node, id) => node?.id === id ? node : (node?.children || []).r
   for (let n = 0; n < 100 && !findById(popup.app, 'search'); n++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(textOf(popup.app).includes('Offline entry'), 'an existing remote HTTP vault still opens its encrypted offline data');
   await findButton(popup.app, 'Settings').onclick();
+  await findButton(popup.app, 'Vault options').onclick();
   await findButton(popup.app, 'Manage vaults').onclick();
   const remove = findButton(popup.app, 'Remove');
   await remove.onclick();
@@ -1942,6 +1943,7 @@ await import('./test-pending-saves.mjs');
 await import('./test-generator.mjs');
 await import('./test-send.mjs');
 await (await import('./test-vault-summary.mjs')).vaultSummaryChecks();
+const { vaultTransferIntegrationChecks } = await import('./test-vault-transfer.mjs');
 if (!process.argv.includes('--integration')) process.exit(0);
 
 // Registration is not part of the extension; done here with the same primitives.
@@ -2064,7 +2066,8 @@ console.log('token refresh ok');
 // Argon2id account
 const email2 = `argon-${run}@example.com`;
 const reg2 = await register(email2, { kdf: 1, kdfIterations: 3, kdfMemory: 64, kdfParallelism: 4 });
-assert.deepEqual((await bw.login(SERVER, email2, PASSWORD, deviceId)).userKey, reg2.userKey);
+const argonLogin = await bw.login(SERVER, email2, PASSWORD, deviceId);
+assert.deepEqual(argonLogin.userKey, reg2.userKey);
 console.log('argon2id login ok');
 if (process.argv.includes('--browser')) {
   // Official clients also store Steam authenticator URIs. A client that cannot
@@ -2079,3 +2082,4 @@ if (process.argv.includes('--browser')) {
   await import('./test-generator-browser.mjs');
   await import('./test-forms-browser.mjs');
 }
+await vaultTransferIntegrationChecks({ server: SERVER, tokens: argonLogin.tokens }, argonLogin.userKey);

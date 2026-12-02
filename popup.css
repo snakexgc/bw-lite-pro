@@ -95,23 +95,51 @@ button.quiet { border: 0; padding: 2px 5px; background: none; color: var(--muted
 button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }
 .vault-section + .vault-section { margin-top: 16px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 5px; font-size: 12px; font-weight: 600; }
-.settings-heading { justify-content: space-between; min-height: 28px; margin-bottom: 12px; }
+.settings-heading { justify-content: space-between; align-items: center; min-height: 36px; margin-bottom: 12px; }
+.settings-heading .link { padding-inline: 6px; }
 .settings-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; text-transform: none; letter-spacing: normal; }
-.settings-section { padding: 8px 0; border-top: 1px solid var(--line); }
-.settings-section .section-heading { margin: 0 0 2px; }
+.settings-title:focus { outline: none; }
+.settings-menu { border-block-start: 1px solid var(--line); }
+main:not([data-main-tab]) > .settings-panel { margin-inline: 0; padding-inline: 0; }
 .settings-panel label.settings-check { display: flex; width: 100%; min-height: 36px; gap: 8px; color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
 .settings-check input { flex: none; }
 .settings-check input:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
 .settings-hint { margin: 0 0 2px 20px; color: var(--muted); font-size: 11px; }
-button.settings-link { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px 2px 4px 0; border: 0; text-align: start; white-space: normal; }
-button.settings-link::after { content: ''; flex: none; width: 6px; height: 6px; margin-inline-end: 2px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
-button.settings-link:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }
+button.settings-link { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 8px 10px; border: 0; border-block-end: 1px solid var(--line); text-align: start; white-space: normal; }
+button.settings-link:hover:not(:disabled) { background: color-mix(in srgb, var(--muted) 14%, var(--bg)); color: var(--fg); border-color: var(--line); }
+button.settings-link:focus-visible { outline-offset: -2px; }
+.settings-next { flex: none; width: 6px; height: 6px; margin-inline-end: 3px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
+.settings-panel #sync { margin-top: 12px; }
 .settings-theme { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 36px; }
 .settings-theme label { color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
 .settings-theme select { width: auto; min-width: 90px; }
 .settings-match { display: grid; gap: 4px; margin-top: 4px; }
 .settings-match label { color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
 .settings-match .settings-hint { margin: 0; }
+.settings-panel select { appearance: auto; }
+.settings-description { margin: 0; color: var(--muted); }
+.settings-menu + .settings-description { margin-top: 12px; }
+body:has(#unlock-form, .logout-form) { max-width: 100%; }
+.settings-panel:has(#logout-settings) .settings-menu { margin-top: 14px; }
+.logout-form { max-width: 100%; }
+.logout-form .logout-account { margin: 0; overflow-wrap: anywhere; }
+.logout-form .inline button { min-height: 36px; }
+.settings-panel:has(.vault-transfer-form) .settings-heading { margin-bottom: 8px; }
+.vault-transfer-form { gap: 8px; }
+.transfer-fields { display: grid; gap: 8px; padding: 0; border: 0; margin: 0; min-width: 0; }
+.transfer-input { display: grid; gap: 4px; min-width: 0; }
+.transfer-fields label { min-width: 0; color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
+.transfer-fields input[type=file] { min-width: 0; }
+.transfer-fields ::file-selector-button { background: var(--bg); color: var(--fg); border: 1px solid var(--line); font: inherit; }
+.transfer-paste summary { padding-block: 4px; cursor: pointer; }
+.transfer-paste summary:focus-visible { outline: 1px solid var(--fg); }
+.transfer-paste .transfer-input { margin-top: 4px; }
+.transfer-paste textarea { resize: vertical; }
+.transfer-review { margin: 0; padding-block: 10px; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+.transfer-actions { flex-wrap: wrap; }
+.transfer-actions button { min-height: 36px; }
+.transfer-result { margin: 0; }
+.transfer-result:empty { display: none; }
 .section-count, .section-empty, .fill-destination dt { color: var(--muted); font-size: 11px; font-weight: 400; }
 .section-empty { margin: 0; }
 .fill-destination { margin: 0 0 12px; }

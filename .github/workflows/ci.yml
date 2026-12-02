@@ -40,6 +40,8 @@ jobs:
         run: node test/test.mjs --integration --browser
       - name: Build
         run: ./pack.sh
+      - name: Check vault transfer in the packaged extension
+        run: node test/test-vault-transfer-browser.mjs dist/bw-lite-pro
       - name: Lint for Firefox
         run: npx --yes web-ext@10.8.0 lint --source-dir dist/firefox
       - uses: actions/upload-artifact@v7

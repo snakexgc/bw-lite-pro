@@ -43,6 +43,8 @@ When editing translations, check controls in the 380 px popup. Keep labels close
 
 Run `./pack.sh` in a POSIX shell with Node.js and `zip` available. It rebuilds the release packages in `dist/` using the version from `manifest.json`.
 
+On Windows, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\pack-chrome.ps1` to build the local Chromium ZIP and unpack it under `dist/`. Both scripts take their package contents from `package-files.txt`.
+
 | Output in `dist/` | Use |
 | --- | --- |
 | `bw-lite-pro-<version>.zip` | Unpack the enclosed folder and load it in Chromium. Its manifest keeps the key for a stable extension ID. |

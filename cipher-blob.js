@@ -18,12 +18,12 @@ function invalidBlob() {
   return Object.assign(new Error('The encrypted login could not be opened'), { messageId: 'invalidLoginBlob', messageArgs: [] });
 }
 
-export function cipherBlob(raw) {
+export function cipherBlob(raw, legacyType = 'login') {
   if (typeof raw?.data !== 'string' || !raw.data) return null;
   try {
     const value = JSON.parse(raw.data);
     if (value && Object.hasOwn(value, 'format_version')) return value;
-    if (raw.login) return null; // Some older servers echo their serialized legacy data.
+    if (raw[legacyType]) return null; // Some older servers echo their serialized legacy data.
   } catch { /* Fall through so a damaged blob can't open as a blank login. */ }
   throw invalidBlob();
 }
@@ -227,13 +227,13 @@ export async function encryptCoseValue(value, key, wrap = false) {
   }
 }
 
-function content(blob) {
-  if (blob?.version !== '1' || typeof blob.content?.name !== 'string' || blob.content.typeData?.type !== 'login')
+function content(blob, type) {
+  if (blob?.version !== '1' || typeof blob.content?.name !== 'string' || blob.content.typeData?.type !== type)
     throw invalidBlob();
   return blob.content;
 }
 
-export async function openLoginBlob(sealed, key, decrypt, unb64) {
+export async function openCipherBlob(sealed, key, decrypt, unb64, type) {
   if (sealed.format_version !== 1) {
     throw Object.assign(new Error('Unsupported encrypted login format'), { messageId: 'unsupportedLoginFormat', messageArgs: [] });
   }
@@ -245,7 +245,7 @@ export async function openLoginBlob(sealed, key, decrypt, unb64) {
     if (headers.get(1) !== cek.algorithm || headers.get(3) !== paddedCbor || !keyIdMatches(headers.get(4), cek.id) ||
         headers.get(objectNamespace) !== 2 || headers.get(contentNamespace) !== 1) throw invalidBlob();
     plaintext = await aead('decrypt', cek.algorithm, cek.bytes, nonce, aad, ciphertext);
-    return content(decode(unpad(plaintext), decodeOptions));
+    return content(decode(unpad(plaintext), decodeOptions), type);
   } catch { throw invalidBlob(); }
   finally {
     encodedKey?.fill(0);
@@ -254,11 +254,11 @@ export async function openLoginBlob(sealed, key, decrypt, unb64) {
   }
 }
 
-export async function sealLoginBlob(login, key, encrypt, b64) {
+export async function sealCipherBlob(content, key, encrypt, b64) {
   const id = random(16), nonce = random(12), cek = random(32);
   const headers = encode(new Map([[1, aesGcm], [3, paddedCbor], [4, id], [objectNamespace, 2], [contentNamespace, 1]]));
   const aad = encode(['Encrypt0', headers, new Uint8Array()]);
-  const bytes = encode({ version: '1', content: login });
+  const bytes = encode({ version: '1', content });
   const plaintext = pad(bytes, 64);
   const encodedKey = encodeCoseKey(id, cek), paddedKey = pad(encodedKey, 65);
   try {

@@ -1,5 +1,5 @@
 import * as bw from './bw.js';
-import { cacheSavedCipher, cipherPlacement, clearLegacyLists, legacyIndexes, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultList, writeVaultSummary } from './vault-cache.js';
+import { cacheSavedCipher, cipherPlacement, clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultList, writeVaultSummary } from './vault-cache.js';
 import { fillTab, findFillSites, loginsBySite, prepareManualFill, fillManualSelection } from './autofill.js';
 import { withStateLock, mutateAccounts, readAccountsWithoutLegacyTrust, vaultApiSession } from './coord.js';
 import { removePendingSave } from './pending-saves.js';
@@ -27,6 +27,7 @@ let generatorState;
 let editingItem;
 let sendAccountId;
 const replacingSessionKeys = new Map();
+const signingOut = new Set();
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -214,27 +215,36 @@ async function migrate() {
 }
 
 // "Never lock" (like Bitwarden's Never timeout) also keeps the key in local storage so it survives a browser restart.
-async function setKey(a, key, fields, expectedWrapper = a.protectedKey) {
-  await withStateLock(async () => {
+async function setKey(a, key, fields, expectedWrapper = a.protectedKey, matchesNewVault) {
+  return withStateLock(async () => {
     const latest = normalizedAccounts((await local.get('accounts')).accounts);
-    if (!latest.some(x => x.id === a.id && x.server === a.server && x.email === a.email && x.protectedKey === expectedWrapper)) {
-      bw.clearKey(key);
+    const existing = latest.find(x => x.id === a.id && x.server === a.server && x.email === a.email && x.protectedKey === expectedWrapper);
+    if (matchesNewVault && latest.some(row => row.id === a.id || matchesNewVault(row))) throw new Error(t('loginChanged'));
+    if (!matchesNewVault && !existing) {
       throw new Error(t('vaultLockedForFill'));
     }
     adoptAccounts(latest);
-    const current = acct(a.id);
     const k = bw.b64(key);
-    const upgraded = fields?.requireUriChecksums === true && !current.requireUriChecksums;
+    const upgraded = !!existing && fields?.requireUriChecksums === true && !existing.requireUriChecksums;
     const { neverLock } = await local.get('neverLock');
-    const next = latest.map((x) => {
-      if (x.id !== a.id) return x;
-      const copy = { ...x, ...fields };
-      if (copy.protectedKey !== x.protectedKey) delete copy.generatorPolicies;
-      if (neverLock) copy.persistKey = k;
-      else delete copy.persistKey;
-      return copy;
-    });
+    const row = { ...(existing || a), ...fields };
+    if (existing && row.protectedKey !== existing.protectedKey) delete row.generatorPolicies;
+    if (neverLock) row.persistKey = k;
+    else delete row.persistKey;
+    const next = matchesNewVault ? [...latest, row] : latest.map(x => x.id === a.id ? row : x);
     const keySlot = `${a.id}:key`;
+    if (matchesNewVault) {
+      // Startup and background readers must never see a first sign-in as a locked account.
+      await session.set({ [keySlot]: k });
+      try { await local.set({ accounts: next }); }
+      catch (error) {
+        await session.remove(keySlot).catch(() => {});
+        throw error;
+      }
+      keys[a.id] = key;
+      adoptAccounts(next);
+      return acct(a.id);
+    }
     const oldKey = (await session.get(keySlot))[keySlot];
     if (oldKey !== k || upgraded) {
       // Other windows must revoke the old session. This window is installing its replacement.
@@ -258,6 +268,10 @@ async function setKey(a, key, fields, expectedWrapper = a.protectedKey) {
     adoptAccounts(next);
     await session.set({ [keySlot]: k });
     keys[a.id] = key;
+    return acct(a.id);
+  }).catch(error => {
+    if (keys[a.id] !== key) bw.clearKey(key);
+    throw error;
   });
 }
 
@@ -484,7 +498,7 @@ function loginView() {
     });
   }
 
-  const form = h('form', {
+  const form = h('form', { id: 'login-form',
     onsubmit: (e) => {
       e.preventDefault();
       const signingIn = viewVersion;
@@ -526,30 +540,35 @@ function loginView() {
           return;
         }
         pw.value = '';
-        resetVerification();
+        code.value = '';
+        btn.textContent = t('openingVault');
         const fields = { kdf: r.kdf, protectedKey: r.protectedKey, tokens: r.tokens };
         if (r.requireUriChecksums) fields.requireUriChecksums = true;
         if (verification?.remember) fields.rememberedTwoFactorToken = r.twoFactorToken || null;
-        const a = old || { id: newId(), server: srv, email: mail, label: label.value.trim() || mail, ...fields };
-        if (!old) await updateAccounts(list => {
-          if (list.some(sameVault)) throw new Error(t('loginChanged'));
-          return [...list, a];
-        });
-        await setKey(a, r.userKey, fields, old ? expectedWrapper : a.protectedKey);
-        if (!verification?.remember && trusted && r.twoFactorToken && r.twoFactorToken !== trusted) {
-          await updateAccounts(list => list.map(x => x.id === a.id && x.rememberedTwoFactorToken === trusted
-            ? { ...x, rememberedTwoFactorToken: r.twoFactorToken } : x));
+        const draft = old || { id: newId(), server: srv, email: mail, label: label.value.trim() || mail };
+        try {
+          const a = await setKey(draft, r.userKey, fields, expectedWrapper, old ? undefined : sameVault);
+          if (!verification?.remember && trusted && r.twoFactorToken && r.twoFactorToken !== trusted) {
+            await updateAccounts(list => list.map(x => x.id === a.id && x.rememberedTwoFactorToken === trusted
+              ? { ...x, rememberedTwoFactorToken: r.twoFactorToken } : x));
+          }
+          let syncError;
+          try { await syncAccount(a, { skipTokenRefresh: true }); }
+          catch (error) {
+            syncError = errorText(error);
+            await accountTask(a, () => loadAccount(a)).catch(() => {});
+          }
+          if (viewVersion !== signingIn) return;
+          if (!keys[a.id]) return showAccountState();
+          merge();
+          await openUnlockedView();
+          if (syncError) status(syncError);
+        } finally {
+          if (viewVersion === signingIn) {
+            btn.textContent = t('logIn');
+            resetVerification();
+          }
         }
-        let syncError;
-        try { await syncAccount(a, { skipTokenRefresh: true }); }
-        catch (error) {
-          syncError = errorText(error);
-          await accountTask(a, () => loadAccount(a)).catch(() => {});
-        }
-        if (viewVersion !== signingIn) return;
-        merge();
-        await openUnlockedView();
-        if (syncError) status(syncError);
       });
     },
   },
@@ -565,7 +584,7 @@ function unlockView() {
   const pw = h('input', { type: 'password', required: true });
   const btn = h('button', { className: 'primary' }, t('unlock'));
   const err = h('p', { className: 'err' });
-  const form = h('form', {
+  const form = h('form', { id: 'unlock-form',
     onsubmit: (e) => {
       e.preventDefault();
       run(btn, err, async () => {
@@ -584,7 +603,9 @@ function unlockView() {
   },
     field(todo.length > 1 ? t('masterPasswordAll') : t('masterPassword'), pw),
     h('p', { className: 'muted' }, t('lockedVaults', new Intl.ListFormat(document.documentElement.lang).format(todo.map(a => a.label)))),
-    h('div', { className: 'inline' }, btn, unlocked().length && h('button', { type: 'button', onclick: vaultView }, t('skip'))), err);
+    h('div', { className: 'inline' }, btn,
+      h('button', { type: 'button', onclick: () => logoutView(locked(), unlockView) }, t('logOut')),
+      unlocked().length && h('button', { type: 'button', onclick: vaultView }, t('skip'))), err);
   showView(title(brand()), form, h('button', { className: 'link', onclick: mode ? accountsView : () => settingsView() }, t(mode ? 'vaults' : 'navSettings')));
   pw.focus();
 }
@@ -597,7 +618,10 @@ function vaultAccountRow(a, showServer, err) {
   const remove = h('button', {
     type: 'button', className: 'quiet', title: t('removeVaultHint'),
     onclick: () => {
-      if (remove.textContent === t('confirmAction')) return run(remove, err, () => removeAccount(a));
+      if (remove.textContent === t('confirmAction')) return run(remove, err, () => removeAccount(a, () => {
+        if (accounts.length) accountsView();
+        else showAccountState();
+      }));
       remove.textContent = t('confirmAction');
     },
   }, t('remove'));
@@ -633,21 +657,21 @@ function accountsView() {
     h('div', { className: 'list' }, cards),
     h('div', { className: 'inline' },
       h('button', { className: 'primary', onclick: loginView }, t('addVault')),
-      mode ? h('button', { onclick: () => (unlocked().length ? vaultView() : unlockView()) }, t('done'))
-        : unlocked().length && vaultSyncButton(err)), err,
+      mode && h('button', { onclick: () => (unlocked().length ? vaultView() : unlockView()) }, t('done'))), err,
   ];
   if (mode) showView(title(t('vaults')), ...content);
-  else showSettingsPage(t('manageVaults'), () => settingsView(true), ...content);
+  else showSettingsPage(t('manageVaults'), () => vaultSettingsView('manage-vaults'), ...content);
 }
 
 function showSettingsPage(title, back, ...nodes) {
   const heading = h('h1', { className: 'settings-title', tabIndex: -1 }, title);
   const header = h('header', { className: 'settings-heading' }, heading,
     back && h('button', { type: 'button', className: 'link', onclick: back }, t('genBack')));
-  if (unlocked().length) {
-    showMainTab(back ? 'manage-vaults' : 'settings', [], h('div', { className: 'main-scroll settings-panel' }, header, ...nodes));
+  const panel = h('div', { className: 'main-scroll settings-panel' }, header, ...nodes);
+  if (!mode && unlocked().length) {
+    showMainTab(back ? 'settings-page' : 'settings', [], panel);
   } else {
-    showView(h('div', { className: 'settings-panel' }, header, ...nodes));
+    showView(panel);
   }
   heading.focus();
 }
@@ -719,47 +743,142 @@ function setNeverLock(enabled) {
   });
 }
 
-function settingsView(focusManage = false) {
+function settingsLink(id, label, open, { disabled } = {}) {
+  return h('button', { id, className: 'settings-link', type: 'button', disabled, onclick: open }, label,
+    h('span', { className: 'settings-next', ariaHidden: 'true' }));
+}
+
+function settingsMenu(label, ...links) {
+  return h('nav', { className: 'settings-menu', ariaLabel: label }, links);
+}
+
+function settingsView(focusId) {
+  const links = settingsMenu(t('navSettings'),
+    settingsLink('account-security', t('settingsSecurity'), securitySettingsView),
+    settingsLink('autofill-settings', t('settingsAutofill'), autofillSettingsView),
+    settingsLink('vault-settings', t('settingsVaultOptions'), vaultSettingsView),
+    settingsLink('appearance-settings', t('settingsAppearance'), appearanceSettingsView));
+  showSettingsPage(t('navSettings'), unlocked().length ? null : unlockView, links);
+  if (typeof focusId === 'string') document.getElementById(focusId)?.focus();
+}
+
+function securitySettingsView() {
   const err = h('p', { className: 'err', role: 'alert' });
-  const section = (label, ...controls) => h('section', { className: 'settings-section' },
-    h('h2', { className: 'section-heading' }, label), ...controls);
-  const manage = h('button', { className: 'settings-link', type: 'button', onclick: accountsView }, t('manageVaults'));
+  showSettingsPage(t('settingsSecurity'), () => settingsView('account-security'),
+    ...settingToggle('neverLock', t('neverLock'), err, setNeverLock, t('neverLockHint')), err,
+    settingsMenu(t('settingsSecurity'), settingsLink('logout-settings', t('logOut'), () => logoutView(accounts, () => {
+      securitySettingsView();
+      document.getElementById('logout-settings')?.focus();
+    }))));
+}
+
+function autofillSettingsView() {
+  const err = h('p', { className: 'err', role: 'alert' });
+  showSettingsPage(t('settingsAutofill'), () => settingsView('autofill-settings'),
+    ...settingToggle('autoFill', t('autoFillHttps'), err, autoFill => local.set({ autoFill })), autoFillMatchSetting(err), err);
+}
+
+function appearanceSettingsView() {
   const theme = h('select', { id: 'setting-theme', onchange: () => setTheme(theme.value) },
     h('option', { value: 'dark' }, t('themeDark')), h('option', { value: 'light' }, t('themeLight')));
   theme.value = currentTheme();
-  showSettingsPage(t('navSettings'), !unlocked().length && unlockView,
-    section(t('settingsSecurity'), ...settingToggle('neverLock', t('neverLock'), err, setNeverLock, t('neverLockHint'))),
-    section(t('vaults'), manage),
-    section(t('settingsAutofill'), ...settingToggle('autoFill', t('autoFillHttps'), err, autoFill => local.set({ autoFill })), autoFillMatchSetting(err)),
-    section(t('settingsAppearance'), h('div', { className: 'settings-theme' },
-      h('label', { htmlFor: theme.id }, t('settingsTheme')), theme)), err);
-  if (focusManage) manage.focus();
+  showSettingsPage(t('settingsAppearance'), () => settingsView('appearance-settings'),
+    h('div', { className: 'settings-theme' }, h('label', { htmlFor: theme.id }, t('settingsTheme')), theme));
 }
 
-async function removeAccount(a) {
+function vaultSettingsView(focusId) {
+  const available = unlocked().length > 0;
+  const err = h('p', { className: 'err', role: 'alert' });
+  const menu = settingsMenu(t('settingsVaultOptions'),
+    settingsLink('manage-vaults', t('manageVaults'), accountsView),
+    settingsLink('import-vault', t('transferImport'), () => vaultTransferView('import'), { disabled: !available }),
+    settingsLink('export-vault', t('transferExport'), () => vaultTransferView('export'), { disabled: !available }));
+  const sync = available && vaultSyncButton(err);
+  showSettingsPage(t('settingsVaultOptions'), () => settingsView('vault-settings'), menu, sync,
+    !available && h('p', { className: 'settings-description' }, t('transferUnlockFirst')), err);
+  if (typeof focusId === 'string') document.getElementById(focusId)?.focus();
+}
+
+async function vaultTransferView(action) {
+  if (!unlocked().length) return;
+  const body = h('div', {}, h('p', { className: 'settings-description', role: 'status' }, t('transferLoading')));
+  showSettingsPage(t(action === 'import' ? 'transferImport' : 'transferExport'), () => vaultSettingsView(`${action}-vault`), body);
+  const before = viewVersion;
+  try {
+    const { vaultTransferForm } = await import('./vault-transfer-view.js');
+    if (viewVersion !== before || !unlocked().length) return;
+    body.replaceChildren(vaultTransferForm(action, {
+      h, available: unlocked(),
+      accountContext: (id, current) => {
+        const account = acct(id), key = keys[id];
+        if (!account || !key) throw new Error(t('transferUnlockFirst'));
+        const { server, protectedKey } = account;
+        const authorize = async () => current() && account.server === server && account.protectedKey === protectedKey &&
+          await keyIsCurrent(id, key) && current();
+        return { account, key, authorize, session: sess(account), sync: async () => { await syncAccount(account); merge(); } };
+      },
+    }));
+  } catch {
+    if (viewVersion === before) body.replaceChildren(h('p', { className: 'err', role: 'alert' }, t('transferLoadFailed')));
+  }
+}
+
+function logoutView(candidates, back) {
+  if (!candidates.length) return showAccountState();
+  const identity = a => [a.email, a.server].join(' · ');
+  const select = candidates.length > 1 && h('select', { id: 'logout-account', required: true },
+    h('option', { value: '', disabled: true }, t('transferSelectAccount')),
+    candidates.map(a => h('option', { value: a.id }, identity(a))));
+  if (select) select.value = '';
+  const submit = h('button', { className: 'primary', type: 'submit' }, t('logOut'));
+  const err = h('p', { className: 'err', role: 'alert' });
+  const form = h('form', { className: 'logout-form', onsubmit: e => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    return run(submit, err, async () => {
+      const account = acct(select ? select.value : candidates[0].id);
+      if (!account) return showAccountState();
+      if (select) select.disabled = true;
+      try { await removeAccount(account); }
+      finally { if (select) select.disabled = false; }
+    });
+  } }, select ? h('div', { className: 'transfer-input' }, h('label', { htmlFor: select.id }, t('transferSelectAccount')), select)
+    : h('p', { className: 'logout-account' }, identity(candidates[0])),
+  h('p', { className: 'settings-description' }, t('logOutHint')),
+  h('div', { className: 'inline' }, submit), err);
+  showSettingsPage(t('logOut'), back, form);
+}
+
+function showAccountState() {
+  if (pk) return answer(CANCEL);
+  if (!accounts.length) return loginView();
+  return unlocked().length ? vaultView() : unlockView();
+}
+
+async function removeAccount(a, done = showAccountState) {
   const p = `${a.id}:`;
-  await withStateLock(async () => {
-    // Publish the removal before deleting session data so another popup cannot
-    // reopen this account from its persisted key during the cleanup window.
-    const latest = normalizedAccounts((await local.get('accounts')).accounts);
-    if (!latest.some((x) => x.id === a.id)) return;
-    const next = latest.filter((x) => x.id !== a.id);
-    await local.set({ accounts: next });
-    adoptAccounts(next);
-    dropAccountKey(a.id);
-    const stored = await local.get(`${p}ids`);
-    const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
-    try {
-      await local.remove([...legacyIndexes(a.id), `${p}index8`, `${p}generation`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}loginOptions`, `${p}generatorHistory`, `${p}sends`, ...ids.map((id) => `${p}c:${id}`)]);
-    } finally {
-      await session.remove([`${p}key`, `${p}summary8`, `${p}summary`, `${p}list`, `${p}sendConfig`]);
-    }
-    const { used = {} } = await local.get('used');
-    await local.set({ used: Object.fromEntries(Object.entries(used || {}).filter(([k]) => !k.startsWith(`${a.id}:`))) });
-  });
+  const before = viewVersion;
+  const accountSlots = async storage => (storage.getKeys ? await storage.getKeys() : Object.keys(await storage.get(null)))
+    .filter(slot => slot.startsWith(p));
+  signingOut.add(a.id);
+  try {
+    await withStateLock(async () => {
+      const [{ accounts: current, used = {} }, localSlots, sessionSlots] = await Promise.all([
+        local.get(['accounts', 'used']), accountSlots(local), accountSlots(session),
+      ]);
+      const latest = normalizedAccounts(current);
+      const next = latest.filter(row => row.id !== a.id);
+      // Revoke the account first so no other context can reopen its persisted key or refresh its tokens.
+      if (latest.length !== next.length) await local.set({ accounts: next,
+        used: Object.fromEntries(Object.entries(used || {}).filter(([slot]) => !slot.startsWith(p))) });
+      adoptAccounts(next);
+      dropAccountKey(a.id);
+      generatorState = undefined;
+      await Promise.all([local.remove(localSlots), session.remove(sessionSlots)]);
+    });
+  } finally { signingOut.delete(a.id); }
   merge();
-  if (accounts.length) accountsView();
-  else loginView();
+  if (viewVersion === before) await done();
 }
 
 async function lockAll() {
@@ -777,7 +896,7 @@ async function lockAll() {
     adoptAccounts(next);
     await session.clear();
   });
-  unlockView();
+  showAccountState();
 }
 
 async function latestList(a, restoreSession = false) {
@@ -993,7 +1112,7 @@ function showView(...nodes) {
 }
 
 function showMainTab(active, actions, ...nodes) {
-  const selected = active === 'manage-vaults' ? 'settings' : active;
+  const selected = active === 'settings-page' ? 'settings' : active;
   const bar = h('div', { className: 'bar' }, brand(), h('nav', {}, ...actions,
     h('button', { type: 'button', className: 'quiet', title: t('lockAllVaults'), onclick: lockAll }, t('lockButton'))));
   const button = (id, label, open) => h('button', {
@@ -1548,7 +1667,26 @@ async function openPendingSave(key) {
 }
 
 // A lock/removal in another popup revokes this window's in-memory keys and any hand-off UI.
+function accountAccessChanged(ids) {
+  sv = null;
+  ++reviewRead;
+  generatorState = undefined;
+  for (const id of ids) dropAccountKey(id);
+  merge();
+  if (st && !document.getElementById('login-form')) showAccountState();
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.accounts && st) {
+    const next = normalizedAccounts(changes.accounts.newValue);
+    const retained = new Set(next.map(a => a.id));
+    const removed = normalizedAccounts(changes.accounts.oldValue)
+      .filter(a => !retained.has(a.id) && !signingOut.has(a.id) && (acct(a.id) || keys[a.id]));
+    if (removed.length) {
+      adoptAccounts(next);
+      return accountAccessChanged(removed.map(a => a.id));
+    }
+  }
   if (area === 'local' && st) {
     for (const key of ['autoFill', 'neverLock']) {
       if (!changes[key]) continue;
@@ -1611,7 +1749,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
       continue;
     }
     const id = slot.slice(0, -4);
-    if (newValue === undefined || (keys[id] && newValue !== bw.b64(keys[id]))) removed.push(id);
+    if (keys[id] && newValue !== bw.b64(keys[id])) removed.push(id);
   }
   if (!removed.length) {
     const change = sv && changes[`save:${sv.key}`];
@@ -1624,13 +1762,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (has('saveQueue') || Object.keys(changes).some(k => k.startsWith('save:'))) return refreshPendingBar();
     return;
   }
-  sv = null;
-  ++reviewRead;
-  generatorState = undefined;
-  for (const id of removed) dropAccountKey(id);
-  merge();
-  if (pk) answer(CANCEL);
-  else if (st && accounts.length) unlocked().length ? vaultView() : unlockView();
+  accountAccessChanged(removed);
 });
 
 // Sends the page its answer, once, and closes the window.

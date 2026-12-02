@@ -229,7 +229,7 @@
     "message": "Settings"
   },
   "settingsSecurity": {
-    "message": "Vault security"
+    "message": "Account security"
   },
   "settingsAutofill": {
     "message": "Autofill"
@@ -459,6 +459,15 @@
   },
   "removeVaultHint": {
     "message": "Log out and remove this vault from bw lite+"
+  },
+  "logOut": {
+    "message": "Log out"
+  },
+  "logOutHint": {
+    "message": "This clears the account's session and cached vault from this browser. You can sign in again to access your vault."
+  },
+  "openingVault": {
+    "message": "Opening vault…"
   },
   "locked": {
     "message": "locked"
@@ -1181,5 +1190,188 @@
   },
   "legacyAttachmentShare": {
     "message": "Migrate the legacy attachments before transferring this item to an organization."
+  },
+  "settingsVaultOptions": {
+    "message": "Vault options"
+  },
+  "transferImport": {
+    "message": "Import vault"
+  },
+  "transferExport": {
+    "message": "Export vault"
+  },
+  "transferLoading": {
+    "message": "Loading…"
+  },
+  "transferLoadFailed": {
+    "message": "The vault transfer form could not load. Reload the extension from a complete package and try again."
+  },
+  "transferPaste": {
+    "message": "Paste file contents instead"
+  },
+  "transferFileContents": {
+    "message": "File contents"
+  },
+  "transferPastedContents": {
+    "message": "Pasted contents"
+  },
+  "transferChooseSource": {
+    "message": "Choose an import file or paste its contents."
+  },
+  "transferUnlockFirst": {
+    "message": "Unlock a vault to import or export."
+  },
+  "transferSelectAccount": {
+    "message": "Choose an account"
+  },
+  "transferDestination": {
+    "message": "Import into personal vault"
+  },
+  "transferSource": {
+    "message": "Export from personal vault"
+  },
+  "transferFormat": {
+    "message": "File format"
+  },
+  "transferPasswordJson": {
+    "message": "Encrypted JSON (password protected)"
+  },
+  "transferAccountJson": {
+    "message": "Encrypted JSON (account restricted)"
+  },
+  "transferPlainJson": {
+    "message": "JSON (unencrypted)"
+  },
+  "transferBitwardenJson": {
+    "message": "Bitwarden JSON (plain or encrypted)"
+  },
+  "transferBitwardenCsv": {
+    "message": "Bitwarden CSV"
+  },
+  "transferFilePassword": {
+    "message": "File password"
+  },
+  "transferConfirmPassword": {
+    "message": "Confirm file password"
+  },
+  "transferPasswordMismatch": {
+    "message": "The file passwords do not match."
+  },
+  "transferPasswordHint": {
+    "message": "Restore into any account with this password."
+  },
+  "transferAccountHint": {
+    "message": "Restore requires this account and its current encryption key."
+  },
+  "transferPlainHint": {
+    "message": "This file exposes your passwords and other vault data to anyone who opens it."
+  },
+  "transferCsvHint": {
+    "message": "CSV is unencrypted and includes only logins and secure notes. Use JSON to keep passkeys, more item types, and full field details."
+  },
+  "transferExportScope": {
+    "message": "The export excludes organization items, attachments, trash, and Sends."
+  },
+  "transferImportFile": {
+    "message": "Import file"
+  },
+  "transferDuplicates": {
+    "message": "Import creates new items. Importing the same file twice can create duplicates."
+  },
+  "transferReview": {
+    "message": "Review import"
+  },
+  "transferReviewing": {
+    "message": "Reading file…"
+  },
+  "transferImporting": {
+    "message": "Importing…"
+  },
+  "transferExporting": {
+    "message": "Exporting…"
+  },
+  "transferReviewText": {
+    "message": "$FILE$ contains $ITEMS$ item(s) and $FOLDERS$ folder(s).",
+    "placeholders": {
+      "file": {
+        "content": "$1"
+      },
+      "items": {
+        "content": "$2"
+      },
+      "folders": {
+        "content": "$3"
+      }
+    }
+  },
+  "transferChangeFile": {
+    "message": "Change file or account"
+  },
+  "transferImportAnother": {
+    "message": "Import another file"
+  },
+  "transferExported": {
+    "message": "Download started."
+  },
+  "transferImported": {
+    "message": "Imported $ITEMS$ item(s) and $FOLDERS$ folder(s).",
+    "placeholders": {
+      "items": {
+        "content": "$1"
+      },
+      "folders": {
+        "content": "$2"
+      }
+    }
+  },
+  "transferImportedSyncError": {
+    "message": "Imported $ITEMS$ item(s) and $FOLDERS$ folder(s). Use Sync now to refresh the vault.",
+    "placeholders": {
+      "items": {
+        "content": "$1"
+      },
+      "folders": {
+        "content": "$2"
+      }
+    }
+  },
+  "transferInvalidFile": {
+    "message": "The file is invalid for the selected format."
+  },
+  "transferInvalidVault": {
+    "message": "The server returned incomplete vault data."
+  },
+  "transferEmptyFile": {
+    "message": "The file contains no items or folders to import."
+  },
+  "transferPersonalOnly": {
+    "message": "Choose an export from a personal vault."
+  },
+  "transferUnsupportedItem": {
+    "message": "The vault contains an item type this extension cannot transfer."
+  },
+  "transferPasswordRequired": {
+    "message": "Enter the password for this file."
+  },
+  "transferWrongFilePassword": {
+    "message": "The file password is incorrect."
+  },
+  "transferWrongAccount": {
+    "message": "This backup requires the original account and encryption key."
+  },
+  "transferExportBlocked": {
+    "message": "An organization policy disables personal vault export."
+  },
+  "transferImportBlocked": {
+    "message": "An organization policy disables personal vault import."
+  },
+  "transferImportUnconfirmed": {
+    "message": "The server did not confirm the import. Sync and check the vault before you try again."
+  },
+  "transferFileTooLarge": {
+    "message": "The import file is too large."
+  },
+  "transferImportRejected": {
+    "message": "The server rejected the import. Check the file and your vault permissions."
   }
 }

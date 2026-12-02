@@ -244,6 +244,7 @@ async function checkNavHover(page) {
     }
     assert.equal(await generator.getAttribute('aria-current'), null, 'hover leaves the selected tab alone');
     await button(bar, 'Settings').click();
+    await page.locator('#appearance-settings').click();
     await page.getByLabel('Theme', { exact: true }).selectOption(theme === 'dark' ? 'light' : 'dark');
     await vault.click();
   }
@@ -344,11 +345,12 @@ async function checkToolbarLayout(driver) {
   await checkShort(popup);
   assert.deepEqual(await measure(popup), short);
   await select(popup, '.nav-settings');
-  // Settings can wrap differently across platforms. Its last control must be
-  // reachable inside the panel while the popup and navigation stay fixed.
+  await select(popup, '#appearance-settings');
   await revealControl(popup, '#setting-theme', false);
   assert.deepEqual(await measure(popup), short, 'revealing settings keeps the shared controls in place');
-  await select(popup, '.settings-link');
+  await select(popup, '.nav-settings');
+  await select(popup, '#vault-settings');
+  await select(popup, '#manage-vaults');
   await ready(popup, '.settings-heading button');
   assert.deepEqual(await measure(popup), short, 'vault management keeps the settings tab visible');
   await checkSwitches(popup);
@@ -409,7 +411,7 @@ async function checkToolbarLayout(driver) {
   assert.ok(await driver.locator('.main-scroll').evaluate(area => area.scrollTop > 0));
   assert.deepEqual(await measure(window), compact, 'short viewports keep the bar and navigation outside the scrolling options');
   await button(nav(driver), 'Settings').click();
-  await driver.getByLabel('Theme', { exact: true }).scrollIntoViewIfNeeded();
+  await driver.locator('#appearance-settings').scrollIntoViewIfNeeded();
   assert.ok(await driver.locator('.main-scroll').evaluate(area => area.scrollTop > 0));
   assert.deepEqual(await measure(window), compact, 'settings scrolls within the same compact viewport');
 }
@@ -582,9 +584,11 @@ try {
     assert.ok(!lockedSnapshot.includes(value), 'locking removes plaintext from the popup and extension storage');
   }
   await button(reopened, 'Settings').click();
+  await button(reopened, 'Vault options').click();
   await button(reopened, 'Manage vaults').click();
   assert.equal(await nav(reopened).count(), 0, 'locked settings do not expose the unlocked tabs');
   assert.equal(await button(reopened, 'Sync now').count(), 0);
+  await button(reopened, 'Back').click();
   await button(reopened, 'Back').click();
   await button(reopened, 'Back').click();
   await reopened.getByLabel('Master password', { exact: true }).fill(master);

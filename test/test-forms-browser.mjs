@@ -335,6 +335,7 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
   const settings = await context.newPage();
   await settings.goto(new URL('popup.html', worker.url()).href);
   await settings.getByRole('button', { name: 'Settings', exact: true }).click();
+  await settings.locator('#autofill-settings').click();
   const match = settings.getByRole('combobox', { name: 'Default URI match detection', exact: true });
   for (const [mode, target] of [['domain', 'https://accounts.example.test/sign-in/'],
     ['hostname', 'https://registration.example.test:8443/sign-in/'], ['hostPath', origin + '/sign-in/?return=%2F#form']]) {

@@ -254,6 +254,7 @@ try {
     if (theme === 'light') {
       const tabs = popup.getByRole('navigation', { name: 'Main navigation' });
       await tabs.getByRole('button', { name: 'Settings', exact: true }).click();
+      await popup.locator('#appearance-settings').click();
       await popup.getByLabel('Theme', { exact: true }).selectOption('light');
       await tabs.getByRole('button', { name: 'Vault', exact: true }).click();
     }
