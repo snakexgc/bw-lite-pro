@@ -265,12 +265,19 @@ try {
       'long web addresses truncate at popup width');
     const open = await workspace.getByRole('link').first().boundingBox();
     assert.ok(open.width > 0 && open.x >= 0 && open.x + open.width <= 380);
-    const teamIcon = await team.getByRole('link').first().boundingBox();
-    const label = team.getByText('Engineering team vault', { exact: true });
-    const badge = await label.boundingBox();
-    assert.ok(teamIcon.x + teamIcon.width <= badge.x || badge.y + badge.height <= teamIcon.y,
-      'a long vault label leaves the website action visible');
-    assert.ok(badge.height <= await label.evaluate(el => parseFloat(getComputedStyle(el).lineHeight)) + 1, 'a long vault label stays on one line');
+    const teamLink = team.getByRole('link').first();
+    // content-visibility can defer offscreen cards. Wait until the visible link can receive pointer input.
+    await teamLink.hover({ trial: true });
+    const { separated, singleLine } = await teamLink.evaluate(link => {
+      const label = link.closest('.login-card').querySelector('.vault span');
+      const icon = link.getBoundingClientRect(), text = label.getBoundingClientRect();
+      return {
+        separated: icon.right <= text.left || text.bottom <= icon.top,
+        singleLine: text.height <= parseFloat(getComputedStyle(label).lineHeight) + 1,
+      };
+    });
+    assert.ok(separated, 'a long vault label leaves the website action visible');
+    assert.ok(singleLine, 'a long vault label stays on one line');
   }
 
   // Keep the destination local and exercise real browser navigation for both mouse and keyboard.
