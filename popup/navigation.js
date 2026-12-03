@@ -10,11 +10,11 @@ import * as bw from '../bw.js';
 import { locked, unlocked } from './accounts.js';
 import { merge, syncAccount } from './vault-sync.js';
 import { answer, passkeyView } from './passkeys.js';
-import { clearShareRows } from './item-share.js';
 
 function clearListWork() {
-  clearShareRows();
   clearTimeout(popup.renderTimer);
+  popup.cancelSearch?.();
+  popup.cancelSearch = undefined;
   popup.totpObserver?.disconnect();
   for (const button of visibleTotps) button._hide();
   visibleTotps.clear();

@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { checkCloseDuringManualSave, checkManualEditor } from './vaultwarden/manual-editor.mjs';
 import { checkEmbeddedLogin } from './vaultwarden/embedded-login.mjs';
+import { checkGooglePasskeyOptions } from './vaultwarden/google-passkey.mjs';
 import { checkWebsitePasskey } from './test-passkeys-browser.mjs';
 import { sendBrowserChecks } from './test-send-browser.mjs';
 import { checkVaultTransfer } from './vaultwarden/transfer.mjs';
@@ -243,6 +244,7 @@ async function browserChecks({ server, email, secondEmail, masterPassword, readV
     assert.equal((await saved())[0].notes, 'Reviewed after verification');
     assert.equal((await readVault()).find(i => i.id === forumEntry.id).password, 'forum-password');
     console.log('unpacked extension: registration, sibling-site isolation, change and protected update verified against Vaultwarden');
+    await checkGooglePasskeyOptions(context, masterPassword);
     await checkWebsitePasskey(context, masterPassword);
     const sendPopup = await context.newPage();
     await sendPopup.goto(new URL('popup.html', worker.url()).href);

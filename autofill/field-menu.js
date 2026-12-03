@@ -31,8 +31,16 @@
     host.setAttribute('data-bwlite-menu', otp ? 'otp' : 'login');
     host.lang = t('interfaceLanguage');
     host.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${left}px; ${position};`;
+    const hasPasskeys = logins.some(row => row.credential);
+    // The page can inspect the host. Give all menus for its conditional request the same presentation.
+    const conditional = !otp && globalThis.bwliteHasPendingPasskey?.();
+    if (conditional) host.popover = 'manual';
     const root = host.attachShadow({ mode: 'closed' });
     root.append(el('style', `
+      ${conditional ? `:host { all: initial !important; position: fixed !important; margin: 0 !important;
+        inset: auto !important; left: ${left}px !important; ${position} !important; direction: ltr !important;
+        animation: none !important; transition: none !important; }
+        :host::backdrop { display: none !important; }` : ''}
       div { display: grid; box-sizing: border-box; width: ${width}px; max-height: ${height}px;
         overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; color-scheme: dark;
         --bg: #000; --fg: #fff; --muted: #8c8c8c; --line: #333;
@@ -57,12 +65,15 @@
       }`));
     const box = root.appendChild(document.createElement('div'));
     const clocks = [], choices = [];
-    if (otp) { box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', t('authenticatorCode')); }
+    const navigable = otp || hasPasskeys;
+    if (navigable) { box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', t(otp ? 'authenticatorCode' : 'signInWithPasskey')); }
     for (const l of logins) {
       const b = box.appendChild(document.createElement('button'));
-      if (otp) {
+      if (navigable) {
         b.setAttribute('role', 'option');
         b.setAttribute('aria-selected', 'false');
+      }
+      if (otp) {
         b.append(el('b', l.name || l.username || t('noUsername')));
         if (l.username) b.append(el('small', l.username));
         const uri = l.uri && el('small', l.uri);
@@ -87,8 +98,15 @@
         // the page can focus the field itself, hide this menu and draw a decoy under it: fill only a click on the visible menu
         const cs = getComputedStyle(host);
         if (cs.opacity !== '1' || cs.visibility !== 'visible' || document.elementFromPoint(x, y) !== host) return closeMenu();
+        if (l.credential) {
+          // The top layer and the closed shadow's important host styles keep the actual choice at its displayed position.
+          const visibleChoice = host.parentNode === document.documentElement && host.matches(':popover-open') &&
+            !document.hidden && document.hasFocus() && b.contains(root.elementFromPoint(x, y));
+          closeMenu();
+          if (visibleChoice && href === location.href && field.isConnected) globalThis.bwliteChoosePasskey?.(l);
+          return;
+        }
         closeMenu();
-        if (l.credential && href === location.href && field.isConnected) return globalThis.bwliteChoosePasskey?.(l);
         const group = forms.analyze(field);
         if (href !== location.href || group?.root !== expectedRoot || group.kind !== kind || !globalThis.bwliteSafeAction(group)) return;
         if (otp && !group.fillTargets?.otps.includes(field)) return;
@@ -104,7 +122,8 @@
     }
     root.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field so the click lands
     document.documentElement.append(host);
-    if (!otp) return;
+    if (conditional) host.showPopover();
+    if (!navigable) return;
     const announcement = root.appendChild(document.createElement('span'));
     announcement.setAttribute('role', 'status');
     let index = -1;
@@ -118,7 +137,8 @@
         const choice = choices[index], row = choice.b.getBoundingClientRect(), list = box.getBoundingClientRect();
         if (row.top < list.top || row.height > list.height) box.scrollTop += row.top - list.top;
         else if (row.bottom > list.bottom) box.scrollTop += row.bottom - list.bottom;
-        announcement.textContent = [logins[index].name, logins[index].username, logins[index].uri].filter(Boolean).join(', ');
+        announcement.textContent = [logins[index].name, logins[index].username,
+          logins[index].credential ? t('signInWithPasskey') : logins[index].uri].filter(Boolean).join(', ');
       } else if (e.key === 'Enter' && index >= 0) {
         e.preventDefault();
         const { b, choose } = choices[index], row = b.getBoundingClientRect(), list = box.getBoundingClientRect();
@@ -126,6 +146,7 @@
         if (bottom > top) void choose(row.left + row.width / 2, (top + bottom) / 2);
       }
     }, { signal: menuKeys.signal });
+    if (!otp) return;
     const tick = () => {
       if (menu !== host || !host.isConnected) return;
       if (document.hidden || href !== location.href || !field.isConnected) return closeMenu();
@@ -155,7 +176,9 @@
     if (isOtp && document.hidden) return closeMenu();
     const otp = isOtp && (targets.otps.length > 1 ? targets.otps.length : f.maxLength >= 6 && f.maxLength < 8 ? 6 : true);
     const passwords = targets && globalThis.bwliteSafeAction(group) && (f === targets.user || targets.passwords.includes(f) || isOtp);
-    const webauthn = !isOtp && f.autocomplete?.toLowerCase().trim().split(/\s+/).at(-1) === 'webauthn' && globalThis.bwlitePasskeyChoices;
+    const passkeyHint = f.autocomplete?.toLowerCase().trim().split(/\s+/).at(-1) === 'webauthn';
+    const loginField = passwords && (group.kind === 'login' || (group.kind === 'username' && group.autoFillable));
+    const webauthn = !isOtp && (passkeyHint || loginField) && globalThis.bwlitePasskeyChoices;
     if (!passwords && !webauthn) return closeMenu();
     const username = targets?.user?.value || (group?.fixedUsers.length === 1 ? group.fixedUsers[0].value : '');
     const request = ++menuRequest, href = location.href;
@@ -192,11 +215,10 @@
   document.addEventListener('focusout', closeMenu, true);
   document.addEventListener('visibilitychange', () => { if (document.hidden) closeMenu(); });
   chrome.runtime.onMessage?.addListener(m => {
-    if (m?.bwliteRecheck && menu?.getAttribute('data-bwlite-menu') === 'otp') {
-      const field = menuFor;
-      closeMenu();
-      if (field?.isConnected && field.getRootNode().activeElement === field) void maybeShow(field);
-    }
+    if (!m?.bwliteRecheck) return;
+    if (menu?.getAttribute('data-bwlite-menu') !== 'otp' && !globalThis.bwliteHasPendingPasskey?.()) return;
+    closeMenu();
+    globalThis.bwliteRefreshPasskeys();
   });
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
   addEventListener('scroll', closeMenu, true);

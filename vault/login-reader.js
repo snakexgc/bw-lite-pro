@@ -156,4 +156,4 @@ const listVault = (sync, userKey, prev) => readVault(sync, userKey, prev, 'summa
 
 const decryptVault = (sync, userKey, prev) => readVault(sync, userKey, prev, 'full');
 
-export { decryptLogin, decryptVault, listVault, uriSourceStamp, verifiedLoginUris };
+export { blobLoginUris, decryptLogin, decryptVault, listVault, uriSourceStamp, verifiedLoginUris };

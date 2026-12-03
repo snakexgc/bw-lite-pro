@@ -14,7 +14,9 @@ import { fill, reviewManualFill, totpButton } from './autofill.js';
 import { loadItem } from './vault-actions.js';
 import { unlockView } from './account-views.js';
 import { refreshPendingBar } from './pending-saves.js';
-import { itemShareButton } from './item-share.js';
+import { itemShareButton, prepareItemShares } from './item-share.js';
+import { matchVaultSearch, parseVaultQuery, vaultSearchValues } from '../vault/search.js';
+import { runVaultRegex, vaultSearchField } from './search-field.js';
 
 // One color per vault, by its place in the vault order.
 const COLORS = ['#4f9dff', '#f0a03c', '#3fbf7f', '#c678dd', '#e5605a'];
@@ -78,25 +80,25 @@ function loginCard(item, sites, mixed) {
     ...lines);
 }
 
-function* appendLoginCards(list, items, row) {
+function* loginRows(list, items, row) {
   const mixed = items.some(i => i.a !== items[0].a);
   const cards = new Map();
   for (const item of items) {
-    if (item.group) {
-      list.append(catalogRow(h, item, i => openCatalogItem(i).catch(e => status(errorText(e))), mixed && vaultTag(item.a), itemShareButton(item)));
-      yield;
-      continue;
-    }
-    const sites = loginSites(item);
-    const key = JSON.stringify([item.a, item.name, [...sites].sort()]);
-    let card = cards.get(key);
-    if (!card) {
-      card = loginCard(item, sites, mixed);
-      cards.set(key, card);
-      list.append(card);
-    }
-    card.append(row(item));
-    yield;
+    yield { item, append(share) {
+      if (item.group) {
+        list.append(catalogRow(h, item, i => openCatalogItem(i).catch(e => status(errorText(e))), mixed && vaultTag(item.a), share));
+        return;
+      }
+      const sites = loginSites(item);
+      const key = JSON.stringify([item.a, item.name, [...sites].sort()]);
+      let card = cards.get(key);
+      if (!card) {
+        card = loginCard(item, sites, mixed);
+        cards.set(key, card);
+        list.append(card);
+      } else card.className = 'login-card login-group';
+      card.append(row(item, share));
+    } };
   }
 }
 
@@ -104,7 +106,8 @@ async function openCatalogItem(item, verified = false) {
   if (item.reprompt && !verified) return repromptView(item, () => openCatalogItem(item, true));
   const before = popup.viewVersion, key = popup.keys[item.a];
   if (!await keyIsCurrent(item.a, key) || before !== popup.viewVersion) return;
-  const [detail, locations] = await Promise.all([catalogDetail(local, item, key), readLoginOptions(local, item.a, key)]);
+  const [detail, locations, shares] = await Promise.all([catalogDetail(local, item, key), readLoginOptions(local, item.a, key),
+    prepareItemShares([item])]);
   if (!detail || !await keyIsCurrent(item.a, key) || before !== popup.viewVersion) throw new Error(t('loginChanged'));
   const current = async () => await keyIsCurrent(item.a, key) && await detail.current();
   const edit = !item.restricted && item.group === 'active' && item.type > 1 && h('button', { type: 'button', onclick: async () => {
@@ -115,7 +118,7 @@ async function openCatalogItem(item, verified = false) {
     } catch (error) { status(errorText(error)); }
   } }, t('edit'));
   showView(title(item.name || t('noName')), catalogFields(h, item, detail, locations, current),
-    h('div', { className: 'inline review-actions' }, edit, itemShareButton(item, true),
+    h('div', { className: 'inline review-actions' }, edit, itemShareButton(item, shares?.get(item), true),
       h('button', { type: 'button', onclick: vaultView }, t('back'))));
   popup.editingItem = { ...item, raw: detail.raw };
 }
@@ -151,24 +154,24 @@ function vaultView() {
   const topSite = popup.pageUrl?.startsWith('https://') && popup.tabSites.find(site => site.frameId === 0 && site.href === popup.pageUrl);
   const fillHere = item => fill(item, (selected, code, guard) => fillTab(popup.tab.id, selected, popup.equiv.get(item.a), code, guard, siteFor.get(item)));
   let top;
-  const q = h('input', {
-    id: 'search', type: 'search', placeholder: t('searchAllLogins'), value: popup.query,
-    oninput: () => ((popup.query = q.value), draw()),
-    onkeydown: (e) => e.key === 'Enter' && !e.isComposing && top && fillHere(top),
-  });
+  const search = vaultSearchField(popup.query, popup.searchModes, value => {
+    popup.query = value;
+    draw();
+  }, () => top && fillHere(top));
+  const q = search.input;
+  const searchFeedback = h('p', { id: 'vault-search-feedback', className: 'search-feedback err', role: 'status' });
+  q.setAttribute('aria-describedby', searchFeedback.id);
   const sections = h('div', { className: 'vault-sections main-scroll' });
   let catalog = [];
+  // Vault, cipher and access changes replace this view; searches can reuse the local permission reads.
+  const shareAvailability = new WeakMap();
   const group = h('select', { ariaLabel: t('vault'), onchange: () => { selectedVaultGroup = group.value; draw(); } },
     ['active', 'archive', 'trash'].map((value, i) => h('option', { value, selected: value === selectedVaultGroup }, t(['allItems', 'archivedItems', 'trash'][i]))));
   const quiet = (text, title, onclick) => h('button', { className: 'quiet', title, onclick }, text);
-  const row = (i, enterTarget) => h('div', { className: 'row' },
-    h('div', { className: 'info' },
+  const row = (i, enterTarget, share) => h('div', { className: 'row login-account' },
+    h('div', { className: 'info login-identity' },
       h('span', { className: 'login-username', title: i.username }, i.username || t('noUsername')),
-      i.favorite && h('span', { title: t('rvFavorite'), ariaLabel: t('rvFavorite') }, ' ★'),
-      siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(popup.pageUrl).origin
-        && h('small', {}, new URL(siteFor.get(i).href).host),
-      (i.hasTotp || i.passkeys || i.note) && h('small', {}, i.hasTotp && totpButton(i), i.passkeys && h('span', {}, t('passkey')),
-        i.note && h('button', { className: 'quiet tag', title: t('openNote'), onclick: () => openEdit(i).catch((e) => status(errorText(e))) }, t('note')))),
+      i.favorite && h('span', { title: t('rvFavorite'), ariaLabel: t('rvFavorite') }, '★')),
     h('div', { className: 'actions' },
       (siteFor.has(i) || (topSite && i.viewPassword !== false)) && h('button', {
         className: 'login-fill', title: i === enterTarget ? t('fillEnter') : t('fill'),
@@ -181,51 +184,96 @@ function vaultView() {
         return i.reprompt ? repromptView(i, () => copyPassword().then(() => status(t('passwordCopied'))))
           : copyPassword().catch(error => status(errorText(error)));
       }),
-      quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e)))), itemShareButton(i)));
+      quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e)))), share),
+    siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(popup.pageUrl).origin
+      && h('small', { className: 'login-frame-host' }, new URL(siteFor.get(i).href).host),
+    (i.hasTotp || i.passkeys?.length || i.note) && h('small', { className: 'login-meta' },
+      i.hasTotp && totpButton(i), i.passkeys?.length && h('span', {}, t('passkey')),
+      i.note && h('button', { className: 'quiet tag', title: t('openNote'), onclick: () => openEdit(i).catch((e) => status(errorText(e))) }, t('note'))));
+  let drawNumber = 0;
   const draw = () => {
     clearListWork();
+    const currentDraw = ++drawNumber, view = popup.viewVersion;
+    const current = () => currentDraw === drawNumber && view === popup.viewVersion;
     sections.scrollTop = 0;
+    searchFeedback.textContent = '';
+    q.ariaInvalid = 'false';
     const pending = [];
     const section = (label, items, enterTarget, empty) => {
       const list = h('div', { className: 'list' });
-      pending.push(appendLoginCards(list, items, i => row(i, enterTarget)));
+      pending.push(loginRows(list, items, (i, share) => row(i, enterTarget, share)));
       return h('section', { className: 'vault-section', ariaLabel: label },
         h('h2', { className: 'section-heading' }, label, h('span', { className: 'section-count' }, String(items.length))),
         items.length ? list : h('p', { className: 'section-empty' }, empty));
     };
-    const term = q.value.trim().toLowerCase();
+    const query = parseVaultQuery(q.value), modes = { ...popup.searchModes };
+    search.highlight(query);
     const selectedGroup = group.value || 'active';
     const extra = catalog.filter(i => i.group === selectedGroup);
     const itemsInGroup = selectedGroup === 'active' ? (extra.length ? popup.vault.concat(extra).sort(byName) : popup.vault) : extra;
-    if (term) {
-      const items = itemsInGroup.filter(i => `${i.name || ''} ${i.username || ''} ${i.uris?.join(' ') ?? ''}`.toLowerCase().includes(term));
-      top = siteFor.has(items[0]) ? items[0] : null;
-      sections.replaceChildren(section(t('searchResults'), items, top, t('noSearchMatches')));
-    } else {
-      top = selectedGroup === 'active' ? here[0] : null;
+    // Bound storage reads and rendering across both sections. Typing or switching tabs cancels queued rows.
+    const appendBatch = () => {
+      const batch = [];
+      while (pending.length && batch.length < 32) {
+        const next = pending[0].next();
+        if (next.done) pending.shift();
+        else batch.push(next.value);
+      }
+      const append = shares => {
+        if (!current()) return;
+        for (const { item, append } of batch) {
+          if (!shareAvailability.has(item)) {
+            const state = shares?.get(item) ?? false;
+            shareAvailability.set(item, state);
+            if (typeof state?.then === 'function') void state.then(enabled => {
+              if (enabled === undefined) shareAvailability.delete(item);
+              else shareAvailability.set(item, enabled);
+            });
+          }
+          append(itemShareButton(item, shareAvailability.get(item)));
+        }
+        if (pending.length) popup.renderTimer = setTimeout(appendBatch, 0);
+      };
+      const prepared = prepareItemShares(batch.map(entry => entry.item).filter(item => !shareAvailability.has(item)));
+      if (prepared) void prepared.then(append, () => append(null));
+      else append(null);
+    };
+    if (!query.term) {
+      top = !query.operator && selectedGroup === 'active' ? here[0] : null;
       const groups = [];
       if (popup.pageUrl && selectedGroup === 'active') groups.push(section(t('autofillSuggestions'), here, top, t('noSuggestions')));
       groups.push(section(t(selectedGroup === 'active' ? 'allItems' : selectedGroup === 'archive' ? 'archivedItems' : 'trash'), itemsInGroup, null, t('noVaultItems')));
       sections.replaceChildren(...groups);
+      appendBatch();
+      return;
     }
-    // Both sections share a rendering budget. A new query cancels the previous batch.
-    const appendBatch = () => {
-      const deadline = Date.now() + 6;
-      while (pending.length) {
-        if (pending[0].next().done) pending.shift();
-        if (Date.now() >= deadline && pending.length) {
-          popup.renderTimer = setTimeout(appendBatch, 0);
-          return;
-        }
-      }
+    const values = itemsInGroup.map(item => vaultSearchValues(item, query, modes));
+    const showMatches = indices => {
+      const items = indices.map(index => itemsInGroup[index]);
+      top = siteFor.has(items[0]) ? items[0] : null;
+      sections.replaceChildren(section(t('searchResults'), items, top, t('noSearchMatches')));
+      appendBatch();
     };
-    appendBatch();
+    if (!modes.regex) {
+      showMatches(matchVaultSearch(values, query, modes));
+      return;
+    }
+    top = null;
+    sections.replaceChildren(h('p', { className: 'section-empty', role: 'status' }, t('searchInProgress')));
+    popup.cancelSearch = runVaultRegex(values, query, modes, ({ indices, error }) => {
+      if (!current()) return;
+      popup.cancelSearch = undefined;
+      if (!error) return showMatches(indices);
+      q.ariaInvalid = String(error === 'searchRegexInvalid');
+      searchFeedback.textContent = t(error);
+      sections.replaceChildren();
+    });
   };
   const result = h('p', { id: 'status', className: 'err', role: 'status' });
   const stillLocked = locked().length;
   showMainTab('vault', [quiet(t('newButton'), t('addLogin'), () => editView(null).catch(e => status(errorText(e)))), vaultSyncButton(result, true)],
     h('section', { id: 'pending-logins', className: 'pending-logins', hidden: true }),
-    h('header', { className: 'vault-filter' }, q, group), result, sections,
+    h('header', { className: 'vault-filter' }, search.element, group), searchFeedback, result, sections,
     ...(stillLocked ? [h('footer', {}, h('button', { className: 'link', onclick: unlockView }, t('lockedCount', stillLocked)))] : []));
   draw();
   const before = popup.viewVersion;

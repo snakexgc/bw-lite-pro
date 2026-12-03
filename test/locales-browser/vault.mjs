@@ -59,6 +59,52 @@ export async function checkManualFill(context, worker, locale) {
   await site.close();
 }
 
+export async function checkChineseAccountCards(page) {
+  await page.evaluate(async () => {
+    const key = btoa(String.fromCharCode(...new Uint8Array(64)));
+    const account = { id: 'layout', server: 'https://vault.example.test', email: 'fixture@example.test', label: '测试', lastSync: Date.now() };
+    const users = ['alice@example.test', 'ben.personal@example.test', 'charlie.with.a.very.long.account.name@example.test'];
+    const rows = users.map((username, i) => ({ a: 'layout', id: String(i), rev: '1', name: i === 2 ? 'Google Cloud' : 'Google', username,
+      uris: ['https://accounts.example.test/'], hasPassword: true, note: i === 1, hasTotp: i === 2, reprompt: true,
+      passkeys: [{ credentialId: 'test', rpId: 'accounts.example.test', userName: username, discoverable: 'true' }] }));
+    await chrome.storage.local.set({ accounts: [account] });
+    await chrome.storage.session.set({ 'layout:key': key, 'layout:summary8': JSON.stringify(rows) });
+  });
+  await page.reload();
+  await page.locator('#search').fill('google');
+  await page.getByText('alice@example.test', { exact: true }).waitFor();
+  for (const width of [480, 380, 320]) {
+    await page.setViewportSize({ width, height: 480 });
+    const rows = await page.locator('.login-card .row').evaluateAll(nodes => nodes.map(row => {
+      const bounds = node => node.getBoundingClientRect();
+      const name = bounds(row.querySelector('.login-username'));
+      const buttons = [...row.querySelectorAll('.actions button')].map(bounds);
+      const meta = row.querySelector('.login-meta'), details = [...meta.children];
+      const rects = details.map(bounds);
+      const card = row.closest('.login-group') ? row : row.closest('.login-card');
+      const bubble = bounds(card), style = getComputedStyle(card);
+      return { centered: buttons.every(b => Math.abs(b.top + b.height / 2 - name.top - name.height / 2) < 1),
+        metadataBelow: buttons.every(b => b.bottom <= bounds(meta).top),
+        detailsStartAtUsername: Math.abs(rects[0].left - name.left) < 1,
+        detailsAligned: rects.every(r => Math.abs(r.top + r.height / 2 - rects[0].top - rects[0].height / 2) < 1) &&
+          details.every(el => getComputedStyle(el).fontSize === getComputedStyle(meta).fontSize),
+        labels: details.map(el => el.textContent),
+        bordered: parseFloat(style.borderInlineStartWidth) > 0 && parseFloat(style.borderRadius) > 0,
+        width: bubble.width, left: bubble.left, right: bubble.right,
+        allInside: buttons.every(b => b.left >= bubble.left && b.right <= bubble.right),
+      };
+    }));
+    assert.deepEqual(rows.map(r => r.labels), [['通行密钥'], ['通行密钥', '备注'], ['TOTP', '通行密钥']]);
+    for (const row of rows) {
+      assert.ok(row.centered && row.metadataBelow, 'Chinese usernames align with their actions above the authentication details');
+      assert.ok(row.detailsStartAtUsername, 'the first detail starts at the left edge of the username');
+      assert.ok(row.detailsAligned, 'passkeys, codes and notes share a vertical center and text size');
+      assert.ok(row.bordered && row.width >= width - 32 && row.left >= 0 && row.right <= width && row.allInside,
+        'each matching account has a distinct, nearly full-width bubble within the viewport');
+    }
+  }
+}
+
 export async function checkPendingSave(context, worker, url, locale) {
   await worker.evaluate(() => chrome.storage.session.set({
     saveQueue: ['layout', 'layout-two'],

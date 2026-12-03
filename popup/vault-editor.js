@@ -12,7 +12,7 @@ import { allowedItemType, types } from '../vault/item-types.js';
 import { loginReviewFields } from '../login-review-fields.js';
 import { generatorHistory, generatorPolicies } from './generator.js';
 import { canDeleteLogin, loginHistoryView } from '../vault-login-details.js';
-import { itemShareButton } from './item-share.js';
+import { itemShareButton, prepareItemShares } from './item-share.js';
 
 const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'review')));
 
@@ -61,7 +61,8 @@ async function editView(item, accountId) {
   if (item) delete item.key;
   if (!initialKey) throw new Error(t('vaultClosedDuringSave'));
   const metadataSlot = account.id + ':transfer';
-  const [options, stored] = await Promise.all([readLoginOptions(local, account.id, initialKey), item ? {} : local.get(metadataSlot)]);
+  const [options, stored, shares] = await Promise.all([readLoginOptions(local, account.id, initialKey),
+    item ? {} : local.get(metadataSlot), item && prepareItemShares([item])]);
   const metadata = stored[metadataSlot];
   if (item && !await itemIsCurrent(item, initialKey)) throw new Error(t('loginChanged'));
   if (!await keyIsCurrent(account.id, initialKey) || before !== popup.viewVersion) return;
@@ -185,7 +186,7 @@ async function editView(item, accountId) {
   }
   form.append(controls, ...(extra.personalFiling ? [extra.personalFiling] : []), ...(item ? loginHistoryView({ item, h, t, errorText,
     loadHistory: async () => (await loadItem(item, 'history')).history }) : []),
-    err, h('div', { className: 'inline review-actions' }, btn, cancel, item && canDeleteLogin(item.raw) && del, item && itemShareButton(item, true)));
+    err, h('div', { className: 'inline review-actions' }, btn, cancel, item && canDeleteLogin(item.raw) && del, item && itemShareButton(item, shares?.get(item), true)));
   showView(title(item ? t('editLogin') : t('addLogin')), item && popup.accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
   popup.editingItem = item;
   name.focus();

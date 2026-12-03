@@ -120,8 +120,8 @@ export async function checkToolbarLayout(driver) {
 
   let popup = await open();
   const short = await measure(popup);
-  assert.equal(short.width, 380, 'short vault opens at the popup width');
-  assert.equal(short.height, 580, 'short vault opens at full height when the display has room');
+  assert.equal(short.width, 480, 'short vault opens at Bitwarden’s default popup width');
+  assert.equal(short.height, 600, 'short vault opens at the default height when the display has room');
   assert.equal(short.nav.width, short.width);
   assert.equal(short.nav.y + short.nav.height, short.height);
   await checkShort(popup);
@@ -170,15 +170,16 @@ export async function checkToolbarLayout(driver) {
   await ready(popup, '#search');
   assert.deepEqual(await measure(popup), short);
 
-  // Ask Chromium for a native popup taller than the body's preferred 580px.
-  await popup.evaluate(w => { w.document.documentElement.style.minHeight = '600px'; });
-  await driver.waitForFunction(w => w.innerHeight === 600, popup);
-  const tall = await measure(popup);
-  assert.equal(tall.nav.y + tall.nav.height, tall.height, 'the navigation meets the actual popup bottom');
+  // Opening a secondary view must keep the browser-owned popup at the same size.
+  await select(popup, '.bar [title="Add login"]');
+  await ready(popup, '#save-name');
+  assert.deepEqual(await popup.evaluate(w => [w.innerWidth, w.innerHeight]), [480, 600]);
+  await select(popup, '.review-actions button[type="button"]');
+  await ready(popup, '#search');
   for (const [target, content] of [['.nav-generator', '.generator-result'], ['.generator-history-link', '.generator-history-list li'], ['.nav-vault', '#search']]) {
     await select(popup, target);
     await ready(popup, content);
-    assert.deepEqual(await measure(popup), tall, 'changing views keeps the navigation and header in place');
+    assert.deepEqual(await measure(popup), short, 'changing views keeps the navigation and header in place');
     assert.ok(await popup.evaluate(w => w.document.elementFromPoint(w.innerWidth / 2, w.innerHeight - 1)?.matches('.main-nav')),
       'the navigation gutter reaches the actual popup bottom');
   }

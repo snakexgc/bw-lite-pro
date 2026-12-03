@@ -84,15 +84,15 @@ function frameContext(kind) {
 
 function dispatchPasskey(request, selection) {
   const { id, kind, options, frame } = request;
-  const fallback = () => send({ bwliteRes: id, fallback: true }, id);
+  const fallback = () => activePasskeys.has(id) && send({ bwliteRes: id, fallback: true }, id);
   try {
     chrome.runtime.sendMessage({ bwliteReq: id, kind, options, contextId, ...frame, ...(selection && { selection }) })
-      .then(r => r && send(r, id), fallback);
+      .then(r => r && activePasskeys.has(id) && send(r, id), fallback);
   } catch { fallback(); }
 }
 
-// Only the isolated-world field menu uses these functions. A row can open the trusted
-// extension picker; private keys, signatures and vault passwords never enter the menu.
+// Only the isolated-world menu can supply a selection. Page messages contain request options only.
+globalThis.bwliteHasPendingPasskey = () => !!conditionalPasskey && !conditionalPasskey.selected;
 globalThis.bwlitePasskeyChoices = async () => {
   const request = conditionalPasskey;
   if (!request || request.selected) return [];
@@ -103,7 +103,7 @@ globalThis.bwliteChoosePasskey = row => {
   const request = conditionalPasskey;
   if (!request || request.id !== row.requestId || request.selected) return;
   request.selected = true;
-  dispatchPasskey(request, { account: row.account, cipher: row.cipher, credential: row.credential });
+  dispatchPasskey(request, { account: row.account, cipher: row.cipher, credential: row.credential, userPresent: true });
 };
 
 function abortRequest(id) {
@@ -147,5 +147,7 @@ addEventListener('message', async (e) => {
 chrome.runtime.onMessage.addListener((m, _sender, reply) => {
   if (m?.contextId !== contextId) return;
   if (m?.bwlitePasskeyActive) reply(activePasskeys.has(m.bwlitePasskeyActive));
+  if (m?.bwliteInlineActive) reply(conditionalPasskey?.id === m.bwliteInlineActive && conditionalPasskey.selected === true &&
+    !document.hidden && document.hasFocus());
   if (m?.bwliteRes && activePasskeys.has(m.bwliteRes)) send(m, m.bwliteRes);
 });

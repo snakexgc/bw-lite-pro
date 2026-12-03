@@ -31,10 +31,12 @@ try {
   const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
-  let enabled = false, configRequests = 0, row, reads = 0, deletes = 0, posts = 0;
-  await page.route(server + '/api/config', route => {
+  let enabled = false, offline = false, configRequests = 0, configGate, row, reads = 0, deletes = 0, posts = 0;
+  await page.route(server + '/api/config', async route => {
     assert.equal(route.request().headers().authorization, 'Bearer fixture');
     configRequests++;
+    await configGate;
+    if (offline) return route.abort();
     return route.fulfill({ json: { featureStates: { 'pm-34203-temporary-item-sharing': enabled } } });
   });
   await page.route(server + '/api/sends', route => {
@@ -77,21 +79,79 @@ try {
     await chrome.storage.session.set({ 'share:key': bw.b64(key), 'share:summary8': JSON.stringify(rows) });
     return Array.from(key);
   }, { server, source, group });
-  const share = () => page.getByRole('button', { name: 'Share via link', exact: true });
+  const share = () => page.getByRole('button', { name: 'Share', exact: true });
+  await page.addInitScript(() => {
+    const firstFrame = () => {
+      const row = document.querySelector('.login-card .row');
+      if (!row) return requestAnimationFrame(firstFrame);
+      const edit = row.querySelector('[title="Edit"]');
+      const share = [...row.querySelectorAll('button')].find(b => b.textContent === 'Share' && b.checkVisibility({ visibilityProperty: true }));
+      window.firstAccountFrame = {
+        edit: edit.getBoundingClientRect().x,
+        share: !!share, disabled: share?.disabled,
+      };
+    };
+    requestAnimationFrame(firstFrame);
+  });
   await page.reload();
   await page.getByRole('heading', { name: 'Source for sharing' }).waitFor();
   assert.equal(await share().count(), 0);
   assert.equal(configRequests, 0);
-  await page.evaluate(async () => {
+  await page.goto('about:blank');
+  await worker.evaluate(async () => {
     const { accounts } = await chrome.storage.local.get('accounts');
     accounts[0].sendPolicy = { ...accounts[0].sendPolicy, premium: true, itemSharing: { organizations: [], collections: [] } };
     await chrome.storage.local.set({ accounts });
   });
+  let releaseConfig;
+  configGate = new Promise(resolve => { releaseConfig = resolve; });
   const firstConfig = page.waitForResponse(server + '/api/config');
-  await page.reload(); await firstConfig;
-  assert.equal(await share().count(), 0);
-  enabled = true;
+  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.waitForFunction(() => window.firstAccountFrame);
+  const unconfirmed = await page.evaluate(() => window.firstAccountFrame);
+  assert.ok(unconfirmed.share && unconfirmed.disabled);
+  releaseConfig();
+  await firstConfig;
+  await share().waitFor({ state: 'hidden' });
+  assert.equal((await page.getByTitle('Edit', { exact: true }).boundingBox()).x, unconfirmed.edit, 'a server denial preserves the other action positions');
   await page.reload();
+  await page.waitForFunction(() => window.firstAccountFrame);
+  assert.equal(await page.evaluate(() => window.firstAccountFrame.share), false, 'a confirmed server denial hides Share from the first frame');
+  enabled = true;
+  // Use a new extension session to distinguish a first check from reopening the popup.
+  await page.evaluate(async () => {
+    const key = await chrome.storage.session.get('share:key');
+    await chrome.storage.session.clear();
+    await chrome.storage.session.set(key);
+  });
+  configGate = new Promise(resolve => { releaseConfig = resolve; });
+  await page.reload();
+  await page.waitForFunction(() => window.firstAccountFrame);
+  const cold = await page.evaluate(() => window.firstAccountFrame);
+  assert.ok(cold.share && cold.disabled, 'the first account frame includes a visible disabled Share while server availability is unknown');
+  releaseConfig();
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent === 'Share' && !b.disabled));
+  assert.equal((await page.getByTitle('Edit', { exact: true }).boundingBox()).x, cold.edit, 'confirming availability never moves the other actions');
+  assert.equal(await share().innerText(), 'Share');
+  // Hold a scheduled revision check to make sure cached controls do not depend on synchronization.
+  let releaseRevision;
+  const revision = new Promise(resolve => { releaseRevision = resolve; });
+  await page.route(server + '/api/accounts/revision-date', async route => {
+    await revision;
+    return route.fulfill({ json: 1 });
+  });
+  await page.evaluate(async () => {
+    const { accounts } = await chrome.storage.local.get('accounts');
+    accounts[0].lastSync = 1;
+    await chrome.storage.local.set({ accounts });
+  });
+  const syncing = page.waitForRequest(server + '/api/accounts/revision-date');
+  await page.reload();
+  await syncing;
+  await page.waitForFunction(() => window.firstAccountFrame);
+  const warm = await page.evaluate(() => window.firstAccountFrame);
+  assert.ok(warm.share && !warm.disabled, 'the first painted row has an actionable Share while sync is pending');
+  releaseRevision();
   await share().click();
   const prompt = page.locator('form input[type=password]');
   await prompt.waitFor();
@@ -143,5 +203,26 @@ try {
   await page.locator('#search').waitFor();
   assert.equal(await share().count(), 0);
   assert.equal(posts, 1);
+  offline = true;
+  await page.goto('about:blank');
+  await worker.evaluate(async () => {
+    await chrome.storage.session.remove('share:itemShareFeature');
+    const { accounts } = await chrome.storage.local.get('accounts');
+    accounts[0].sendPolicy.disabled = false;
+    await chrome.storage.local.set({ accounts });
+  });
+  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.getByTitle('Could not check sharing availability. Reopen the vault to retry.').waitFor();
+  assert.ok(await share().isDisabled(), 'an unavailable server leaves other vault actions usable and Share visibly disabled');
+  offline = false;
+  await page.reload();
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent === 'Share' && !b.disabled));
+  await page.evaluate(async source => {
+    const slot = 'share:c:' + source, raw = (await chrome.storage.local.get(slot))[slot];
+    await chrome.storage.local.set({ [slot]: { ...raw, collectionIds: ['read-only-collection'] } });
+  }, source);
+  await page.reload();
+  await page.waitForFunction(() => window.firstAccountFrame);
+  assert.equal(await page.evaluate(() => window.firstAccountFrame.share), false, 'a stale login summary cannot briefly offer Share after collection access changes');
   console.log('Chromium authenticated item sharing, free and disabled gates, reprompt, sealed snapshot, copy and deletion passed');
 } finally { await context.close(); }

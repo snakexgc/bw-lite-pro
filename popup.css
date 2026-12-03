@@ -2,12 +2,13 @@
 :root[data-theme="light"] { --bg: #fff; --fg: #000; --muted: #6b6b6b; --line: #d0d0d0; --err: #c40000; color-scheme: light; }
 * { box-sizing: border-box; border-radius: 0; }
 [hidden] { display: none !important; }
-body { --popup-height: 580px; margin: 0; width: 380px; max-width: 100%; max-height: var(--popup-height); background: var(--bg); color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+body { --popup-height: 600px; margin: 0; width: 380px; max-width: 100%; max-height: var(--popup-height); background: var(--bg); color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 main { padding: 12px; }
 /* Keep the document's preferred size independent of the browser's viewport
    during measurement. The tab shell follows the viewport actually provided. */
-html:has(main[data-main-tab]) { overflow: hidden; scrollbar-width: none; }
-body:has(> main[data-main-tab]) { height: var(--popup-height); overflow: hidden; }
+html.toolbar-popup, html:has(main[data-main-tab]) { overflow: hidden; scrollbar-width: none; }
+.toolbar-popup body, body:has(> main[data-main-tab]) { width: 480px; height: var(--popup-height); overflow: hidden; }
+.toolbar-popup main:not([data-main-tab]) { position: fixed; inset: 0; overflow: auto; scrollbar-width: thin; }
 main[data-main-tab] { position: fixed; inset: 0 auto 0 0; width: inherit; max-width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
 main[data-main-tab] > :not(.main-scroll) { flex: none; }
 .main-scroll, .pending-bubbles { min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; margin-inline: -12px; padding: 2px 12px 6px; }
@@ -72,7 +73,72 @@ header, .inline { display: flex; gap: 6px; align-items: center; }
 .pending-login-bubble { display: block; width: 100%; background: transparent; text-align: start; white-space: normal; }
 header { margin-bottom: 8px; align-items: stretch; }
 header input { flex: 1; }
-.vault-filter input { min-width: 0; }
+.vault-search {
+  --search-regex-color: #76ca85;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid var(--line);
+}
+:root[data-theme="light"] .vault-search { --search-regex-color: #216e29; }
+.vault-search:focus-within { border-color: var(--fg); }
+.vault-search-entry { position: relative; flex: 1; min-width: 0; }
+.vault-search-entry input { position: relative; display: block; border: 0; caret-color: var(--fg); }
+.vault-search-entry input::placeholder { color: var(--muted); opacity: 1; }
+.vault-search-entry input::-webkit-search-cancel-button { display: none; }
+.vault-search-entry input::selection { color: var(--bg); background-color: var(--fg); }
+.vault-search-mirror {
+  position: absolute;
+  inset: 0 8px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+.vault-search-mirror > span { flex: none; }
+.vault-search-mirror:not([hidden]) + input { color: transparent; background: transparent; }
+.vault-search-prefix { color: var(--err); }
+.vault-search-ignored { color: var(--muted); }
+.vault-search-mirror .vault-search-regex { color: var(--search-regex-color); }
+.vault-search-options { display: flex; flex: none; gap: 1px; padding-inline: 1px 3px; }
+.vault-search .vault-search-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+}
+.vault-search .vault-search-button:hover, .vault-search .vault-search-button[aria-pressed="true"] {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--muted) 17%, var(--bg));
+}
+.vault-search .vault-search-button[aria-pressed="true"] { border-color: var(--muted); }
+.vault-search .vault-search-button:focus-visible { outline-offset: -2px; }
+.vault-search .vault-search-clear { font-size: 16px; }
+.vault-search-options button::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--search-mode-icon) center / contain no-repeat;
+}
+.vault-search-matchCase { --search-mode-icon: url('icons/search-match-case.svg'); }
+.vault-search-wholeWord { --search-mode-icon: url('icons/search-whole-word.svg'); }
+.vault-search-options .vault-search-regex { --search-mode-icon: url('icons/search-regex.svg'); }
+.search-feedback { margin: 0 0 6px; }
+@media (forced-colors: active) {
+  .vault-search-mirror { display: none; }
+  .vault-search-mirror:not([hidden]) + input { color: FieldText; background: Field; }
+  .vault-search .vault-search-button[aria-pressed="true"] { border-color: Highlight; }
+  .vault-search-options button::before { forced-color-adjust: none; background: ButtonText; }
+}
 .vault-filter select { width: auto; max-width: 40%; min-width: 0; }
 .catalog-field .inline > :first-child { flex: 1; min-width: 0; }
 .catalog-value { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -102,6 +168,8 @@ input[type="checkbox"]:checked { background: var(--fg); border-color: var(--fg);
 button.quiet { border: 0; padding: 2px 5px; background: none; color: var(--muted); font-size: 11px; }
 button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }
 .vault-section + .vault-section { margin-top: 16px; }
+.vault-sections { padding-inline: 6px 4px; }
+.vault-sections .section-heading, .vault-sections .section-empty { margin-inline: 6px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 5px; font-size: 12px; font-weight: 600; }
 .settings-heading { justify-content: space-between; align-items: center; min-height: 36px; margin-bottom: 12px; }
 .settings-heading .link { padding-inline: 6px; }
@@ -177,7 +245,20 @@ button.settings-link:focus-visible { outline-offset: -2px; }
 .open-website:hover, .open-website:focus-visible { color: var(--fg); }
 .open-website:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
 .login-card .row { padding: 0; }
-.login-card .actions > button { display: inline-grid; place-items: center; min-height: 22px; padding-block: 3px 1px; line-height: 1; }
+.login-card .actions button { display: inline-grid; place-items: center; min-height: 24px; padding-block: 2px; line-height: 1; }
+.login-account { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 6px; }
+.login-identity { display: flex; align-items: center; gap: 4px; }
+.login-frame-host, .login-meta { grid-column: 1 / -1; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.login-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 11px; }
+.login-meta :is(.tag, .totp) { padding: 0; font-size: inherit; }
+.login-group { padding: 0; border: 0; }
+.login-group > :is(.login-name, .login-site) { margin-inline: 9px; }
+.login-group .login-account { padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.login-group .login-account + .login-account { margin-top: 4px; }
+@media (max-width: 260px) {
+  .login-account { grid-template-columns: minmax(0, 1fr); }
+  .login-account .actions { flex-wrap: wrap; }
+}
 .login-name + .row, .login-site + .row, .login-card .row + .row { margin-top: 3px; }
 .login-username { color: var(--muted); }
 .vault-account .actions { flex: none; }
@@ -186,8 +267,6 @@ button.settings-link:focus-visible { outline-offset: -2px; }
 .vault i { flex: none; width: 7px; height: 7px; }
 .vault span { overflow: hidden; text-overflow: ellipsis; }
 .inline select { width: auto; max-width: 140px; }
-.info small .tag { padding: 0; }
 button.danger { margin-left: auto; color: var(--err); border-color: var(--err); }
 button.danger:hover:not(:disabled) { background: var(--err); border-color: var(--err); color: var(--bg); }
-.info .totp { padding: 0; }
 select { padding-right: 22px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: right 12px center, right 8px center; background-size: 4px 4px; background-repeat: no-repeat; }

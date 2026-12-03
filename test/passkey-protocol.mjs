@@ -1,4 +1,5 @@
 import * as bw from '../bw.js';
+import { validPasskeyOptions } from '../background/passkey-options.js';
 import assert from 'node:assert/strict';
 import nodeCrypto from 'node:crypto';
 
@@ -48,6 +49,35 @@ await assert.rejects(bw.passkeyGet(created.passkey, { challenge, userVerificatio
 const verifiedAssertion = await bw.passkeyGet(created.passkey, { challenge, userVerification: 'required' }, 'https://example.com', true);
 
 assert.equal(fromB64u(verifiedAssertion.response.authenticatorData)[32], 0x1d);
+
+// An RP can present a modern passkey and legacy security keys in the same request.
+const origin = 'https://login.example.com', rpId = 'example.com';
+const appid = 'https://legacy.example.net/u2f';
+const options = { challenge, rpId, userVerification: 'required', allowCredentials: [
+  { type: 'public-key', id: 'bGVnYWN5', transports: ['usb'] },
+  { type: 'public-key', id: created.result.id, transports: ['internal', 'hybrid'] },
+] };
+const optional = [{ appid }, { prf: {} }, { prf: { evalByCredential: {} } }, { appid, prf: {} }];
+assert.deepEqual(optional.map(extensions => validPasskeyOptions('get', { ...options, extensions })),
+  [true, true, true, true], 'a legacy AppID or PRF request without evaluation can use the RP-scoped passkey');
+
+const request = { ...options, extensions: { appid, prf: {} } };
+assert.equal(bw.passkeyMatches(created.passkey, rpId, request), true);
+assert.equal(bw.passkeyMatches(created.passkey, 'legacy.example.net', request), false);
+assert.equal(bw.passkeyMatches(created.passkey, rpId, { ...request, allowCredentials: [options.allowCredentials[0]] }), false);
+const assertion = await bw.passkeyGet(created.passkey, request, origin, true);
+assert.deepEqual(assertion.clientExtensionResults, {}, 'the provider claims neither a legacy AppID nor a PRF result');
+assert.deepEqual(fromB64u(assertion.response.authenticatorData).subarray(0, 32), nodeCrypto.createHash('sha256').update(rpId).digest());
+
+const input = { first: 'c2FsdA' };
+for (const prf of [{ eval: input }, { evalByCredential: { [created.result.id]: input } }]) {
+  assert.equal(validPasskeyOptions('get', { ...options, extensions: { appid, prf } }), false,
+    'PRF evaluation must reach an authenticator that can return the secret');
+}
+assert.equal(validPasskeyOptions('create', { ...verificationOptions, pubKeyCredParams: [{ alg: -7 }],
+  user: { ...verificationOptions.user, displayName: 'Ben' }, extensions: { prf: {} } }), false, 'PRF registration needs a capable authenticator');
+assert.equal(validPasskeyOptions('get', { ...request, allowCredentials: [options.allowCredentials[0]] }), false,
+  'a hardware-only allow list still uses the browser');
 
 assert.deepEqual(bw.credIdBytes('b64.AAEC'), new Uint8Array([0, 1, 2]));
 

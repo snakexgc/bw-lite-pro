@@ -8,6 +8,9 @@
   "vaultSshInvalidKey": {"message": "This private key could not be read."},
   "vaultSshUnsupportedKey": {"message": "This SSH key type is unavailable."},
   "shareViaLink": { "message": "Share via link" },
+  "shareButton": { "message": "Share" },
+  "shareChecking": { "message": "Checking sharing availability…" },
+  "shareCheckFailed": { "message": "Could not check sharing availability. Reopen the vault to retry." },
   "shareCreateCopy": { "message": "Create and copy link" },
   "shareOneTime": { "message": "One-time share" },
   "shareExistingLinks": { "message": "Active links" },
@@ -674,6 +677,36 @@
   },
   "searchAllLogins": {
     "message": "Search all items"
+  },
+  "searchPrefixHint": {
+    "message": "Start with w: for websites, n: for names, !w: to exclude websites, or !n: to exclude names"
+  },
+  "searchMatchOptions": {
+    "message": "Search match options"
+  },
+  "searchMatchCase": {
+    "message": "Match case"
+  },
+  "searchWholeWord": {
+    "message": "Match whole word"
+  },
+  "searchUseRegex": {
+    "message": "Use regular expression"
+  },
+  "searchClear": {
+    "message": "Clear search"
+  },
+  "searchInProgress": {
+    "message": "Searching…"
+  },
+  "searchRegexInvalid": {
+    "message": "Invalid regular expression"
+  },
+  "searchRegexTimeout": {
+    "message": "The regular expression took too long. Try a more specific pattern."
+  },
+  "searchFailed": {
+    "message": "Search failed. Try again."
   },
   "autofillSuggestions": {
     "message": "Autofill suggestions"

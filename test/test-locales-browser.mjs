@@ -3,8 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { cases } from './locales-browser/fixtures.mjs';
 import { checkFirstLoginAfterVerification, checkLogout, checkReloginAfterVerification } from './locales-browser/sessions.mjs';
-import { checkLocalizedVault, checkManualFill, checkPendingSave } from './locales-browser/vault.mjs';
+import { checkChineseAccountCards, checkLocalizedVault, checkManualFill, checkPendingSave } from './locales-browser/vault.mjs';
 import { checkVerification } from './locales-browser/verification.mjs';
+import { checkAdvancedVaultSearch } from './locales-browser/search.mjs';
 
 const extension = fileURLToPath(new URL('../', import.meta.url));
 
@@ -37,6 +38,10 @@ for (const locale of cases) {
     await checkLocalizedVault(page, locale, manifest);
     await checkManualFill(context, worker, locale);
     await checkPendingSave(context, worker, url, locale);
+    if (locale.browser === 'zh-CN') {
+      await checkChineseAccountCards(page);
+      await checkAdvancedVaultSearch(page);
+    }
   } finally {
     await context.close();
   }

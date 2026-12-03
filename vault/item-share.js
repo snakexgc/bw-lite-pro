@@ -2,7 +2,8 @@ import { cipherCollectionIds, clearKey, loginOrganizationKey } from '../bw.js';
 import { serverFeature } from '../platform/server-features.js';
 import { readItem } from '../transfer/cipher-codec.js';
 
-export const itemSharingEnabled = (client, key, authorize) => serverFeature(client, key, 'pm-34203-temporary-item-sharing', authorize);
+export const itemSharingEnabled = (client, key, authorize, onVerified) =>
+  serverFeature(client, key, 'pm-34203-temporary-item-sharing', authorize, onVerified);
 
 export function canShareItem(policy, raw) {
   if (!policy?.premium || policy.disabled || !policy.itemSharing || !policy.types.includes('item') || policy.whoCanAccess === 1 ||

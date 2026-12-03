@@ -1,6 +1,6 @@
 import { http, https, session } from './platform.js';
 import { withStateLock } from '../coord.js';
-import { readSelected, stateVersion, vault } from './vault.js';
+import { markUsed, readSelected, stateVersion, vault } from './vault.js';
 import * as bw from '../bw.js';
 
 // page directly. The origin comes from Chrome (sender.origin), never from the page.
@@ -43,6 +43,29 @@ async function discoverPasskeys(v, rpId, options) {
   return v.version === stateVersion ? rows : [];
 }
 
+// A top-level field choice supplies presence. Fresh verification and imported signature-counter writes use the extension window.
+async function inlineAssertion(request, slot, v) {
+  const { selection, options, origin, rpId, id, tabId, documentId, frameId, contextId } = request;
+  if (!selection?.userPresent || options.userVerification !== 'discouraged') return null;
+  const item = v.items.find(i => i.a === selection.account && i.id === selection.cipher);
+  if (!item || item.reprompt) return null;
+  const cancel = { bwliteRes: id, error: { name: 'NotAllowedError', message: 'Cancelled' } };
+  const selected = await readSelected(item, 'passkey', v);
+  const credential = selected?.data.passkeys?.find(p => p.credentialId === selection.credential && p.discoverable === 'true' &&
+    bw.passkeyMatches(p, rpId, options));
+  if (!credential || selected.data.reprompt) return cancel;
+  if (Number(credential.counter || 0) !== 0) return null;
+  const current = async () => {
+    const [handoff, active, valid] = await Promise.all([session.get(slot), chrome.tabs.sendMessage(tabId,
+      { bwliteInlineActive: id, contextId }, documentId ? { documentId } : { frameId }).catch(() => false), selected.current()]);
+    return valid && active === true && handoff[slot]?.id === id && Date.now() < request.expires;
+  };
+  if (!await current()) return cancel;
+  const result = await bw.passkeyGet(credential, options, origin, false, request);
+  if (!await markUsed(item, v.version) || !await current()) return cancel;
+  return { bwliteRes: id, result };
+}
+
 async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection, crossOrigin, topOrigin, contextId }, { origin, tab, documentId, frameId = 0 }) {
   const fallback = bwliteDiscover ? [] : { bwliteRes: bwliteReq, fallback: true };
   let page;
@@ -68,22 +91,29 @@ async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection,
         r.credential === selection.credential)) return fallback;
   }
   if (version !== stateVersion) return fallback;
-  const key = crypto.randomUUID();
+  const key = crypto.randomUUID(), slot = `pk:${key}`;
+  const request = { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId, frameId, contextId,
+    ...(crossOrigin && { crossOrigin, topOrigin }), ...(selection && { selection: { ...selection,
+      userPresent: selection.userPresent === true && frameId === 0 && !crossOrigin && !!contextId } }),
+    checkVaults: !selection && (kind === 'get' || !!o.excludeCredentials?.length),
+    expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3) };
   // One window per tab; the lock makes check-and-set atomic against a page firing many requests at once. The window
   // closes itself at `expires` (page.js uses the same clamp plus slack), so a stale record frees the tab.
   const busy = await withStateLock(async () => {
     if ((await pendingPasskeys()).some(([, r]) => r?.tabId === tab.id && r.expires > Date.now())) return true;
-    await session.set({ [`pk:${key}`]: { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId, frameId, contextId,
-      ...(crossOrigin && { crossOrigin, topOrigin }), ...(selection && { selection }),
-      checkVaults: !selection && (kind === 'get' || !!o.excludeCredentials?.length),
-      expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3) } });
+    await session.set({ [slot]: request });
   });
   if (busy) return { bwliteRes: bwliteReq, error: { name: 'NotAllowedError', message: 'A passkey request is already pending' } };
-  if (version !== stateVersion) return session.remove(`pk:${key}`).then(() => fallback);
+  if (version !== stateVersion) return session.remove(slot).then(() => fallback);
   try {
+    const assertion = await inlineAssertion(request, slot, v);
+    if (assertion) {
+      await session.remove(slot);
+      return assertion;
+    }
     await chrome.windows.create({ url: `popup.html#pk=${key}`, type: 'popup', width: 410, height: 320 });
   } catch (e) {
-    await session.remove(`pk:${key}`);
+    await session.remove(slot);
     throw e;
   }
   return null;

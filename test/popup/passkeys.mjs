@@ -85,6 +85,17 @@ assert.equal(passkeyPopup.sent.at(-1)[1].bwliteRes, 'use-request', 'passkey Use 
 
 assert.deepEqual(passkeyPopup.sent.at(-1)[1].result, { id: 'credential-result' });
 
+const inlineRequest = { ...pkRequest, options: { ...pkRequest.options, userVerification: 'required' },
+  contextId: 'document', frameId: 0, selection: { account: 'acct', cipher: 'cipher', credential: 'b64.AAEC', userPresent: true } };
+const inlineVerification = await makePopup('#pk=inline', {
+  local: { accounts: [passkeyAccount], 'acct:c:cipher': { id: 'cipher', type: 1, login: { fido2Credentials: [cipherCredential] } } },
+  session: { 'acct:key': popupKey, 'acct:summary8': popupSummary(passkeyItem), 'pk:inline': inlineRequest },
+});
+await inlineVerification.api.start();
+assert.ok(findButton(inlineVerification.app, 'Continue'), 'inline selection goes directly to user verification');
+assert.equal(findButton(inlineVerification.app, 'Use'), null);
+assert.ok(!inlineVerification.sent.some(([, message]) => message.result), 'selection alone cannot satisfy required user verification');
+
 const expiryPk = await makePopup('#pk=expiry', { session: { 'pk:expiry': { ...pkRequest, id: 'expiry-request', expires: Date.now() + 20 } } });
 
 await expiryPk.api.start();

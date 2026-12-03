@@ -8,6 +8,9 @@
   "vaultSshInvalidKey": {"message": "无法读取此私钥。"},
   "vaultSshUnsupportedKey": {"message": "不支持此 SSH 密钥类型。"},
   "shareViaLink": { "message": "通过链接分享" },
+  "shareButton": { "message": "分享" },
+  "shareChecking": { "message": "正在确认是否可以分享…" },
+  "shareCheckFailed": { "message": "暂时无法确认分享权限，重新打开密码库可重试。" },
   "shareCreateCopy": { "message": "创建并复制链接" },
   "shareOneTime": { "message": "仅可访问一次" },
   "shareExistingLinks": { "message": "现有链接" },
@@ -674,6 +677,36 @@
   },
   "searchAllLogins": {
     "message": "搜索所有项目"
+  },
+  "searchPrefixHint": {
+    "message": "在开头使用 w: 搜网址、n: 搜名称、!w: 排除网址、!n: 排除名称"
+  },
+  "searchMatchOptions": {
+    "message": "搜索匹配选项"
+  },
+  "searchMatchCase": {
+    "message": "区分大小写"
+  },
+  "searchWholeWord": {
+    "message": "全字匹配"
+  },
+  "searchUseRegex": {
+    "message": "使用正则表达式"
+  },
+  "searchClear": {
+    "message": "清除搜索"
+  },
+  "searchInProgress": {
+    "message": "正在搜索…"
+  },
+  "searchRegexInvalid": {
+    "message": "正则表达式无效"
+  },
+  "searchRegexTimeout": {
+    "message": "正则搜索耗时过长。请缩小表达式的匹配范围。"
+  },
+  "searchFailed": {
+    "message": "搜索失败。请重试。"
   },
   "autofillSuggestions": {
     "message": "自动填充建议"

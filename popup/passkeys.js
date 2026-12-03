@@ -96,32 +96,39 @@ function passkeyView() {
 
   if (kind === 'get') {
     const choice = request.selection;
-    const rows = mine.filter(m => (!choice || (choice.account === m.i.a && choice.cipher === m.i.id && choice.credential === m.p.credentialId)) &&
-      bw.passkeyMatches(m.p, rpId, o)).map(({ i, p }) =>
-      pkRow(p.userName || i.username || t('noUsername'), `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
-        action(t('use'), true, () => confirm(acct(i.a), i, (verified, key) => withStateLock(async () => {
-          const selected = await loadItem(i, 'passkey');
-          const index = selected.passkeys?.findIndex(c => c.credentialId === p.credentialId && c.rpId?.toLowerCase() === rpId);
-          const credential = selected.passkeys?.[index];
-          if (!credential || !await itemIsCurrent(i, key) || !await authorized(i.a, key)) return answer(CANCEL);
-          if ((choice || !o.allowCredentials?.length) && credential.discoverable !== 'true') return answer(CANCEL);
-          const counter = Number(credential.counter || 0);
-          if (!Number.isSafeInteger(counter) || counter < 0 || counter >= 0xffffffff) throw new Error(t('passkeyCounterInvalid'));
-          if (counter) {
-            await syncAccount(acct(i.a));
-            if (!await itemIsCurrent(i, key) || !await authorized(i.a, key)) throw new Error(t('loginChanged'));
-            credential.counter = String(counter + 1);
-          }
-          const result = await bw.passkeyGet(credential, o, origin, verified, request);
-          if (counter) {
-            const item = await loadItem(i, 'edit');
-            if (!await saveItem(acct(i.a), item, { ...item, passkeyCounter: { index, value: counter + 1 } },
-              () => authorized(i.a, key))) return answer(CANCEL);
-          } else if (!await itemIsCurrent(i, key)) return answer(CANCEL);
-          await markUsed(i);
-          if (!await authorized(i.a, key)) return answer(CANCEL);
-          await answer({ result });
-        }, 'bwlite:manual:' + i.a)))));
+    const matches = mine.filter(m => (!choice || (choice.account === m.i.a && choice.cipher === m.i.id && choice.credential === m.p.credentialId)) &&
+      bw.passkeyMatches(m.p, rpId, o));
+    const use = ({ i, p }) => confirm(acct(i.a), i, (verified, key) => withStateLock(async () => {
+      const selected = await loadItem(i, 'passkey');
+      const index = selected.passkeys?.findIndex(c => c.credentialId === p.credentialId && c.rpId?.toLowerCase() === rpId);
+      const credential = selected.passkeys?.[index];
+      if (!credential || !await itemIsCurrent(i, key) || !await authorized(i.a, key)) return answer(CANCEL);
+      if ((choice || !o.allowCredentials?.length) && credential.discoverable !== 'true') return answer(CANCEL);
+      const counter = Number(credential.counter || 0);
+      if (!Number.isSafeInteger(counter) || counter < 0 || counter >= 0xffffffff) throw new Error(t('passkeyCounterInvalid'));
+      if (counter) {
+        await syncAccount(acct(i.a));
+        if (!await itemIsCurrent(i, key) || !await authorized(i.a, key)) throw new Error(t('loginChanged'));
+        credential.counter = String(counter + 1);
+      }
+      const result = await bw.passkeyGet(credential, o, origin, verified, request);
+      if (counter) {
+        const item = await loadItem(i, 'edit');
+        if (!await saveItem(acct(i.a), item, { ...item, passkeyCounter: { index, value: counter + 1 } },
+          () => authorized(i.a, key))) return answer(CANCEL);
+      } else if (!await itemIsCurrent(i, key)) return answer(CANCEL);
+      await markUsed(i);
+      if (!await authorized(i.a, key)) return answer(CANCEL);
+      await answer({ result });
+    }, 'bwlite:manual:' + i.a));
+    if (choice?.userPresent && !request.frameId && request.contextId) {
+      if (matches.length !== 1) return answer(CANCEL);
+      if (request.usingSelection) return;
+      request.usingSelection = true;
+      return Promise.resolve(use(matches[0])).catch(() => answer(CANCEL));
+    }
+    const rows = matches.map(m => pkRow(m.p.userName || m.i.username || t('noUsername'),
+      `${m.i.name}${multi ? ` · ${acct(m.i.a)?.label}` : ''}`, action(t('use'), true, () => use(m))));
     return show(t('signInWithPasskey'), rows.length ? t('passkeysFor', rpId) : t('noPasskeys', rpId), rows);
   }
 

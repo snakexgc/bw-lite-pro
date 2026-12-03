@@ -4,6 +4,8 @@ import * as bw from '../bw.js';
 const validDescriptor = (d) => d && typeof d === 'object' && typeof d.id === 'string' && d.id.length > 0 && d.id.length < 1000
   && (d.transports === undefined || Array.isArray(d.transports) && d.transports.every((t) => typeof t === 'string'));
 
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 function validUserHandle(handle) {
   if (typeof handle !== 'string' || !/^[\w-]{2,86}$/.test(handle)) return false;
   try {
@@ -17,8 +19,16 @@ const supportedPasskeyOptions = (kind, o) => {
   const preference = kind === 'get' ? o.userVerification : o.authenticatorSelection?.userVerification;
   if (preference !== undefined && !['required', 'preferred', 'discouraged'].includes(preference)) return false;
   if (o.authenticatorSelection?.authenticatorAttachment === 'cross-platform' || o.attestation === 'enterprise') return false;
-  if (o.extensions?.prf || o.extensions?.largeBlob?.support === 'required' || o.extensions?.largeBlob?.write !== undefined ||
-      o.extensions?.largeBlob?.read || o.extensions?.appidExclude || (kind === 'get' && o.extensions?.appid)) return false;
+  // A legacy U2F AppID may accompany ordinary RP-scoped credentials. We sign only for the RP ID and omit the extension output.
+  const { appid, appidExclude, largeBlob, prf } = o.extensions ?? {};
+  if ((kind === 'get' && appid !== undefined && typeof appid !== 'string') || appidExclude ||
+      largeBlob?.support === 'required' || largeBlob?.write !== undefined || largeBlob?.read) return false;
+  if (prf !== undefined) {
+    // Empty assertion inputs request no PRF output. Creation and actual evaluations need a PRF-capable authenticator.
+    const byCredential = prf?.evalByCredential;
+    if (kind !== 'get' || !isRecord(prf) || prf.eval !== undefined ||
+        (byCredential !== undefined && (!isRecord(byCredential) || Object.keys(byCredential).length))) return false;
+  }
   if (kind === 'get' && Array.isArray(o.allowCredentials) && o.allowCredentials.length &&
       o.allowCredentials.every(d => Array.isArray(d?.transports) && d.transports.length && !d.transports.includes('internal'))) return false;
   return kind === 'get' || kind === 'create';

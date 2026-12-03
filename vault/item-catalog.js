@@ -3,7 +3,7 @@ import { cipherBlob, openCipherBlob } from '../cipher-blob.js';
 import { readItem, types } from '../transfer/cipher-codec.js';
 import { attachmentDetails } from '../vault-login-details.js';
 import { vaultResponse } from './sync-response.js';
-import { verifiedLoginUris } from './login-reader.js';
+import { blobLoginUris, verifiedLoginUris } from './login-reader.js';
 import { allowedItemType } from './item-types.js';
 
 const category = raw => raw.deletedDate ? 'trash' : raw.archivedDate ? 'archive' : 'active';
@@ -25,11 +25,15 @@ async function withOwner(raw, profile, key, action) {
   finally { if (owner !== key) clearKey(owner); }
 }
 
-async function itemName(raw, owner) {
+async function itemDescription(raw, owner, profile) {
   const key = raw.key ? await decrypt(raw.key, owner) : owner;
   try {
     const type = types[raw.type], blob = cipherBlob(raw, type);
-    return blob ? (await openCipherBlob(blob, key, decrypt, unb64, type)).name : await decStr(raw.name, key);
+    const content = blob && await openCipherBlob(blob, key, decrypt, unb64, type);
+    const name = content ? content.name : await decStr(raw.name, key);
+    if (raw.type !== 1) return { name };
+    const { uris } = content ? blobLoginUris(content.typeData) : await verifiedLoginUris(raw, key, profile);
+    return { name, uris };
   } finally { if (key !== owner) clearKey(key); }
 }
 
@@ -64,7 +68,7 @@ export async function catalogItems(storage, id, key) {
       if (raw.type === 1 && group === 'active' && !restricted) continue;
       let description;
       try { description = await withOwner(raw, profile, key, async owner => restricted ? restrictedDescription(raw, profile, owner)
-        : { name: await itemName(raw, owner) }); }
+        : itemDescription(raw, owner, profile)); }
       catch { continue; }
       items.push({ id: raw.id, a: id, type: raw.type, ...description, ...(restricted && { restricted: true }), group, rev: raw.revisionDate,
         favorite: !!raw.favorite, reprompt: raw.reprompt === 1, hidden: raw.viewPassword === false });

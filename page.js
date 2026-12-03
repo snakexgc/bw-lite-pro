@@ -83,7 +83,7 @@
   }
   const wrap = (kind) => async function (o) {
     if (!o?.publicKey || (o.mediation === 'conditional' && kind === 'create') ||
-        o.mediation === 'silent' || o.mediation === 'immediate') return native[kind](o);
+        o.mediation === 'silent' || o.mediation === 'immediate' || (kind === 'get' && o.uiMode === 'immediate')) return native[kind](o);
     if (o.mediation === 'conditional') return conditionalGet(o);
     const r = await ask(kind, o.publicKey, o.signal, false);
     if (r.fallback) return native[kind](o);

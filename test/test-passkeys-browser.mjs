@@ -208,25 +208,57 @@ export async function checkWebsitePasskey(context, masterPassword) {
     const opened = context.waitForEvent('page');
     await start('create', 'required');
     const id = await approve(await opened, 'Save as new login', true);
-    for (const [uv, conditional] of [['required', false], ['discouraged', true]]) {
-      const picker = context.waitForEvent('page');
-      await start('get', uv, conditional);
-      if (conditional) {
-        assert.equal(context.pages().some(p => p.url().includes('#pk=')), false);
-        await site.getByLabel('Account').click();
-        const menu = site.locator('[data-bwlite-menu]');
-        await menu.click({ position: { x: 20, y: 14 } });
-      }
-      assert.equal(await approve(await picker, 'Use', uv === 'required'), id);
-    }
+    const explicit = context.waitForEvent('page');
+    await start('get', 'required');
+    assert.equal(await approve(await explicit, 'Use', true), id);
+
+    const account = site.getByLabel('Account'), menu = site.locator('[data-bwlite-menu]');
+    const openedWindows = [];
+    const recordWindow = page => openedWindows.push(page);
+    context.on('page', recordWindow);
+    try {
+      // The RP can start conditional mediation after a plain username field already has focus.
+      await account.evaluate(el => el.autocomplete = 'username');
+      await account.click();
+      await start('get', 'discouraged', true, id);
+      await site.locator('[data-bwlite-menu]:popover-open').waitFor();
+      await menu.evaluate(el => el.click());
+      await account.dispatchEvent('keydown', { key: 'ArrowDown' });
+      await account.dispatchEvent('keydown', { key: 'Enter' });
+      const settled = await site.evaluate(() => Promise.race([window.fixtureResult.then(() => true),
+        new Promise(resolve => setTimeout(() => resolve(false), 100))]));
+      assert.equal(settled, false, 'page-generated events cannot choose a passkey');
+      await menu.click({ position: { x: 20, y: 14 } });
+      const direct = await result();
+      assert.equal(direct.ok, true, JSON.stringify(direct));
+      assert.equal(direct.id, id);
+      assert.equal(openedWindows.length, 0, 'selecting the inline passkey completes the assertion on the website');
+    } finally { context.removeListener('page', recordWindow); }
+
+    // A site requesting verification still requires the master password, without a second credential choice.
+    await account.evaluate(el => el.autocomplete = 'username webauthn');
+    await start('get', 'required', true, id);
+    await account.click();
+    await site.locator('[data-bwlite-menu]:popover-open').waitFor();
+    const verifying = context.waitForEvent('page');
+    await account.press('ArrowDown');
+    await account.press('Enter');
+    const verification = await verifying;
+    await verification.locator('input[type=password]').fill(masterPassword);
+    assert.equal(await verification.getByRole('button', { name: 'Use', exact: true }).count(), 0);
+    await verification.getByRole('button', { name: 'Continue', exact: true }).click();
+    const verified = await result();
+    assert.equal(verified.ok, true, JSON.stringify(verified));
+    assert.equal(verified.id, id);
     // Abort an existing picker, then start another request immediately on the same tab.
     const pending = context.waitForEvent('page');
     await start('get', 'required');
     const abandoned = await pending;
     await abandoned.getByRole('button', { name: 'Use', exact: true }).waitFor();
+    const closed = abandoned.waitForEvent('close');
     await site.evaluate(() => fixtureAbort.abort());
     assert.equal((await result()).error, 'AbortError');
-    await abandoned.waitForEvent('close');
+    await closed;
     const replace = context.waitForEvent('page');
     await start('create', 'discouraged');
     const replacePicker = await replace;

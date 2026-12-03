@@ -132,7 +132,7 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
   assert.equal(await site.locator('#password').inputValue(), 'saved-password', 'typing the username moves that account to the first row');
 });
 
-test('touching field bubbles wrap full URLs and keep keyboard handling scoped to OTP previews', async t => {
+test('field suggestions wrap full URLs and preserve website Enter handling until a passkey or OTP is selected', async t => {
   const page = await fixture(t, '<style>input{box-sizing:border-box;width:min(400px,90vw)}</style>' +
     '<form><input id="user" autocomplete="username webauthn">' + current + '<button>Sign in</button></form>', '/login');
   const uri = 'https://forms.example.test/login?returnTo=' + 'saved-path/'.repeat(38) + '#account';
@@ -143,7 +143,9 @@ test('touching field bubbles wrap full URLs and keep keyboard handling scoped to
       if (this.hasAttribute('data-bwlite-menu')) window.observedMenu = shadow;
       return shadow;
     };
-    window.bwlitePasskeyChoices = async () => [{ username: 'same@example.test', name: 'Team key', credential: 'fixture' }];
+    window.bwliteHasPendingPasskey = () => window.pendingPasskey === true;
+    window.bwlitePasskeyChoices = async () => window.pendingPasskey
+      ? [{ username: 'same@example.test', name: 'Team key', credential: 'fixture' }] : [];
     window.bwliteChoosePasskey = entry => { window.chosenPasskey = entry.credential; };
     const rows = [{ k: 'first', username: 'same@example.test', uri }, { k: 'last', username: 'last@example.test', uri }];
     chrome.runtime.sendMessage = async message => {
@@ -171,9 +173,11 @@ test('touching field bubbles wrap full URLs and keep keyboard handling scoped to
     assert.equal(await page.evaluate(() => window.submits), submits + 1, 'ordinary account suggestions leave Enter to the website');
     assert.equal(await input.evaluate(node => node === document.activeElement), true);
     assert.equal(await page.evaluate(() => window.filled ?? window.chosenPasskey), undefined);
+    await page.evaluate(() => { window.pendingPasskey = true; bwliteRefreshPasskeys(); });
+    await page.locator('[data-bwlite-menu]:popover-open').waitFor();
     await menu.click({ position: { x: 12, y: 10 } });
     assert.equal(await page.evaluate(() => window.chosenPasskey), 'fixture');
-    await page.evaluate(() => { window.chosenPasskey = undefined; });
+    await page.evaluate(() => { window.chosenPasskey = undefined; window.pendingPasskey = false; });
     await input.click();
     await menu.waitFor();
     await input.press('Escape');
