@@ -2,13 +2,14 @@
 
 核对日期为 2026-12-03。浏览器参照是 `D:/gitrepo/clients` 的 `e8e22668a84ff48bb5d5f29412d5cb2f3d8e79f4`，版本 2026.12.0。该检出固定的 `@bitwarden/sdk-internal` 是 `0.2.0-main.1269`。下文从浏览器事件、表单提交和后台任务一路追踪到 TypeScript API 服务或 Rust SDK 的 HTTP 调用。项目旧文档与源代码注释均未作为协议依据。
 
-运行时共有 **23 组固定的 HTTP 方法和路径模板，另有 1 种向存储服务的动态 PUT**。同一方法和路径只计一次，包括密码登录和刷新令牌。表中的「Cloud」表示实际使用测试账号访问美国区并检查结果，「VW」表示本地 Vaultwarden 1.37.4 服务端联测，「模拟」表示拦截 HTTP 后断言参数、响应或界面。其中 15 组固定方法与路径已通过 Cloud 测试。测试账号为免费个人账号，实际同步到 0 个成员组织、0 个可写集合。不同测试覆盖同一路径的不同分支。
+运行时共有 **24 组固定的 HTTP 方法和路径模板，另有 1 种向存储服务的动态 PUT**。同一方法和路径只计一次，包括密码登录和刷新令牌。表中的「Cloud」表示实际使用测试账号访问美国区并检查结果，「VW」表示本地 Vaultwarden 1.37.4 服务端联测，「模拟」表示拦截 HTTP 后断言参数、响应或界面。其中 15 组固定方法与路径已通过 Cloud 测试。测试账号为免费个人账号，实际同步到 0 个成员组织、0 个可写集合。不同测试覆盖同一路径的不同分支。
 
 ## 身份、设备验证与同步
 
 | 方法与路径 | 本扩展的触发位置、数据与界面 | 官方浏览器执行路径 | 验证 |
 |---|---|---|---|
 | GET API `/config` | 添加账号时按设备及 API 地址缓存预登录开关，决定使用哪种预登录传输。登录后按账号授权读取项目临时分享和 SSH ECDSA 功能开关。 | `ConfigApiService.get`、`DefaultConfigService.renewConfig` 和 `DefaultPasswordPreloginService.getPreloginData$` | Cloud、模拟 |
+| GET API `/accounts/profile` | 解锁后展示分享入口前按账号授权读取一次，与 `/config` 的开关共用一小时缓存，重开弹窗复用。`premium` 或 `premiumFromOrganization` 任一为 true 才算该视图确认付费资格，再与 access token 的 `premium` claim 合并：claim 只覆盖个人订阅，组织授予的 Premium 不受它否决。确认符合条件后才显示分享按钮，其他状态不占用按钮空间。 | 官方浏览器扩展不读取；只有网页密码库的账户资料页经 `ApiService.getProfile` 调用 | 模拟、自托管官方服务器实测 |
 | POST Identity `/accounts/prelogin/password` | `auth/prelogin.js` 发送规范化邮箱。读取 KDF 算法和参数，SDK 分支使用服务器 salt。参数过弱或不支持时在登录页报告错误。 | `libs/common/src/auth/password-prelogin/` 下的服务和模型，`libs/legacy-crypto/src/models/kdf-config.ts` | Cloud、VW、模拟 |
 | POST Identity `/connect/token` | `auth/password-grant.js` 用表单编码发送密码派生证明、浏览器客户端及设备信息。二步验证和新设备确认回到同一入口。成功后用账号解锁参数打开密钥。`auth/session.js` 在刷新时发送 refresh token 和原客户端 ID。 | `PasswordLoginStrategy`、`token.request.ts`、`password-token.request.ts`、`ApiService.postIdentityToken/refreshAccessToken` | Cloud 密码、新设备、刷新；VW、模拟 |
 | POST API `/two-factor/send-email-login` | 选择邮件验证时发送一次，可手动重发。请求含邮箱、主密码派生证明和设备标识，表单显示服务端给出的脱敏收件地址。 | `TwoFactorAuthEmailComponent.sendEmail` → `DefaultTwoFactorApiService.postTwoFactorEmail` | Chromium 模拟 |
@@ -65,7 +66,7 @@ SSH 编辑器可本地生成 Ed25519，也可从私钥派生公钥和指纹。Op
 | PUT API `/sends/{id}/remove-password` | 确认移除原链接的密码或邮件验证。空请求体，刷新后的状态回到列表。 | `SendApiService.removeAuth` → `remove_password.rs:remove_send_password` | Cloud 密码、VW、模拟 |
 | DELETE API `/sends/{id}` | 用户确认删除，或为失败的文件上传回收刚预留的 Send。清理失败会提示。 | `SendApiService.delete/rollbackFileSend` → `delete.rs` | Cloud 用户删除、VW、失败模拟 |
 
-项目临时分享调用同一个 POST。付费资格、认证配置开关、来源状态和集合分享权限共同决定入口是否显示。项目快照不含通行密钥、密码历史或附件。打包浏览器测试用有权限的账号数据创建、复制和删除快照，并验证免费及关闭开关的情形。测试账号的美国区已开启该功能开关，账号没有 Premium。 [官方项目分享入口](../../clients/libs/tools/share/src/services/share-link.service.ts) · [官方 Send 服务](../../clients/libs/common/src/tools/send/services/send-api.service.ts) · [本扩展分享界面](../popup/item-share.js)
+项目临时分享调用同一个 POST。付费资格、认证配置开关、来源状态和集合分享权限共同决定入口是否显示。其中付费资格要求三处来源一致：sync profile、`GET /accounts/profile` 和 access token 的 `premium` claim 都不否认，提交前再核对一次。这样处理是因为实测的官方自托管服务器 2026.11.1 对同一账号返回 `profile.premium: true`，token 里却是 `premium: false`，并以 "Item type Sends require a premium membership" 拒绝该 POST；只看 sync profile 会显示一个必然失败的入口。项目快照不含通行密钥、密码历史或附件。打包浏览器测试用有权限的账号数据创建、复制和删除快照，并验证免费、关闭开关、资料接口否认、token 否认及组织授予 Premium 的情形。测试账号的美国区已开启该功能开关，账号没有 Premium。 [官方项目分享入口](../../clients/libs/tools/share/src/services/share-link.service.ts) · [官方 Send 服务](../../clients/libs/common/src/tools/send/services/send-api.service.ts) · [本扩展分享界面](../popup/item-share.js)
 
 详情按类型显示正文或文件名和大小、访问验证及允许的邮箱、次数上限、过期、删除时间、禁用状态和备注。策略结合个人及组织 Premium、政策豁免、允许类型、收件域和删除时限。公开接收页面由 Web Vault 打开，链接密钥留在 URL fragment。收件人获取令牌或下载文件的 API 仅出现在集成测试。本地 Azurite 通过 TLS 对有效 SAS 返回 201、对过期 SAS 返回 403，续签后重传成功，解密所得字节与原文件一致。真实 Cloud 账号无 Premium，文件预留成功、Azure SAS 上传、企业收件人限制及真实外部身份提供商均没有商业账号端到端证据。
 

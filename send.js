@@ -1,5 +1,8 @@
 import { api, b64, clearKey, decrypt, encrypt, encryptFile, wrapVaultKey } from './bw.js';
 import { sealCipherBlob } from './cipher-blob.js';
+import { protocolError } from './platform/crypto.js';
+import { boundedErrorJson } from './platform/http-errors.js';
+import { responseValue } from './platform/transport.js';
 import { toBlob, types } from './transfer/cipher-codec.js';
 import { EMAIL, NONE, PASSWORD, authType, checkAccess, fail, pathFor, passwordProof, readCachedSend, readSend,
   sendBase, sendKey, validId } from './send-model.js';
@@ -45,6 +48,11 @@ function validate(draft, original) {
   if (file?.size > 500 * 1024 * 1024) fail('sendFileTooLarge');
 }
 
+function itemDate(value) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+}
+
 async function writePayload(userKey, draft, original) {
   validate(draft, original);
   const auth = draft.authType ?? (draft.password ? PASSWORD : NONE);
@@ -78,7 +86,7 @@ async function writePayload(userKey, draft, original) {
         const content = { ...item.data, passwordHistory: [] };
         if (raw.type === 1) content.login = { ...content.login, fido2Credentials: [] };
         request.data = { encryptionVersion: 1, data: await sealCipherBlob(toBlob(content, types[raw.type]), key, wrapVaultKey, b64),
-          metadata: { itemId: raw.id, creationDate: raw.creationDate, revisionDate: raw.revisionDate,
+          metadata: { itemId: raw.id, creationDate: itemDate(raw.creationDate), revisionDate: itemDate(raw.revisionDate),
             folderName: item.folder ? await encrypt(item.folder, key) : undefined, organizationName: item.organization || undefined,
             collectionNames: item.collections?.length ? await Promise.all(item.collections.map(name => encrypt(name, key))) : undefined } };
       }
@@ -120,12 +128,33 @@ function verifyAuth(request, row) {
         request.emails.split(',').map(e => e.toLowerCase()).sort().join(','))) fail('sendAuthNotApplied');
 }
 
+async function itemSendCreationError(response) {
+  if (response.status !== 400)
+    return protocolError('apiFailed', `POST /sends failed (${response.status})`, 'POST', '/sends', response.status);
+  const json = await boundedErrorJson(response);
+  const nested = responseValue(json, 'ErrorModel');
+  for (const value of [responseValue(json, 'Message'), responseValue(nested, 'Message')]) {
+    if (typeof value !== 'string') continue;
+    const message = value.trim().toLowerCase();
+    if (message === 'item not found.') return protocolError('shareItemUnavailable', 'The vault item is unavailable for sharing');
+    if (message === 'item type sends are not yet enabled' || message === 'invalid send type' ||
+        message === 'sends with email verification is not supported')
+      return protocolError('shareServerUnsupported', 'The vault server does not support sharing items by link');
+    if (message === 'item type sends require a premium membership' || message === 'email verified sends require a premium membership')
+      return protocolError('sendEmailPremium', 'Email-verified sharing requires Premium');
+    if (message.startsWith('due to an enterprise policy'))
+      return protocolError('sendPolicyRestricted', 'The organization policy restricts this Send action');
+  }
+  return protocolError('shareServerRejected', 'The vault server rejected the share request (400)');
+}
+
 export async function createSend(session, userKey, draft, authorize, onSaved) {
   sendBase(session.server);
   await checkAccess(authorize);
   const { request, data } = await writePayload(userKey, draft);
   const reservation = data ? await api(session, '/sends/file/v2', 'POST', request, authorize, { sdk: true }) : null;
-  let row = data ? reservation?.sendResponse : await api(session, '/sends', 'POST', request, authorize, { sdk: true });
+  let row = data ? reservation?.sendResponse : await api(session, '/sends', 'POST', request, authorize,
+    { sdk: true, readError: draft.type === 'item' ? itemSendCreationError : undefined });
   if (!validId(row?.id)) fail('sendInvalidResponse');
   let shared;
   try {

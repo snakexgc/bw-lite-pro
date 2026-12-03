@@ -10,13 +10,14 @@ import { readLoginOptions } from '../login-options.js';
 import { createSend, deleteSend, sendLink } from '../send.js';
 import { readSend } from '../send-model.js';
 import { sendDraftError } from '../send-policy.js';
-import { canShareItem, itemSharingEnabled, shareSnapshot } from '../vault/item-share.js';
+import { accountPremium, canShareItem, itemSharingEnabled, premiumConfirmed, shareSnapshot } from '../vault/item-share.js';
 import { allowedItemType } from '../vault/item-types.js';
 import { vaultResponse } from '../vault/sync-response.js';
 import { organizationKeySource } from '../vault/profile.js';
 import { b64 } from '../bw.js';
 
 const changed = () => new Error(t('loginChanged'));
+const unconfirmed = () => new Error(t('shareCheckFailed'));
 const featureRequests = new WeakMap();
 
 function storedShareSource(item, stored, expected) {
@@ -38,27 +39,35 @@ async function shareSource(item, key, expected) {
   return await keyIsCurrent(item.a, key) ? storedShareSource(item, stored, expected) : null;
 }
 
-function shareFeature(account, key, cached) {
+// Sharing needs the server's feature flag and an account view that confirms Premium. Both answers are
+// reused across popup opens. The access token is read every time because it is refreshed while unlocked.
+function shareEligibility(account, key, cached) {
   const { id, server, email, protectedKey } = account;
+  const eligible = (enabled, view) => view && (enabled === true && premiumConfirmed(account.tokens?.access, view));
   if (cached?.server === server && cached.email === email && cached.protectedKey === protectedKey &&
-      cached.expires > Date.now()) return cached.enabled === true;
+      typeof cached.premium === 'boolean' && cached.expires > Date.now()) return eligible(cached.enabled, cached);
   let request = featureRequests.get(key);
   if (!request) {
-    const current = () => keyIsCurrent(id, key);
-    let verified = false;
-    request = itemSharingEnabled(sess(account), key, current, async (enabled, expires) => {
-      verified = true;
-      if (await current()) {
-        await session.set({ [id + ':itemShareFeature']: { server, email, protectedKey, enabled, expires } }).catch(() => {});
+    const client = sess(account), current = () => keyIsCurrent(id, key);
+    let expires, answer;
+    // The flag reports a denial and an unreachable server alike, so its callback marks a real answer.
+    request = Promise.all([
+      itemSharingEnabled(client, key, current, (_enabled, until) => { expires = until; }),
+      accountPremium(client, key, current),
+    ]).then(async ([enabled, view]) => {
+      if (expires && view) {
+        answer = { server, email, protectedKey, enabled, premium: view.premium, fromOrganization: view.fromOrganization, expires };
+        if (await current()) await session.set({ [id + ':itemShareFeature']: answer }).catch(() => {});
       }
-    }).then(enabled => verified ? enabled : undefined, () => undefined).finally(() => featureRequests.delete(key));
+      return answer ? eligible(enabled, answer) : undefined;
+    }, () => undefined).finally(() => featureRequests.delete(key));
     featureRequests.set(key, request);
   }
   return request;
 }
 
 // Resolve a batch from the current encrypted records before its rows enter the DOM.
-// Only the authenticated server flag is reused across popup opens. Item access is read afresh.
+// Only the authenticated server answers are reused across popup opens. Item access is read afresh.
 export function prepareItemShares(items) {
   const candidates = [...new Set(items)].filter(item => {
     const a = acct(item.a);
@@ -77,7 +86,7 @@ export function prepareItemShares(items) {
       const id = item.a, key = keys.get(id), account = acct(id), source = storedShareSource(item, stored);
       if (!source || !account || account.server !== source.account.server || account.protectedKey !== source.account.protectedKey ||
           key !== popup.keys[id] || b64(key) !== memory[id + ':key']) continue;
-      if (!features.has(id)) features.set(id, shareFeature(source.account, key, memory[id + ':itemShareFeature']));
+      if (!features.has(id)) features.set(id, shareEligibility(source.account, key, memory[id + ':itemShareFeature']));
       result.set(item, features.get(id));
     }
     return result;
@@ -86,29 +95,24 @@ export function prepareItemShares(items) {
 
 export function itemShareButton(item, available, verified = false) {
   const key = popup.keys[item.a];
-  if (!available) return null;
-  const warning = h('span', { className: 'err', role: 'alert' });
-  const pending = available !== true;
-  const button = h('button', { type: 'button', className: 'quiet', disabled: pending,
-    title: t(pending ? 'shareChecking' : 'shareViaLink'), onclick: () => {
-    const open = () => showShare(item, key).catch(error => {
-      if (button.isConnected) warning.textContent = errorText(error);
-    });
-    return item.reprompt && !verified ? repromptView(item, open) : open();
-  } }, t('shareButton'));
-  const host = h('span', {}, button, warning);
-  if (pending) void available.then(async enabled => {
-    if (!button.isConnected) return;
-    if (enabled === undefined) { button.title = t('shareCheckFailed'); return; }
-    if (!enabled || !await shareSource(item, key)) {
-      // Preserve the measured width until this view changes, including on server denial.
-      button.style.visibility = 'hidden';
-      return;
-    }
-    button.title = t('shareViaLink');
-    button.disabled = false;
-  }).catch(() => { button.title = t('shareCheckFailed'); });
-  return host;
+  if (!available || !key) return null;
+  function render() {
+    const warning = h('span', { className: 'err', role: 'alert' });
+    const button = h('button', { type: 'button', className: 'quiet', title: t('shareViaLink'), onclick: () => {
+      const open = () => showShare(item, key).catch(error => {
+        if (button.isConnected) warning.textContent = errorText(error);
+      });
+      return item.reprompt && !verified ? repromptView(item, open) : open();
+    } }, t('shareButton'));
+    return h('span', {}, button, warning);
+  }
+  if (available === true) return render();
+  const anchor = document.createComment('Share');
+  void available.then(async enabled => {
+    if (enabled !== true || !anchor.isConnected) return;
+    if (await shareSource(item, key) && anchor.isConnected) anchor.replaceWith(render());
+  }).catch(() => {});
+  return anchor;
 }
 
 async function showShare(item, key) {
@@ -116,7 +120,8 @@ async function showShare(item, key) {
   if (before !== popup.viewVersion) return;
   if (!source) throw changed();
   const { raw, policy, account } = source, client = sess(account);
-  if (!await shareFeature(account, key)) throw changed();
+  const eligibility = await shareEligibility(account, key);
+  if (eligibility !== true) throw eligibility === undefined ? unconfirmed() : changed();
   if (before !== popup.viewVersion) return;
   const emails = h('textarea', { name: 'emails', rows: 3, maxLength: 2499, required: true });
   emails.setAttribute('aria-describedby', 'share-email-hint');
@@ -138,7 +143,11 @@ async function showShare(item, key) {
     return run(submit, alert, async () => {
       notice.textContent = '';
       const latest = await current();
-      if (!latest || !await itemSharingEnabled(client, key, authorize)) throw changed();
+      if (!latest) throw changed();
+      // Ask again: the server may have changed its answer and the token may have been refreshed since the form opened.
+      const [enabled, view] = await Promise.all([itemSharingEnabled(client, key, authorize), accountPremium(client, key, authorize)]);
+      if (!enabled) throw changed();
+      if (premiumConfirmed(latest.account.tokens?.access, view) !== true) throw view ? changed() : unconfirmed();
       const when = new Date(Date.now() + Number(latest.policy.deletionHours ?? expiry.value) * 3600000).toISOString();
       const draft = { type: 'item', name: t('shareItemTitle', item.name), authType: 0, emails: emails.value.split(',').map(v => v.trim()).filter(Boolean),
         deletionDate: when, expirationDate: when, maxAccessCount: one.checked ? 1 : null };
