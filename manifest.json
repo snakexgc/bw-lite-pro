@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "bw lite+",
   "default_locale": "en",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "__MSG_extensionDescription__",
   "homepage_url": "https://github.com/snakexgc/bw-lite-pro",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAovIe82DEx5BM4XC8C0hP1ChprtWTNwDR8xOE11ftlDLZ5iHdI8SaBzcyMlm7ZvkVexbI+LByvTEIu31yphn5M9K4qcXT3Qwf4PszxhBFJ6/qnOpQRrMo9HMytYSlhXTi3xNoByGYo17ra5sYyTPcy39nQdqbiklJ6aQeSYduR6eBCpYjyp85aRLHYx45MMmJGmdaGH79HdFX58BecA1pUggzuezx+Xd2k+n+HG7enHutPAq0+JcR/gHLyU9Vd1La1TrKEkybwUcq/YnsIyv6oJyAeRYbqb/a/tJg5XrHbMkaAboadAZkaOHuebGiFAip4MOh0qBbzUKTSCo0X/J4RQIDAQAB",
@@ -26,22 +26,34 @@
   "content_scripts": [
     {
       "matches": [
-        "https://*/*"
+        "*://*/*webauthn-fallback-connector.html*",
+        "*://*/*duo-redirect-connector.html*"
+      ],
+      "js": ["login-connector.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*"
       ],
       "js": [
         "page.js"
       ],
       "run_at": "document_start",
-      "world": "MAIN"
+      "world": "MAIN",
+      "all_frames": true
     },
     {
       "matches": [
-        "https://*/*"
+        "https://*/*",
+        "http://localhost/*"
       ],
       "js": [
         "bridge.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true
     },
     {
       "matches": [
@@ -49,18 +61,25 @@
         "http://*/*"
       ],
       "js": [
+        "autofill/form-fields.js",
+        "autofill/form-purpose.js",
         "kee-forms.js",
         "kee-capture.js",
         "inpage.js",
+        "autofill/field-menu.js",
         "kee-auto.js"
       ],
       "all_frames": true
     }
   ],
   "permissions": [
+    "alarms",
     "storage",
     "scripting",
     "unlimitedStorage"
+  ],
+  "optional_permissions": [
+    "privacy"
   ],
   "host_permissions": [
     "https://*/*",

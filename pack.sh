@@ -28,6 +28,6 @@ done < package-files.txt
 (cd dist && zip -qrX "$name-$v.zip" "$name")
 cp -R "dist/$name" dist/chrome && manifest 'delete m.key' dist/chrome/manifest.json
 (cd dist/chrome && zip -qrX "../$name-$v-chrome.zip" .) && rm -rf dist/chrome
-cp -R "dist/$name" dist/firefox && manifest 'delete m.key; m.background.scripts = [m.background.service_worker]; delete m.background.service_worker' dist/firefox/manifest.json
+cp -R "dist/$name" dist/firefox && manifest 'delete m.key; m.permissions.push("webRequest"); m.background.scripts = [m.background.service_worker]; delete m.background.service_worker' dist/firefox/manifest.json
 (cd dist/firefox && zip -qrX "../$name-$v-firefox.zip" .) # dist/firefox stays for web-ext lint
 ls -l dist

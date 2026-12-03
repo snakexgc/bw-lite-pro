@@ -57,14 +57,14 @@
       current = form.passwords.find(p => p.value !== pair.value);
     }
     const password = fresh[0]?.value;
-    if (!password || fresh.some(p => p.value !== password)) return null;
+    if (!password || fresh.some(p => p.value !== password) || (form.kind === 'change' && current && !current.value)) return null;
     const result = { username, password };
     if (form.kind === 'register') result.registration = true;
     if (form.kind === 'change' && current?.value) result.previousPassword = current.value;
     return result;
   }
 
-  function send(root, payload, title = document.title) {
+  function send(root, payload, title = document.title, href = location.href) {
     // A custom click handler may also request a native submit. Keep the comparison
     // briefly so a second event for the gesture cannot open a second review.
     const last = recent.get(root);
@@ -73,7 +73,7 @@
     recent.set(root, payload);
     setTimeout(() => { if (recent.get(root) === payload) recent.delete(root); }, 500);
     if (payload.password && title) payload.title = title.slice(0, 512);
-    chrome.runtime.sendMessage({ bwliteSubmit: payload }).catch(() => {});
+    chrome.runtime.sendMessage({ bwliteSubmit: payload, href }).catch(() => {});
   }
   function onSubmit(event) {
     if (!event.isTrusted || navigator.userActivation?.isActive === false) return;
@@ -105,9 +105,10 @@
     // intercept the event, take the values before the page clears the fields.
     const title = document.title;
     const path = location.pathname;
+    const href = location.href;
     setTimeout(() => {
       if (payload.password && path !== location.pathname) payload.loginPath = path;
-      if (event.defaultPrevented || !target.isConnected) send(form.root, payload, title);
+      if (event.defaultPrevented || !target.isConnected) send(form.root, payload, title, href);
     }, 0);
   }
   document.addEventListener('submit', onSubmit, true);

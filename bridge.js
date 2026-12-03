@@ -36,20 +36,116 @@ const response = (m, id) => {
   }
   return out;
 };
+const activePasskeys = new Set();
+const contextId = crypto.randomUUID();
+const effectivePolicy = globalThis.document?.permissionsPolicy ?? globalThis.document?.featurePolicy;
+const needsHeaderPolicy = !!globalThis.document && !effectivePolicy && window === window.top;
+async function readHeaderPolicy() {
+  // Firefox dispatches the nonblocking headers event and document_start in different
+  // processes. Permit a short rendezvous on busy navigations before using the native client.
+  for (const delay of [0, 20, 80, 200, 500]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const policy = await chrome.runtime.sendMessage({ bwlitePolicyForNavigation: performance.timeOrigin });
+    if (policy) return policy;
+  }
+  return null;
+}
+const initialHeaderPolicy = needsHeaderPolicy && !performance.getEntriesByType('navigation')[0]?.workerStart
+  ? readHeaderPolicy().catch(() => null) : null;
+let headerPolicy;
+if (initialHeaderPolicy) initialHeaderPolicy.then(value => { headerPolicy = value; });
+let conditionalPasskey;
+function clearRequest(id) {
+  activePasskeys.delete(id);
+  if (conditionalPasskey?.id === id) {
+    conditionalPasskey = null;
+    globalThis.bwliteRefreshPasskeys?.();
+  }
+}
 const send = (m, id) => {
   const r = response(m, id);
-  if (r) postMessage(r, location.origin);
+  if (r) { clearRequest(id); postMessage(r, location.origin); }
 };
 
-addEventListener('message', (e) => {
-  if (e.source !== window || !e.data) return;
-  const { bwliteReq: id, kind } = e.data;
-  if (!idOf(id)) return;
-  const o = options(kind, e.data.options);
-  if (!o) return send({ bwliteRes: id, fallback: true }, id);
+// Frames without an inspectable effective policy delegate to the native client.
+// All context and activation data comes from the isolated world.
+function frameContext(kind) {
+  const policy = effectivePolicy;
+  if (policy && !policy.allowsFeature('publickey-credentials-' + kind)) return null;
+  if (!policy && globalThis.document && !headerPolicy?.[kind]) return null;
+  if (!globalThis.document || window === window.top) return {};
+  if (!policy || globalThis.origin === 'null') return null;
+  const ancestors = location.ancestorOrigins;
+  if (!ancestors?.length) return null;
+  const crossOrigin = Array.from(ancestors).some(origin => origin !== location.origin);
+  if (crossOrigin && kind === 'create') return null;
+  return { crossOrigin, ...(crossOrigin && { topOrigin: ancestors[ancestors.length - 1] }) };
+}
+
+function dispatchPasskey(request, selection) {
+  const { id, kind, options, frame } = request;
   const fallback = () => send({ bwliteRes: id, fallback: true }, id);
   try {
-    chrome.runtime.sendMessage({ bwliteReq: id, kind, options: o }).then((r) => r && send(r, id), fallback);
-  } catch { fallback(); } // "Extension context invalidated": bw lite+ was reloaded or updated under this page
+    chrome.runtime.sendMessage({ bwliteReq: id, kind, options, contextId, ...frame, ...(selection && { selection }) })
+      .then(r => r && send(r, id), fallback);
+  } catch { fallback(); }
+}
+
+// Only the isolated-world field menu uses these functions. A row can open the trusted
+// extension picker; private keys, signatures and vault passwords never enter the menu.
+globalThis.bwlitePasskeyChoices = async () => {
+  const request = conditionalPasskey;
+  if (!request || request.selected) return [];
+  const rows = await chrome.runtime.sendMessage({ bwliteDiscover: true, options: request.options, ...request.frame }).catch(() => []);
+  return request === conditionalPasskey && Array.isArray(rows) ? rows.map(row => ({ ...row, requestId: request.id })) : [];
+};
+globalThis.bwliteChoosePasskey = row => {
+  const request = conditionalPasskey;
+  if (!request || request.id !== row.requestId || request.selected) return;
+  request.selected = true;
+  dispatchPasskey(request, { account: row.account, cipher: row.cipher, credential: row.credential });
+};
+
+function abortRequest(id) {
+  if (!activePasskeys.has(id)) return;
+  clearRequest(id);
+  try { chrome.runtime.sendMessage({ bwliteAbort: id }).catch(() => {}); } catch {}
+}
+addEventListener('pagehide', () => { for (const id of activePasskeys) abortRequest(id); });
+addEventListener('message', async (e) => {
+  if (e.source !== window || !e.data) return;
+  if (idOf(e.data.bwliteCheckAvailability)) {
+    const id = e.data.bwliteCheckAvailability;
+    const publish = enabled => postMessage({ bwliteAvailable: id, enabled: enabled === true }, location.origin);
+    try { chrome.runtime.sendMessage({ bwlitePasskeysEnabled: true }).then(publish, () => publish(false)); }
+    catch { publish(false); }
+    return;
+  }
+  if (idOf(e.data.bwliteAbort)) return abortRequest(e.data.bwliteAbort);
+  const { bwliteReq: id, kind } = e.data;
+  if (!idOf(id) || activePasskeys.has(id)) return;
+  activePasskeys.add(id);
+  const o = options(kind, e.data.options);
+  if (initialHeaderPolicy && !headerPolicy) await initialHeaderPolicy;
+  if (!activePasskeys.has(id)) return;
+  const frame = frameContext(kind);
+  if (!o || !frame) return send({ bwliteRes: id, fallback: true }, id);
+  const request = { id, kind, options: o, frame };
+  if (kind === 'get' && e.data.conditional === true) {
+    if (conditionalPasskey) {
+      const previous = conditionalPasskey.id;
+      abortRequest(previous);
+      send({ bwliteRes: previous, fallback: true }, previous);
+    }
+    conditionalPasskey = request;
+    globalThis.bwliteRefreshPasskeys?.();
+    chrome.runtime.sendMessage({ bwlitePasskeysEnabled: true }).catch(() => false).then(enabled => {
+      if (!enabled && conditionalPasskey === request) send({ bwliteRes: id, fallback: true }, id);
+    });
+  } else dispatchPasskey(request);
 });
-chrome.runtime.onMessage.addListener((m) => m?.bwliteRes && send(m, m.bwliteRes));
+chrome.runtime.onMessage.addListener((m, _sender, reply) => {
+  if (m?.contextId !== contextId) return;
+  if (m?.bwlitePasskeyActive) reply(activePasskeys.has(m.bwlitePasskeyActive));
+  if (m?.bwliteRes && activePasskeys.has(m.bwliteRes)) send(m, m.bwliteRes);
+});

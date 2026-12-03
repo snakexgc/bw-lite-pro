@@ -31,30 +31,82 @@
     }));
   }
 
-  // ponytail: an AbortSignal on the request is ignored; the bw lite+ window stays open until answered or closed.
-  const ask = (kind, publicKey) => new Promise((resolve) => {
+  const ask = (kind, publicKey, signal, conditional) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     const id = crypto.randomUUID();
-    const done = (r) => (removeEventListener('message', on), clearTimeout(t), resolve(r));
+    const clean = () => {
+      removeEventListener('message', on);
+      signal?.removeEventListener('abort', abort);
+      clearTimeout(t);
+    };
+    const done = r => { clean(); resolve(r); };
+    const abort = () => {
+      clean();
+      postMessage({ bwliteAbort: id }, '*');
+      reject(signal.reason);
+    };
     const on = (e) => e.source === window && e.data?.bwliteRes === id && done(e.data);
     // background.js gives the window the same clamped deadline; the 5 s slack lets the window's answer arrive first
-    const t = setTimeout(() => done({ error: { name: 'NotAllowedError', message: 'Timed out' } }),
+    const t = !conditional && setTimeout(() => {
+      postMessage({ bwliteAbort: id }, '*');
+      done({ error: { name: 'NotAllowedError', message: 'Timed out' } });
+    },
       Math.min(Math.max(Number(publicKey.timeout) || 300e3, 60e3), 600e3) + 5e3);
     addEventListener('message', on);
-    postMessage({ bwliteReq: id, kind, options: toJSON(publicKey) }, '*');
+    signal?.addEventListener('abort', abort, { once: true });
+    postMessage({ bwliteReq: id, kind, options: toJSON(publicKey), conditional }, '*');
   });
 
-  // Passkey autofill (mediation: conditional) stays with the browser.
+  // Conditional discovery must not open a window until a person chooses a suggestion.
+  // Both providers can offer suggestions. An unavailable provider leaves the other running.
+  async function conditionalGet(o) {
+    const controller = new AbortController();
+    const abort = () => controller.abort(o.signal.reason);
+    if (o.signal?.aborted) throw o.signal.reason;
+    o.signal?.addEventListener('abort', abort, { once: true });
+    try {
+      const browser = native.get({ ...o, signal: controller.signal }).then(value => {
+        if (value) return value;
+        throw new DOMException('No credential', 'NotAllowedError');
+      });
+      const provider = ask('get', o.publicKey, controller.signal, true).then(r => {
+        if (r.result) return credential(r.result);
+        if (r.error) controller.abort(new DOMException(r.error.message, r.error.name));
+        throw controller.signal.reason || new DOMException('No credential', 'NotAllowedError');
+      });
+      try { return await Promise.any([browser, provider]); }
+      catch (e) { throw controller.signal.reason || e.errors[0]; }
+    } finally {
+      controller.abort();
+      o.signal?.removeEventListener('abort', abort);
+    }
+  }
   const wrap = (kind) => async function (o) {
-    if (!o?.publicKey || o.mediation === 'conditional') return native[kind](o);
-    const r = await ask(kind, o.publicKey);
+    if (!o?.publicKey || (o.mediation === 'conditional' && kind === 'create') ||
+        o.mediation === 'silent' || o.mediation === 'immediate') return native[kind](o);
+    if (o.mediation === 'conditional') return conditionalGet(o);
+    const r = await ask(kind, o.publicKey, o.signal, false);
     if (r.fallback) return native[kind](o);
     if (r.error) throw new DOMException(r.error.message, r.error.name);
     return credential(r.result);
   };
   c.create = wrap('create');
   c.get = wrap('get');
-  // bw lite+ is a user-verifying platform authenticator, so sites offer passkey creation even without Hello / Touch ID.
-  PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = async () => true;
+  const enabled = () => new Promise(resolve => {
+    const id = crypto.randomUUID();
+    const finish = value => { clearTimeout(timer); removeEventListener('message', receive); resolve(value); };
+    const receive = e => { if (e.source === window && e.data?.bwliteAvailable === id) finish(e.data.enabled === true); };
+    const timer = setTimeout(() => finish(false), 1500);
+    addEventListener('message', receive);
+    postMessage({ bwliteCheckAvailability: id }, '*');
+  });
+  const platform = PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable?.bind(PublicKeyCredential);
+  PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = async () => !!await platform?.() || await enabled();
+  const conditional = PublicKeyCredential.isConditionalMediationAvailable?.bind(PublicKeyCredential);
+  PublicKeyCredential.isConditionalMediationAvailable = async () => !!await conditional?.() || await enabled();
   const caps = PublicKeyCredential.getClientCapabilities?.bind(PublicKeyCredential);
-  if (caps) PublicKeyCredential.getClientCapabilities = async () => ({ ...await caps(), userVerifyingPlatformAuthenticator: true });
+  if (caps) PublicKeyCredential.getClientCapabilities = async () => {
+    const native = await caps();
+    return await enabled() ? { ...native, conditionalGet: true, userVerifyingPlatformAuthenticator: true } : native;
+  };
 })();

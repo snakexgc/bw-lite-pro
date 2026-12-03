@@ -1,6 +1,7 @@
-import { api, b64, clearKey, unlock } from './bw.js';
+import { b64, clearKey, unlock } from './bw.js';
 import { errorText, t } from './i18n/messages.js';
-import { importVault, makeVaultFile, readVaultFile } from './vault-transfer.js';
+import { makeVaultFile, readVaultFile } from './vault-transfer.js';
+import { destinationFolders, importVault, reviewImport } from './transfer/import.js';
 
 const maxFileSize = 32 * 1024 * 1024;
 
@@ -14,10 +15,6 @@ function download(text, format) {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function freshVault(context) {
-  return api(context.session, '/sync', 'GET', undefined, context.authorize);
 }
 
 export function vaultTransferForm(action, { h, available, accountContext }) {
@@ -40,7 +37,7 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
     option('csv', 'transferBitwardenCsv'));
   const actionText = t(importing ? 'transferReview' : 'transferExport');
   const submit = h('button', { className: 'primary', type: 'submit' }, actionText);
-  const err = h('p', { className: 'err', role: 'alert' });
+  const err = h('div', { className: 'err', role: 'alert' });
   const message = h('p', { className: 'transfer-result', role: 'status' });
   const form = h('form', { className: 'vault-transfer-form' });
   const inputs = h('fieldset', { className: 'transfer-fields' }, field('account', t(importing ? 'transferDestination' : 'transferSource'), account),
@@ -57,7 +54,10 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
     const prior = submit.textContent;
     submit.textContent = text;
     try { await work(); }
-    catch (error) { err.textContent = errorText(error); }
+    catch (error) {
+      err.textContent = errorText(error);
+      if (error.validationMessages) err.append(h('ul', {}, error.validationMessages.map(text => h('li', {}, text))));
+    }
     finally {
       if (submit.textContent === text) submit.textContent = prior;
       inputs.disabled = disabledAfter();
@@ -67,6 +67,27 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
 
   if (importing) {
     let prepared, attempted = false, confirmed = false;
+    const rootOption = () => option('', 'transferNoTargetFolder');
+    const folder = h('select', {}, rootOption());
+    const target = field('folder', t('transferTargetFolder'), folder);
+    let folderLoad = 0, folderChoices, folderVersions = new Map();
+    async function loadFolders(restoreId) {
+      const load = ++folderLoad;
+      folderVersions = new Map();
+      folder.disabled = true;
+      folder.replaceChildren(rootOption());
+      if (!account.value) return;
+      try {
+        const context = contextFor();
+        const snapshot = await context.snapshot(false);
+        const choices = await destinationFolders(snapshot, context.key);
+        if (load !== folderLoad || !await context.authorize() || load !== folderLoad) return;
+        folder.replaceChildren(rootOption(), ...choices.map(item => h('option', { value: item.id }, item.name)));
+        folderVersions = new Map((snapshot.folders ?? []).map(item => [item.id, item.name]));
+        if (restoreId && choices.some(item => item.id === restoreId)) folder.value = restoreId;
+        folder.disabled = !choices.length;
+      } catch (error) { if (load === folderLoad && form.isConnected) err.textContent = errorText(error); }
+    }
     const file = h('input', { type: 'file' });
     const pasted = h('textarea', { rows: 4, autocomplete: 'off', autocapitalize: 'off' });
     pasted.spellcheck = false;
@@ -84,6 +105,7 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
       reset.textContent = t('transferChangeFile');
       submit.textContent = actionText;
       resetFeedback();
+      folderChoices = loadFolders(folder.value);
       (paste.open ? pasted : file).focus();
     } }, t('transferChangeFile'));
     const revealPassword = value => {
@@ -106,11 +128,12 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
       revealPassword(false);
       resetFeedback();
     });
-    account.addEventListener('change', resetFeedback);
+    account.addEventListener('change', () => { resetFeedback(); folderChoices = loadFolders(); });
     resetFile();
-    inputs.append(field('file', t('transferImportFile'), file), paste, passField, hint('transferDuplicates'));
+    inputs.append(target, field('file', t('transferImportFile'), file), paste, passField, hint('transferDuplicates'));
     actions.append(reset);
     form.append(inputs, review, actions, err, message);
+    folderChoices = Promise.resolve().then(loadFolders);
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (submit.disabled || attempted || confirmed) return;
@@ -118,6 +141,7 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
       reset.disabled = true;
       void busy(t(picking ? 'transferReviewing' : 'transferImporting'), async () => {
         if (picking) {
+          await folderChoices;
           const selected = file.files[0];
           const text = selected ? '' : pasted.value;
           if (!selected && !text.trim()) throw new Error(t('transferChooseSource'));
@@ -126,8 +150,15 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
           const context = contextFor();
           try {
             const draft = await readVaultFile(selected ? await selected.text() : text, format.value, { password: filePassword.value, userKey: context.key });
+            const snapshot = await context.snapshot(false);
+            const reviewed = reviewImport(snapshot, draft);
             if (!await context.authorize()) return;
-            prepared = { context, draft };
+            const targetId = folder.value, targetVersion = folderVersions.get(targetId);
+            if (targetId && !snapshot.folders?.some(row => row.id === targetId && row.name === targetVersion)) {
+              folderChoices = loadFolders();
+              throw new Error(t('transferFolderChanged'));
+            }
+            prepared = { context, draft, reviewed, targetId, targetVersion };
           } catch (error) {
             if (['transferPasswordRequired', 'transferWrongFilePassword'].includes(error.messageId)) {
               revealPassword(true);
@@ -137,14 +168,32 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
           } finally { filePassword.value = ''; }
           revealPassword(false);
           review.textContent = t('transferReviewText', selected?.name ?? t('transferPastedContents'), prepared.draft.items.length, prepared.draft.folders.length);
+          if (prepared.reviewed.skipped) review.textContent += ' ' + t('transferSkippedItems', prepared.reviewed.skipped);
           review.hidden = reset.hidden = false;
           submit.textContent = label;
           review.focus();
           return;
         }
-        const { context, draft } = prepared;
+        const { context, draft, targetId, targetVersion, reviewed } = prepared;
+        let result;
         try {
-          await importVault(context.session, await freshVault(context), context.key, draft, context.authorize);
+          const snapshot = await context.snapshot(false);
+          const checkPolicy = state => {
+            const current = reviewImport(state, draft);
+            if (current.items.length !== reviewed.items.length || current.items.some((item, i) => item !== reviewed.items[i]))
+              throw new Error(t('transferPolicyChanged'));
+          };
+          checkPolicy(snapshot);
+          const hasTarget = state => state.folders?.some(row => row.id === targetId && row.name === targetVersion);
+          if (targetId && !hasTarget(snapshot)) throw new Error(t('transferFolderChanged'));
+          const authorize = async () => {
+            if (!await context.authorize()) return false;
+            const live = await context.snapshot(false);
+            checkPolicy(live);
+            if (targetId && !hasTarget(live)) throw new Error(t('transferFolderChanged'));
+            return context.authorize();
+          };
+          result = await importVault(context.session, snapshot, context.key, draft, authorize, targetId);
         } catch (error) {
           if (error.messageId === 'transferImportUnconfirmed') {
             attempted = true;
@@ -161,9 +210,9 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
         reset.textContent = t('transferImportAnother');
         try {
           await context.sync();
-          message.textContent = t('transferImported', draft.items.length, draft.folders.length);
+          message.textContent = t('transferImported', result.items, result.folders);
         } catch {
-          message.textContent = t('transferImportedSyncError', draft.items.length, draft.folders.length);
+          message.textContent = t('transferImportedSyncError', result.items, result.folders);
         }
       }, () => !!prepared || confirmed || attempted).finally(() => {
         reset.disabled = false;
@@ -204,7 +253,7 @@ export function vaultTransferForm(action, { h, available, accountContext }) {
           if (b64(verified) !== b64(key)) throw new Error(t('wrongMasterPassword'));
         } finally { clearKey(verified); }
         if (!await context.authorize()) throw new Error(t('transferUnlockFirst'));
-        const text = await makeVaultFile(await freshVault(context), key, format.value, exportPassword);
+        const text = await makeVaultFile(await context.snapshot(true), key, format.value, exportPassword);
         if (!await context.authorize()) return;
         download(text, format.value);
         filePassword.value = confirmation.value = '';

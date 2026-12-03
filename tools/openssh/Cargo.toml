@@ -1,0 +1,20 @@
+# Build with cargo build --locked --release --target wasm32-unknown-unknown.
+# Package target/wasm32-unknown-unknown/release/bwlite_openssh.wasm as vendor/openssh-key.wasm.
+[package]
+name = "bwlite-openssh"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["alloc", "ecdsa", "encryption"] }
+
+[profile.release]
+opt-level = "z"
+strip = true
+lto = true
+panic = "abort"
+codegen-units = 1

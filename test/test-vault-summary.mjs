@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import * as bw from '../bw.js';
+import { catalogDetail, catalogItems } from '../vault/item-catalog.js';
+import { vaultResponse } from '../vault/sync-response.js';
 import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault-cache.js';
 
 async function cacheChecks(raw, full, summary, profile, key) {
@@ -13,6 +15,12 @@ async function cacheChecks(raw, full, summary, profile, key) {
     getKeys: async () => [...stored.keys()],
   };
   const disk = 'account:index8', old = 'account:index4';
+  const blocked = { ...profile, loginAllowedOrganizations: [] };
+  assert.deepEqual(await bw.listVault({ ciphers: [raw], profile: blocked }, key), []);
+  await assert.rejects(bw.decryptLogin(raw, blocked, key, 'fill'));
+  stored.set('account:transfer', { policies: [{ type: 15, organizationId: 'restricted', data: [1] }] });
+  assert.equal(await vaultItemIsCurrent(local, { ...summary, a: 'account' }), false);
+  stored.delete('account:transfer');
   const expected = JSON.parse(JSON.stringify([{ ...summary, a: 'account' }]));
   async function checkDiskIndex() {
     const recovered = await readVaultIndex(local, 'account', key);
@@ -161,10 +169,23 @@ export async function vaultSummaryChecks() {
   assert.ok(bw.isVaultList([summary]));
   assert.deepEqual(JSON.parse(JSON.stringify(summary)), {
     id: raw.id, rev: '1', name: 'Portal', username: 'alice', uris: [url], m: [3], uriStamp: summary.uriStamp,
-    hasPassword: true, hasTotp: true, hasFields: true, note: true, reprompt: true, viewPassword: false,
-    passkeys: [{ rpId: 'example.test', credentialId: 'credential', userName: 'alice' }],
+    hasPassword: true, hasTotp: true, hasFields: true, note: true, reprompt: true, viewPassword: false, favorite: false,
+    passkeys: [{ rpId: 'example.test', credentialId: 'credential', userName: 'alice', discoverable: '' }],
   });
   assert.equal(bw.isVaultList([{ ...summary, fields: [] }]), false);
+  const archived = { ...raw, archivedDate: '2026-12-01T10:00:00Z' };
+  assert.deepEqual(await bw.listVault({ profile, ciphers: [archived] }, key, cachedUrls), []);
+  await assert.rejects(bw.decryptLogin(archived, profile, key, 'fill'), { messageId: 'loginIncomplete' });
+  const details = { ...raw, favorite: true, viewPassword: true,
+    attachments: [{ id: 'f', fileName: await e('Receipt.pdf'), sizeName: '1 KB' }],
+    passwordHistory: [{ lastUsedDate: '2025-12-01T00:00:00Z', password: await e('old value') }] };
+  const detail = await bw.decryptLogin(details, profile, key, 'review');
+  assert.deepEqual(detail.attachments, [{ name: 'Receipt.pdf', size: '1 KB' }]);
+  assert.equal(detail.historyCount, 1);
+  assert.equal(detail.history, undefined);
+  assert.equal((await bw.decryptLogin(details, profile, key, 'history')).history[0].password, 'old value');
+  await assert.rejects(bw.decryptLogin({ ...details, viewPassword: false }, profile, key, 'history'), { messageId: 'readOnlyLogin' });
+  assert.equal((await bw.listVault({ profile, ciphers: [details] }, key, cachedUrls))[0].favorite, true);
   assert.equal(bw.isVaultList([{ ...summary, passkeys: [{ ...summary.passkeys[0], keyValue: 'secret' }] }]), false);
   assert.equal(bw.isVaultList([{ ...summary, m: [{ secret: 'value' }] }]), false);
   const full = await bw.decryptLogin(raw, profile, key, 'full');
@@ -217,6 +238,39 @@ export async function vaultSummaryChecks() {
   assert.deepEqual(await bw.listVault({ profile: orgProfile, ciphers: [orgItem] }, key),
     [{ ...summary, uriStamp: await bw.uriSourceStamp(orgItem, orgProfile) }]);
   assert.equal((await bw.decryptLogin(orgItem, orgProfile, key, 'fill')).password, response.password);
+  const providerKey = crypto.getRandomValues(new Uint8Array(64));
+  const provider = { ...orgProfile, organizations: [{ id: 'selected-org', key: 'unusable direct key' }],
+    providers: [{ id: 'provider', key: '4.' + bw.b64(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsa.publicKey, providerKey)) }],
+    providerOrganizations: [{ id: 'selected-org', providerId: 'provider', key: await bw.encrypt(orgKey, providerKey) }] };
+  assert.equal((await bw.decryptLogin(orgItem, provider, key, 'fill')).password, response.password);
+  const fromApi = { Profile: { Organizations: [], ProviderOrganizations: [{ ProviderId: 'p', Id: 'o' }] },
+    CIPHERS: [{ Id: 'i', Login: { PasswordRevisionDate: 'date' }, VIEWPASSWORD: false }], Policies: [{ Data: { KeyKeptAsSent: true } }] };
+  assert.deepEqual(vaultResponse(fromApi), { profile: { organizations: [], providerOrganizations: [{ providerId: 'p', id: 'o' }] },
+    ciphers: [{ id: 'i', login: { passwordRevisionDate: 'date' }, viewPassword: false }], policies: [{ data: { KeyKeptAsSent: true } }] });
+  assert.throws(() => vaultResponse({ viewPassword: false, ViewPassword: true }));
+  const partial = { ...orgItem, partialData: JSON.stringify({ name: await e('Public name'), uris: [
+    { uri: await e('https://invalid.example'), uriChecksum: checksum }, raw.login.uris[0] ], password: raw.login.password }) };
+  const state = { 'a:catalogIds': [partial.id], 'a:transfer': { policies: [] }, 'a:profile': provider, ['a:c:' + partial.id]: partial };
+  const store = { get: async slots => Object.fromEntries(slots.map(slot => [slot, state[slot]])) };
+  const [description] = await catalogItems(store, 'a', key);
+  assert.deepEqual([description.name, description.uris, description.restricted], ['Public name', [url], true]);
+  const restricted = await catalogDetail(store, description, key);
+  assert.deepEqual(restricted.data, { name: 'Public name', login: { uris: [{ uri: url }] } });
+  assert.deepEqual(restricted.attachments, []);
+  assert.equal(restricted.data.login.password, undefined);
+  const personalPartial = { ...partial, organizationId: null };
+  state['a:c:' + partial.id] = personalPartial;
+  assert.deepEqual(await catalogItems(store, 'a', key), []);
+  assert.equal(await catalogDetail(store, description, key), null);
+  const modernPublic = await crypto.subtle.importKey('spki', await crypto.subtle.exportKey('spki', rsa.publicKey),
+    { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  const wrappedSha256 = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, modernPublic, orgKey);
+  for (const [type, payload] of [[3, wrappedSha256], [5, wrappedSha256], [6, wrapped]]) {
+    const wrappedKey = type + '.' + bw.b64(payload) + (type > 4 ? '|' + bw.b64(new Uint8Array(32)) : '');
+    const newer = { accountKeys: { publicKeyEncryptionKeyPair: { wrappedPrivateKey: orgProfile.privateKey } },
+      organizationsNew: [{ id: 'selected-org', key: wrappedKey }] };
+    assert.equal((await bw.decryptLogin(orgItem, newer, key, 'fill')).password, response.password);
+  }
 
   const size = 1000;
   const login = { username: raw.login.username, uris: raw.login.uris, password: raw.login.password,

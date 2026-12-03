@@ -2,12 +2,12 @@
 :root[data-theme="light"] { --bg: #fff; --fg: #000; --muted: #6b6b6b; --line: #d0d0d0; --err: #c40000; color-scheme: light; }
 * { box-sizing: border-box; border-radius: 0; }
 [hidden] { display: none !important; }
-body { --popup-height: 580px; margin: 0; width: 380px; max-height: var(--popup-height); background: var(--bg); color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+body { --popup-height: 580px; margin: 0; width: 380px; max-width: 100%; max-height: var(--popup-height); background: var(--bg); color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 main { padding: 12px; }
 /* Keep the document's preferred size independent of the browser's viewport
    during measurement. The tab shell follows the viewport actually provided. */
 html:has(main[data-main-tab]) { overflow: hidden; scrollbar-width: none; }
-body:has(> main[data-main-tab]) { max-width: 100%; height: var(--popup-height); overflow: hidden; }
+body:has(> main[data-main-tab]) { height: var(--popup-height); overflow: hidden; }
 main[data-main-tab] { position: fixed; inset: 0 auto 0 0; width: inherit; max-width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
 main[data-main-tab] > :not(.main-scroll) { flex: none; }
 .main-scroll, .pending-bubbles { min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; margin-inline: -12px; padding: 2px 12px 6px; }
@@ -44,6 +44,10 @@ header, .inline { display: flex; gap: 6px; align-items: center; }
 .login-code { display: grid; gap: 4px; font-size: 11px; }
 .login-code .inline { flex-wrap: wrap; }
 .login-code button { padding-block: 2px; }
+.login-code .muted { margin: 0; overflow-wrap: anywhere; }
+:is(#login-form, #unlock-form) a { justify-self: start; color: var(--muted); text-underline-offset: 2px; overflow-wrap: anywhere; }
+:is(#login-form, #unlock-form) a:is(:hover, :focus-visible) { color: var(--fg); }
+:is(#login-form, #unlock-form) a:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
 .review-password { display: grid; gap: 4px; }
 .review-password input { min-width: 0; }
 .review-footer .link { margin: 0; }
@@ -68,6 +72,10 @@ header, .inline { display: flex; gap: 6px; align-items: center; }
 .pending-login-bubble { display: block; width: 100%; background: transparent; text-align: start; white-space: normal; }
 header { margin-bottom: 8px; align-items: stretch; }
 header input { flex: 1; }
+.vault-filter input { min-width: 0; }
+.vault-filter select { width: auto; max-width: 40%; min-width: 0; }
+.catalog-field .inline > :first-child { flex: 1; min-width: 0; }
+.catalog-value { white-space: pre-wrap; overflow-wrap: anywhere; }
 .row { display: flex; gap: 8px; align-items: center; padding: 5px 0; }
 .info { flex: 1; min-width: 0; }
 .info b, .info small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,6 +113,12 @@ main:not([data-main-tab]) > .settings-panel { margin-inline: 0; padding-inline: 
 .settings-check input { flex: none; }
 .settings-check input:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
 .settings-hint { margin: 0 0 2px 20px; color: var(--muted); font-size: 11px; }
+.settings-browser-autofill { margin-bottom: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.settings-browser-autofill a { color: var(--fg); text-underline-offset: 2px; white-space: nowrap; }
+.settings-browser-autofill input:disabled { opacity: .4; cursor: default; }
+.settings-browser-autofill input:indeterminate { background: var(--bg); border-color: var(--muted); box-shadow: none; }
+.settings-browser-autofill input:indeterminate::before { content: ''; display: block; width: 6px; height: 2px; margin: 4px auto; background: currentColor; }
+.settings-browser-autofill .err { margin: 4px 0 0 20px; color: var(--err); }
 button.settings-link { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 8px 10px; border: 0; border-block-end: 1px solid var(--line); text-align: start; white-space: normal; }
 button.settings-link:hover:not(:disabled) { background: color-mix(in srgb, var(--muted) 14%, var(--bg)); color: var(--fg); border-color: var(--line); }
 button.settings-link:focus-visible { outline-offset: -2px; }
@@ -119,7 +133,7 @@ button.settings-link:focus-visible { outline-offset: -2px; }
 .settings-panel select { appearance: auto; }
 .settings-description { margin: 0; color: var(--muted); }
 .settings-menu + .settings-description { margin-top: 12px; }
-body:has(#unlock-form, .logout-form) { max-width: 100%; }
+#unlock-form .review-fields:empty { display: none; }
 .settings-panel:has(#logout-settings) .settings-menu { margin-top: 14px; }
 .logout-form { max-width: 100%; }
 .logout-form .logout-account { margin: 0; overflow-wrap: anywhere; }
@@ -140,6 +154,8 @@ body:has(#unlock-form, .logout-form) { max-width: 100%; }
 .transfer-actions button { min-height: 36px; }
 .transfer-result { margin: 0; }
 .transfer-result:empty { display: none; }
+.vault-transfer-form .err { overflow-wrap: anywhere; }
+.vault-transfer-form .err ul { margin: 4px 0 0; padding-inline-start: 1.5em; }
 .section-count, .section-empty, .fill-destination dt { color: var(--muted); font-size: 11px; font-weight: 400; }
 .section-empty { margin: 0; }
 .fill-destination { margin: 0 0 12px; }

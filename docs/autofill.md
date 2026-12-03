@@ -15,6 +15,8 @@ Choose **Default URI match detection** under **Settings → Autofill**.
 
 The setting applies to autofill on page load. It matches a saved HTTPS address and respects any stricter URI rule on that address. The popup, field menu and keyboard shortcut use the saved login’s URI rules and equivalent domains.
 
+Base-domain matching follows the Public Suffix List, which keeps sites such as `alice.github.io` and `bob.github.io` separate. It also follows Bitwarden’s exclusion for `script.google.com`. To use a login specifically on that host, save its address with the **Host** or **Exact** URI rule.
+
 Automatic filling requires a same-origin form destination. It preserves existing input and leaves submission to you. To turn it off, open **Settings** and clear **Automatically fill a single matching login on HTTPS pages** under **Autofill**.
 
 ## Choose a login
@@ -24,6 +26,10 @@ Automatic filling requires a same-origin form destination. It preserves existing
 - On a recognized sign-up form, choose an account to fill its username, password and password confirmation. If you use the site’s **Show password** control, you can still fill a recognized password field manually. The site’s visibility setting stays in effect.
 
 The popup, field menu and keyboard shortcut check the form’s submission destination before writing. The form and each submit button must send to the page’s own origin. Open the HTTPS page when a login saved for HTTPS matches an HTTP page.
+
+## Fill a website verification code
+
+Focus the website’s authenticator code field to see the matching logins that have an authenticator key. Each suggestion shows the account, its current code and the seconds remaining. The code refreshes when the countdown ends. Click an account, or use the arrow keys and press **Enter**, to fill just the verification code. This works with one input or a row of six or eight digit boxes. For a login that requires your master password again, choose it from the extension popup.
 
 ## Use a login saved for another site
 
@@ -38,6 +44,8 @@ For a new login, the name comes from the sign-in page’s title, with the hostna
 Expand the sections below the websites to edit the authenticator key, notes, favorite status, master-password re-prompt, owner, collections, folder or custom fields. For an update, check the existing entry and saved websites before choosing **Update**. A protected entry requires your master password to open additional fields or confirm an update.
 
 Pending logins and draft edits survive redirects, closing the login tab and reopening the popup during the same unlocked browser session. On a two-step form, bw lite+ can remember the username for one minute within the same tab, frame and origin. Choose **Never save for this site** on a new entry to silence future offers for its original host.
+
+When a change form asks for the old password, the extension checks it against the matching logins before offering an update. A reset form can supply just a new password and its confirmation. When several saved accounts could own that password, the extension leaves them alone. A site can reject a submission after the reminder appears, so confirm the site accepted the change before saving the update.
 
 ![Login review showing the captured name, username, masked password, website and additional vault fields](../screenshots/save.png)
 

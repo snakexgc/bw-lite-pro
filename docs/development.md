@@ -37,6 +37,8 @@ node test/test-vault-browser.mjs
 node test/test-generator-browser.mjs
 ```
 
+The opt-in [live website audit](autofill-live-audit.md) exercises page-load and field-menu filling in a temporary Chromium profile. Run `node test/test-autofill-live.mjs --live` to test the listed public sites and write a JSON report to the system temporary directory.
+
 When editing translations, check controls in the 380 px popup. Keep labels close to the rendered width of their English equivalents and use familiar abbreviations where space is tight.
 
 ## Packaging and releases

@@ -2,6 +2,8 @@
 import { allowsFillTransport, forSite, matches } from './bw.js';
 import { withStateLock } from './coord.js';
 
+const formScripts = ['autofill/form-fields.js', 'autofill/form-purpose.js', 'kee-forms.js'];
+
 // The popup and shortcut can discover an embedded identity provider before choosing a vault entry.
 // This pass only reads form metadata. fillTab rechecks the selected entry against the live document.
 export async function findFillSites(tab) {
@@ -9,7 +11,7 @@ export async function findFillSites(tab) {
   const top = { frameId: 0, href: tab.url, focused: false };
   const target = { tabId: tab.id, allFrames: true };
   try {
-    await chrome.scripting.executeScript({ target, files: ['kee-forms.js'] });
+    await chrome.scripting.executeScript({ target, files: formScripts });
     const frames = await chrome.scripting.executeScript({ target, func: () => {
       if (globalThis.origin === 'null' || !/^https?:$/.test(location.protocol)) return null;
       const groups = globalThis.bwliteForms.analyze(null, { loose: true, allForms: true, accept: g => !!g.fillTargets });
@@ -76,7 +78,7 @@ export async function fillTab(tabId, item, equiv, code = null, guard = async () 
   const all = { tabId, allFrames: true };
   if (!await guard()) return false;
   // Tabs opened before the extension was loaded need the same isolated-world scripts as new tabs.
-  await chrome.scripting.executeScript({ target: all, files: ['kee-forms.js', 'kee-capture.js', 'inpage.js', 'kee-auto.js'] });
+  await chrome.scripting.executeScript({ target: all, files: [...formScripts, 'kee-capture.js', 'inpage.js', 'autofill/field-menu.js', 'kee-auto.js'] });
   if (!await guard()) return false;
   const results = await probeFill(all, item, code);
   const [best] = results.filter(({ result: r, frameId, documentId }) => r && /^https?:/.test(r.href)
@@ -103,7 +105,7 @@ export async function prepareManualFill(tab, site, item) {
   if (!await isActivePage(tabId, windowId, href)) return null;
   const target = { tabId, frameIds: [0] };
   try {
-    await chrome.scripting.executeScript({ target, files: ['kee-forms.js', 'inpage.js'] });
+    await chrome.scripting.executeScript({ target, files: [...formScripts, 'inpage.js', 'autofill/field-menu.js'] });
     const [frame] = await probeFill(target, item, item.hasTotp || item.totp, true);
     if (frame?.frameId !== 0 || frame.result?.manualSelection !== true || frame.result.href !== href || !frame.result.token
       || (site.documentId && frame.documentId !== site.documentId) || (tab.documentId && frame.documentId !== tab.documentId)) return null;

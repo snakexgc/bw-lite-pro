@@ -29,8 +29,25 @@ export function mutateAccounts(local, mutate) {
   });
 }
 
+// Removing the account first prevents a late write from repopulating its key or cache.
+export function removeVaultAccount(local, session, id, matches = () => true) {
+  const prefix = id + ':';
+  const slots = async store => (store.getKeys ? await store.getKeys() : Object.keys(await store.get(null)))
+    .filter(key => key.startsWith(prefix));
+  return withStateLock(async () => {
+    const { accounts = [], used = {} } = await local.get(['accounts', 'used']);
+    const row = accounts.find(a => a?.id === id);
+    if (!row || !matches(row)) return accounts;
+    const [localSlots, sessionSlots] = await Promise.all([slots(local), slots(session)]);
+    const next = accounts.filter(a => a !== row);
+    await local.set({ accounts: next, used: Object.fromEntries(Object.entries(used).filter(([key]) => !key.startsWith(prefix))) });
+    await Promise.all([session.remove(sessionSlots), local.remove(localSlots)]);
+    return next;
+  });
+}
+
 // A refreshed token replaces only the matching account and token generation.
-export function vaultApiSession(account, local, updateAccounts, onConflict) {
+export function vaultApiSession(account, local, updateAccounts, onConflict, session) {
   const { id, server, protectedKey } = account;
   let expected = account.tokens;
   const sameTokens = (a, b) => a?.access === b?.access && a?.refresh === b?.refresh;
@@ -68,7 +85,12 @@ export function vaultApiSession(account, local, updateAccounts, onConflict) {
   }, `bwlite:refresh:${id}`);
   let deviceId;
   const getDeviceId = async () => deviceId ??= (await local.get('deviceId')).deviceId;
-  return { server, tokens: expected, onTokens, refreshTokens, getDeviceId };
+  const invalidate = session && (async tokens => {
+    const next = await removeVaultAccount(local, session, id, row =>
+      row.server === server && row.protectedKey === protectedKey && sameTokens(row.tokens, tokens));
+    onConflict?.(next);
+  });
+  return { server, tokens: expected, onTokens, refreshTokens, getDeviceId, invalidate };
 }
 
 // The caller holds the state lock across this read and any migration write.

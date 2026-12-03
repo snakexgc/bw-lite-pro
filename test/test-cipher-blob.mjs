@@ -77,8 +77,8 @@ const realFetch = globalThis.fetch;
       const grant = new URLSearchParams(options.body);
       assert.equal(grant.get('password'), expectedHash);
       assert.equal(grant.get('username'), email);
-      assert.equal(options.headers['Bitwarden-Client-Version'], '2026.11.0');
-      return Response.json({ access_token: 'fixture', expires_in: 60, UserDecryptionOptions: { MasterPasswordUnlock: {
+      assert.equal(options.headers['Bitwarden-Client-Version'], '2026.12.0');
+      return Response.json({ access_token: 'fixture', token_type: 'Bearer', expires_in: 60, UserDecryptionOptions: { MasterPasswordUnlock: {
         Salt: salt, Kdf: kdf, MasterKeyWrappedUserKey: wrappedKey,
       } } });
     };
@@ -101,7 +101,7 @@ const realFetch = globalThis.fetch;
   const wrapped = await bw.encrypt(modernKey, await bw.stretch(await bw.makeMasterKey(password, email, kdf)));
   try {
     globalThis.fetch = async url => url.endsWith('/prelogin/password') ? Response.json({ kdf: 0, kdfIterations: 5000 })
-      : Response.json({ access_token: 'fixture', expires_in: 60, userDecryptionOptions: { masterPasswordUnlock: {
+      : Response.json({ access_token: 'fixture', token_type: 'Bearer', expires_in: 60, userDecryptionOptions: { masterPasswordUnlock: {
         salt: kdf.unlockSalt, kdf: { kdfType: 0, iterations: kdf.kdfIterations }, masterKeyWrappedUserKey: wrapped,
       } } });
     const loggedIn = await bw.login('https://vault.example.test', email, password, 'test-device');

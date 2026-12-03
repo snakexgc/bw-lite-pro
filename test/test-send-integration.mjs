@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync } from 'node:crypto';
 import { api } from '../bw.js';
-import { listSends, readCachedSend, createSend, copyTextSend, deleteSend, sendLink } from '../send.js';
+import { listSends, readCachedSend, createSend, copyTextSend, deleteSend, editSend, removeSendAuth, sendLink } from '../send.js';
 
 // The recipient has only the public link and an optional password. Use Node's
 // crypto independently of the extension to verify the on-the-wire format.
@@ -94,6 +94,14 @@ export async function sendIntegrationChecks({ session, userKey }) {
   assert.equal(reader.text(lastRead.text.text), textDraft.text, 'the original link keeps its content and password');
   assert.equal((await reader.token(password)).status, 404, 'the access limit is enforced server-side');
   assert.equal((await items()).find(item => item.id === text.id).accessCount, 2);
+  const oldLink = await sendLink(session.server, text, userKey);
+  const editRows = await syncedRows();
+  const edited = await editSend(session, userKey, editRows, await readCachedSend(editRows, userKey, text),
+    { ...textDraft, maxAccessCount: 5, authType: 1, text: 'Updated on the same link' });
+  assert.equal(await sendLink(session.server, edited, userKey), oldLink);
+  assert.equal(reader.text((await reader.access(await accessToken(reader, password))).text.text), 'Updated on the same link');
+  await removeSendAuth(session, userKey, edited);
+  assert.equal((await reader.token()).status, 200);
   await deleteSend(session, text.id);
   assert.ok(!(await items()).some(item => item.id === text.id));
 
@@ -101,11 +109,13 @@ export async function sendIntegrationChecks({ session, userKey }) {
   const file = new File([bytes], '示例.bin', { type: 'application/octet-stream' });
   const fileDraft = { type: 'file', name: 'binary file', deletionDate };
   const uploaded = await createSend(session, userKey, { ...fileDraft, file });
+  const renamed = await editSend(session, userKey, await syncedRows(), uploaded, { ...fileDraft, name: 'renamed file Send' });
+  assert.equal(renamed.fileId, uploaded.fileId);
   assert.equal((await items()).find(item => item.id === uploaded.id).fileName, file.name);
   const fileReader = recipient(await sendLink(session.server, uploaded, userKey));
   const token = await accessToken(fileReader);
   const metadata = await fileReader.access(token);
-  assert.equal(fileReader.text(metadata.name), fileDraft.name);
+  assert.equal(fileReader.text(metadata.name), renamed.name);
   assert.equal(fileReader.text(metadata.file.fileName), file.name);
   const download = await fileReader.access(token, metadata.file.id);
   const response = await fetch(download.url);

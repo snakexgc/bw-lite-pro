@@ -1,4 +1,102 @@
 {
+  "sendDisabledCopyInfo": { "message": "This Send is disabled. Create a copy to share the text with your current organization settings." },
+  "sendDisabledExpiryInfo": { "message": "This Send is disabled and will be removed on its scheduled deletion date." },
+  "vaultSshImport": {"message": "Import private key"},
+  "vaultSshKeyPassphrase": {"message": "Private key passphrase"},
+  "vaultSshPassphraseRequired": {"message": "Enter the passphrase for this private key."},
+  "vaultSshWrongPassphrase": {"message": "The passphrase did not unlock this private key."},
+  "vaultSshInvalidKey": {"message": "This private key could not be read."},
+  "vaultSshUnsupportedKey": {"message": "This SSH key type is unavailable."},
+  "shareViaLink": { "message": "Share via link" },
+  "shareCreateCopy": { "message": "Create and copy link" },
+  "shareOneTime": { "message": "One-time share" },
+  "shareExistingLinks": { "message": "Active links" },
+  "shareEmailHint": { "message": "Recipients verify their email address to open this item. Separate multiple addresses with commas." },
+  "shareItemTitle": { "message": "Share for vault item $ITEM$", "placeholders": { "item": { "content": "$1" } } },
+  "vaultItemType": {"message": "Item type"},
+  "vaultSshFieldsRequired": {"message": "Enter the private key, public key, and fingerprint."},
+  "vaultUnsupportedEdit": {"message": "This item contains fields that cannot be preserved in the destination format."},
+  "vaultTypeUnavailable": {"message": "Your vault policy restricts this item type."},
+  "bankAccountTypeChecking": {"message": "Checking"},
+  "bankAccountTypeSavings": {"message": "Savings"},
+  "bankAccountTypeCertificateOfDeposit": {"message": "Certificate of deposit"},
+  "bankAccountTypeLineOfCredit": {"message": "Line of credit"},
+  "bankAccountTypeInvestmentBrokerage": {"message": "Investment/brokerage"},
+  "bankAccountTypeMoneyMarket": {"message": "Money market"},
+  "bankAccountTypeOther": {"message": "Other"},
+  "vaultCopyField": { "message": "Copy $FIELD$", "placeholders": { "field": { "content": "$1" } } },
+  "vaultFullName": { "message": "Full name" },
+  "sendFilterType": { "message": "Filter by Send type" },
+  "sendAllTypes": { "message": "All types" },
+  "sendOpenOriginal": { "message": "View original vault item" },
+  "sendPolicyRestricted": {
+    "message": "Your organization’s policy restricts this Send action."
+  },
+  "sendFilePremium": {
+    "message": "File Sends require Premium on this account or through an organization."
+  },
+  "sendEmailPremium": {
+    "message": "Email verification for Sends requires Premium."
+  },
+  "sendEmailProtected": {
+    "message": "Email verification"
+  },
+  "sendWhoCanAccess": {
+    "message": "Who can access this Send"
+  },
+  "sendAnyone": {
+    "message": "Anyone with the link"
+  },
+  "sendRecipients": {
+    "message": "Recipient email addresses"
+  },
+  "sendInvalidEmails": {
+    "message": "Enter valid recipient email addresses, separated by commas."
+  },
+  "sendEmailDomains": {
+    "message": "Use a recipient domain allowed by your organization."
+  },
+  "sendAuthNotApplied": {
+    "message": "The server did not apply the requested access settings. Refresh and check this Send before sharing its link."
+  },
+  "sendEdit": {
+    "message": "Edit Send"
+  },
+  "sendUpdated": {
+    "message": "Send updated."
+  },
+  "sendEditChanged": {
+    "message": "This Send changed. Reopen it to edit the latest version."
+  },
+  "sendRemovePassword": {
+    "message": "Remove password"
+  },
+  "sendRemoveEmails": {
+    "message": "Remove email verification"
+  },
+  "sendRemoveAuthConfirm": {
+    "message": "Remove access verification? Anyone with the link will be able to open this Send."
+  },
+  "sendAuthRemoved": {
+    "message": "Access verification removed."
+  },
+  "sendItem": {
+    "message": "Vault item"
+  },
+  "sendBytes": {
+    "message": "$COUNT$ bytes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sendPendingDeletion": {
+    "message": "Pending deletion"
+  },
+  "sendShareLink": {
+    "message": "Share link"
+  },
   "navSend": {
     "message": "Send"
   },
@@ -233,6 +331,36 @@
   },
   "settingsAutofill": {
     "message": "Autofill"
+  },
+  "defaultPasswordManager": {
+    "message": "Make bw lite+ your default password manager"
+  },
+  "defaultPasswordManagerHint": {
+    "message": "Turn off browser password saving and address and payment autofill to avoid conflicts."
+  },
+  "defaultPasswordManagerFirefoxHint": {
+    "message": "Turn off Firefox’s password saving prompts to avoid conflicts."
+  },
+  "manageBrowserAutofillSettings": {
+    "message": "Manage browser settings"
+  },
+  "browserAutofillSettingsHelp": {
+    "message": "View browser settings instructions"
+  },
+  "browserAutofillPermissionDenied": {
+    "message": "Allow the browser permission to change its autofill settings."
+  },
+  "browserAutofillUnavailable": {
+    "message": "This browser doesn’t let bw lite+ change these settings."
+  },
+  "browserAutofillControlledElsewhere": {
+    "message": "Another extension or browser policy controls one or more of these settings."
+  },
+  "browserAutofillUpdateFailed": {
+    "message": "Couldn’t change the browser autofill settings. Try again."
+  },
+  "browserAutofillSettingsOpenFailed": {
+    "message": "Couldn’t open browser settings. Open them from the browser menu."
   },
   "settingsAppearance": {
     "message": "Appearance"
@@ -525,6 +653,14 @@
   "badTotp": {
     "message": "bad TOTP"
   },
+  "totpSecondsLeft": {
+    "message": "Seconds remaining: $SECONDS$",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
   "totpRemaining": {
     "message": "$CODE$ · $SECONDS$s",
     "placeholders": {
@@ -537,7 +673,7 @@
     }
   },
   "searchAllLogins": {
-    "message": "Search all logins"
+    "message": "Search all items"
   },
   "autofillSuggestions": {
     "message": "Autofill suggestions"
@@ -588,6 +724,29 @@
         "content": "$1"
       }
     }
+  },
+  "enableWebsitePasskeys": {
+    "message": "Ask bw lite+ to save and use passkeys"
+  },
+  "passkeyWebsite": {
+    "message": "Passkey website"
+  },
+  "passkeyUsername": {
+    "message": "Passkey username"
+  },
+  "replacePasskey": {
+    "message": "Replace passkey"
+  },
+  "confirmReplacePasskey": {
+    "message": "Replace the saved passkey in “$ITEM$”? The old passkey will no longer be available from this login.",
+    "placeholders": {
+      "item": {
+        "content": "$1"
+      }
+    }
+  },
+  "passkeyCounterInvalid": {
+    "message": "This passkey’s signature counter cannot be advanced."
   },
   "passkey": {
     "message": "passkey"
@@ -971,8 +1130,53 @@
   "vaultKeyChanged": {
     "message": "The vault encryption key changed. Sign in again to sync it."
   },
+  "yubikeyOtp": {
+    "message": "YubiKey OTP"
+  },
+  "invalidIdentityToken": {
+    "message": "The server returned an invalid identity token."
+  },
+  "ssoLoginRequired": {
+    "message": "Your organization requires single sign-on. Open your web vault to sign in."
+  },
+  "openWebVault": {
+    "message": "Open web vault"
+  },
+  "passwordResetRequired": {
+    "message": "Sign in to the web vault to complete the required master password change."
+  },
+  "verifyWithDuo": {
+    "message": "Verify with Duo"
+  },
+  "verifyWithOrgDuo": {
+    "message": "Verify with organization Duo"
+  },
+  "readSecurityKey": {
+    "message": "Use security key"
+  },
+  "awaitingSecurityKey": {
+    "message": "Waiting for your security key"
+  },
+  "verificationComplete": {
+    "message": "Verification complete"
+  },
+  "closeVerificationTab": {
+    "message": "You may close this tab."
+  },
+  "invalidVerificationMethod": {
+    "message": "The server returned invalid verification options."
+  },
+  "verificationCancelled": {
+    "message": "Verification was canceled. Try again."
+  },
+  "loginChallengeExpired": {
+    "message": "Verification expired. Enter your master password to sign in again."
+  },
+  "useRecoveryCode": {
+    "message": "Use a recovery code"
+  },
   "unsupportedTwoFactor": {
-    "message": "Use an authenticator app or email for two-step login"
+    "message": "The server did not return a usable two-step verification method."
   },
   "loginFailed": {
     "message": "Login failed ($STATUS$)",
@@ -994,7 +1198,7 @@
     }
   },
   "apiFailed": {
-    "message": "$METHOD$ $PATH$ failed ($STATUS$): $DETAIL$",
+    "message": "$METHOD$ $PATH$ failed ($STATUS$)",
     "placeholders": {
       "method": {
         "content": "$1"
@@ -1004,9 +1208,6 @@
       },
       "status": {
         "content": "$3"
-      },
-      "detail": {
-        "content": "$4"
       }
     }
   },
@@ -1075,6 +1276,36 @@
   },
   "rvPersonal": {
     "message": "My vault"
+  },
+  "vaultRestrictedItem": {
+    "message": "Restricted item"
+  },
+  "vaultPersonalFiling": {
+    "message": "My folder and favorite"
+  },
+  "vaultMyItems": {
+    "message": "My items"
+  },
+  "vaultLastEdited": {
+    "message": "Last edited"
+  },
+  "vaultDateCreated": {
+    "message": "Date created"
+  },
+  "vaultPasswordUpdated": {
+    "message": "Password last updated"
+  },
+  "vaultItemHistory": {
+    "message": "Item history"
+  },
+  "vaultPasswordHistory": {
+    "message": "Password history"
+  },
+  "vaultAttachments": {
+    "message": "Attachments"
+  },
+  "vaultAttachmentUnavailable": {
+    "message": "Attachment name unavailable"
   },
   "rvOrganization": {
     "message": "Organization"
@@ -1347,6 +1578,22 @@
   "transferPersonalOnly": {
     "message": "Choose an export from a personal vault."
   },
+  "transferTargetFolder": {
+    "message": "Destination folder (optional)"
+  },
+  "transferNoTargetFolder": {
+    "message": "Keep the file’s folder structure"
+  },
+  "transferFolderChanged": {
+    "message": "The destination folder changed. Choose the folder again."
+  },
+  "transferPolicyChanged": {
+    "message": "The account’s import policy changed. Review the import again."
+  },
+  "transferSkippedItems": {
+    "message": "Organization policy excludes $COUNT$ item(s).",
+    "placeholders": { "count": { "content": "$1" } }
+  },
   "transferUnsupportedItem": {
     "message": "The vault contains an item type this extension cannot transfer."
   },
@@ -1373,5 +1620,197 @@
   },
   "transferImportRejected": {
     "message": "The server rejected the import. Check the file and your vault permissions."
+  },
+  "typeSecureNote": {
+    "message": "Secure note"
+  },
+  "typeCard": {
+    "message": "Card"
+  },
+  "typeIdentity": {
+    "message": "Identity"
+  },
+  "typeSshKey": {
+    "message": "SSH key"
+  },
+  "typeBankAccount": {
+    "message": "Bank account"
+  },
+  "typeDriversLicense": {
+    "message": "License"
+  },
+  "typePassport": {
+    "message": "Passport"
+  },
+  "typeLogin": {
+    "message": "Login"
+  },
+  "archivedItems": {
+    "message": "Archive"
+  },
+  "trash": {
+    "message": "Trash"
+  },
+  "view": {
+    "message": "View"
+  },
+  "cardholderName": {
+    "message": "Cardholder name"
+  },
+  "brand": {
+    "message": "Brand"
+  },
+  "number": {
+    "message": "Number"
+  },
+  "expirationMonth": {
+    "message": "Expiration month"
+  },
+  "expirationYear": {
+    "message": "Expiration year"
+  },
+  "securityCode": {
+    "message": "Security code"
+  },
+  "identityTitle": {
+    "message": "Title"
+  },
+  "firstName": {
+    "message": "First name"
+  },
+  "middleName": {
+    "message": "Middle name"
+  },
+  "lastName": {
+    "message": "Last name"
+  },
+  "address1": {
+    "message": "Address 1"
+  },
+  "address2": {
+    "message": "Address 2"
+  },
+  "address3": {
+    "message": "Address 3"
+  },
+  "city": {
+    "message": "City"
+  },
+  "state": {
+    "message": "State or province"
+  },
+  "zip": {
+    "message": "Postal code"
+  },
+  "country": {
+    "message": "Country"
+  },
+  "company": {
+    "message": "Company"
+  },
+  "phone": {
+    "message": "Phone"
+  },
+  "ssn": {
+    "message": "Social Security number"
+  },
+  "passportNumber": {
+    "message": "Passport number"
+  },
+  "licenseNumber": {
+    "message": "License number"
+  },
+  "sshPrivateKey": {
+    "message": "Private key"
+  },
+  "sshPublicKey": {
+    "message": "Public key"
+  },
+  "sshFingerprint": {
+    "message": "Fingerprint"
+  },
+  "bankName": {
+    "message": "Bank name"
+  },
+  "nameOnAccount": {
+    "message": "Name on account"
+  },
+  "bankAccountType": {
+    "message": "Account type"
+  },
+  "accountNumber": {
+    "message": "Account number"
+  },
+  "bankRoutingNumber": {
+    "message": "Routing number"
+  },
+  "branchNumber": {
+    "message": "Branch/institution number"
+  },
+  "pin": {
+    "message": "PIN"
+  },
+  "swiftCode": {
+    "message": "SWIFT code"
+  },
+  "iban": {
+    "message": "IBAN"
+  },
+  "bankContactPhone": {
+    "message": "Bank contact phone"
+  },
+  "dateOfBirth": {
+    "message": "Date of birth"
+  },
+  "issuingCountry": {
+    "message": "Issuing country"
+  },
+  "issuingState": {
+    "message": "Issuing state / province"
+  },
+  "issueDate": {
+    "message": "Issue date"
+  },
+  "expirationDate": {
+    "message": "Expiration date"
+  },
+  "issuingAuthority": {
+    "message": "Issuing authority"
+  },
+  "licenseClass": {
+    "message": "License class"
+  },
+  "sex": {
+    "message": "Sex"
+  },
+  "birthPlace": {
+    "message": "Birth place"
+  },
+  "nationality": {
+    "message": "Nationality"
+  },
+  "passportType": {
+    "message": "Passport type"
+  },
+  "nationalIdentificationNumber": {
+    "message": "National identification number"
+  },
+  "authenticatorKey": {
+    "message": "Authenticator key"
+  },
+  "masterPasswordLabel": {
+    "message": "Password"
+  },
+  "rvCustomFields": {
+    "message": "Custom fields"
+  },
+  "back": {
+    "message": "Back"
+  },
+  "hideValue": {
+    "message": "Hide"
+  },
+  "noVaultItems": {
+    "message": "No items"
   }
 }

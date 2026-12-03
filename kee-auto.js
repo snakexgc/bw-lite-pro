@@ -21,7 +21,7 @@
     last = request;
     const version = generation;
     const passwordStep = passwordOnly(group);
-    const login = await chrome.runtime.sendMessage({ bwliteAuto: { href, kind: group.kind, passwordOnly: passwordStep } }).catch(() => null);
+    const login = await chrome.runtime.sendMessage({ bwliteAuto: { href, documentToken: globalThis.bwliteFillDocument, kind: group.kind, passwordOnly: passwordStep } }).catch(() => null);
     if (!login || last !== request || version !== generation || href !== location.href || !anchor.isConnected
       || document.visibilityState !== 'visible') return;
     const current = bwliteForms.analyze(anchor);

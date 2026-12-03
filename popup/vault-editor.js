@@ -1,0 +1,194 @@
+import { brand, field, h, run, status, title } from './dom.js';
+import { errorText, t } from '../i18n/messages.js';
+import { deleteItem, itemIsCurrent, loadItem, saveEditedLogin, saveItem } from './vault-actions.js';
+import { local, mode, popup } from './state.js';
+import { showView } from './navigation.js';
+import { acct, keyIsCurrent, unlocked } from './accounts.js';
+import * as bw from '../bw.js';
+import { vaultTag, vaultView } from './vault-list.js';
+import { CANCEL, answer } from './passkeys.js';
+import { readLoginOptions } from '../login-options.js';
+import { allowedItemType, types } from '../vault/item-types.js';
+import { loginReviewFields } from '../login-review-fields.js';
+import { generatorHistory, generatorPolicies } from './generator.js';
+import { canDeleteLogin, loginHistoryView } from '../vault-login-details.js';
+import { itemShareButton } from './item-share.js';
+
+const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'review')));
+
+function passwordPrompt(label, verify, cancel) {
+  const pw = h('input', { type: 'password', required: true });
+  const btn = h('button', { className: 'primary' }, t('continueButton'));
+  const err = h('p', { className: 'err' });
+  const form = h('form', {
+    onsubmit: (e) => {
+      e.preventDefault();
+      if (btn.disabled) return;
+      return run(btn, err, async () => {
+        const before = popup.viewVersion;
+        const password = pw.value;
+        pw.value = '';
+        await verify(password, () => popup.viewVersion === before);
+      });
+    },
+  }, field(label, pw), h('div', { className: 'inline' }, btn, h('button', {
+    type: 'button', onclick: cancel,
+  }, t('cancel'))), err);
+  showView(title(brand()), form);
+  pw.focus();
+}
+
+// Vault operations and passkey ceremonies verify the selected account locally.
+function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisLogin'))) {
+  const a = acct(i.a);
+  passwordPrompt(label, async (password, current) => {
+    const k = a && popup.keys[a.id] && await bw.unlock(password, a.email, a.kdf, a.protectedKey);
+    try {
+      if (!k || !await keyIsCurrent(a.id, popup.keys[a.id]) || bw.b64(k) !== bw.b64(popup.keys[a.id])) throw new Error(t('wrongMasterPassword'));
+    } finally { if (k) bw.clearKey(k); }
+    if (!current()) return;
+    if (mode !== 'pk') vaultView();
+    await next();
+  }, mode === 'pk' ? () => answer(CANCEL) : vaultView);
+}
+
+async function editView(item, accountId) {
+  const target = !item && unlocked().length > 1 && h('select', { id: 'save-account' }, unlocked().map(a => h('option', { value: a.id }, a.label)));
+  if (target && accountId) target.value = accountId;
+  const owner = () => acct(item?.a || (target ? target.value : unlocked()[0]?.id));
+  const account = owner(), initialKey = account && popup.keys[account.id], before = popup.viewVersion;
+  if (item?.key && item.key !== initialKey) bw.clearKey(item.key);
+  if (item) delete item.key;
+  if (!initialKey) throw new Error(t('vaultClosedDuringSave'));
+  const metadataSlot = account.id + ':transfer';
+  const [options, stored] = await Promise.all([readLoginOptions(local, account.id, initialKey), item ? {} : local.get(metadataSlot)]);
+  const metadata = stored[metadataSlot];
+  if (item && !await itemIsCurrent(item, initialKey)) throw new Error(t('loginChanged'));
+  if (!await keyIsCurrent(account.id, initialKey) || before !== popup.viewVersion) return;
+  if (!item && metadata && !allowedItemType(metadata, 1)) {
+    const alternate = types.findIndex((_, type) => type > 1 && allowedItemType(metadata, type));
+    if (alternate < 0) throw new Error(t('vaultTypeUnavailable'));
+    return (await import('./typed-editor.js')).editTypedItem(null, null, alternate, account.id);
+  }
+  const name = h('input', { id: 'save-name', value: item ? item.name : popup.host || '', required: true });
+  const user = h('input', { id: 'save-username', value: item?.username || '', spellcheck: false });
+  const hidden = item?.viewPassword === false;
+  const pass = h('input', { id: 'save-password', type: 'password', disabled: hidden, value: item?.password || '', placeholder: hidden ? t('orgHidden') : null });
+  const readOnly = item?.raw.edit === false;
+  const site = popup.host ? new URL(popup.tab.url).origin : '';
+  const extra = loginReviewFields({ h, field, t, item, values: {}, capturedUrl: site, options,
+    manual: true, showAutofill: popup.settings.autoFill !== false });
+  let generatedFor, unconfirmed = false;
+  let selection = 0;
+  if (target) target.addEventListener('change', async () => {
+    const order = ++selection, a = owner(), key = a && popup.keys[a.id];
+    btn.disabled = true;
+    err.textContent = '';
+    extra.setOptions({ organizations: [], collections: [], folders: [], allowPersonal: true });
+    if (generatedFor && generatedFor !== target.value) {
+      pass.value = '';
+      pass.type = 'password';
+      generatedFor = undefined;
+    }
+    try {
+      if (!key) throw new Error(t('vaultClosedDuringSave'));
+      const slot = a.id + ':transfer';
+      const [options, state] = await Promise.all([readLoginOptions(local, a.id, key), local.get(slot)]);
+      if (!target.isConnected || order !== selection || owner() !== a || popup.keys[a.id] !== key) return;
+      const metadata = state[slot];
+      if (metadata && !allowedItemType(metadata, 1)) return editView(null, a.id);
+      const next = (await import('./typed-editor.js')).itemTypePicker(1, () => owner()?.id, metadata, message => { err.textContent = message; });
+      form.querySelector('#save-type')?.closest('label')?.replaceWith(next);
+      extra.setOptions(options);
+      btn.disabled = unconfirmed;
+    } catch (error) { if (order === selection) err.textContent = errorText(error); }
+  });
+  const btn = h('button', { type: 'submit', className: 'primary' }, t('save'));
+  const err = h('p', { id: 'edit-login-error', className: 'err', role: 'alert' });
+  // second click confirms; the item goes to the server's trash
+  const del = h('button', {
+    type: 'button', className: 'danger', title: t('deleteHint'),
+    onclick: () => (del.textContent === t('confirmAction') ? run(del, err, () => deleteItem(item)) : (del.textContent = t('confirmAction'))),
+  }, t('deleteButton'));
+  const controls = h('fieldset', { className: 'review-advanced' });
+  const cancel = h('button', { type: 'button', onclick: vaultView }, t('cancel'));
+  const form = h('form', { id: 'edit-login', autocomplete: 'off',
+    onsubmit: (e) => {
+      e.preventDefault();
+      if (btn.disabled) return;
+      return run(btn, err, async () => {
+        const a = owner();
+        if (!a || (generatedFor && generatedFor !== a.id)) throw new Error(t('vaultClosedDuringSave'));
+        const review = extra.read();
+        if (readOnly) {
+          const filing = { favorite: review.favorite ?? item.favorite,
+            folderId: Object.hasOwn(review, 'folderId') ? review.folderId : item.folderId };
+          if (!await saveEditedLogin(a, item, { partial: true, review: filing }, initialKey)) throw new Error(t('vaultClosedDuringSave'));
+          if (form.isConnected) await vaultView();
+          return;
+        }
+        const value = { name: name.value.trim(), username: user.value, password: pass.value,
+          notes: review.notes ?? item?.notes ?? '', totp: review.totp?.trim() ?? item?.totp ?? '', review };
+        if (!value.name) throw new Error(t('nameRequired'));
+        if (review.uris) review.uris = review.uris.map(row => ({ ...row, uri: row.uri.trim() })).filter(row => row.uri);
+        value.uris = review.uris?.map(row => row.uri) ?? item?.uris ?? (site ? [site] : []);
+        controls.disabled = cancel.disabled = del.disabled = true;
+        try {
+          if (!await saveItem(a, item, value)) throw new Error(t('vaultClosedDuringSave'));
+          if (form.isConnected) await vaultView();
+        } catch (error) {
+          if (error.unconfirmed) unconfirmed = true;
+          if (!error.savedLogin) throw error;
+          if (form.isConnected) await vaultView();
+          status(errorText(error));
+        } finally { controls.disabled = cancel.disabled = del.disabled = false; }
+      }).finally(() => { if (unconfirmed) btn.disabled = true; });
+    },
+  });
+  const show = h('button', { type: 'button', className: 'reveal', ariaControls: pass.id, onclick: () => {
+    pass.type = pass.type === 'password' ? 'text' : 'password';
+    show.textContent = t(pass.type === 'password' ? 'show' : 'hidePassword');
+  } }, t('show'));
+  const typePicker = !item && (await import('./typed-editor.js')).itemTypePicker(1, () => owner()?.id, metadata, message => { err.textContent = message; });
+  if (popup.viewVersion !== before) return;
+  controls.append(...[
+    target && field(t('vault'), target), typePicker,
+    field(t('nameLabel'), name), field(t('username'), user),
+    h('div', { className: 'review-password' }, h('label', { htmlFor: pass.id }, t('password')), h('div', { className: 'inline' }, pass, !hidden && show,
+      !hidden && !readOnly && h('button', { type: 'button', onclick: e => run(e.currentTarget, err, async () => {
+        const account = owner();
+        if (!account) throw new Error(t('vaultClosedDuringSave'));
+        const key = popup.keys[account.id];
+        const previous = pass.value;
+        const { generate, requiredPasswordType } = await import('../generator.js');
+        const policies = await generatorPolicies(account);
+        if (item && !await itemIsCurrent(item, key)) throw new Error(t('loginChanged'));
+        if (!pass.isConnected || owner() !== account || popup.keys[account.id] !== key || pass.value !== previous) return;
+        const mode = requiredPasswordType(policies) || 'password';
+        const value = generate(mode, popup.settings.generatorPreferences?.[mode], policies);
+        const entry = { id: crypto.randomUUID(), value, mode, createdAt: Date.now(), copied: false };
+        const source = item && { id: item.id, rev: item.rev };
+        if (!item?.reprompt) generatorHistory(account, key).addHistory(entry, source).catch(() => {
+          if (pass.isConnected) err.textContent = t('genHistoryWriteError');
+        });
+        generatedFor = account.id;
+        pass.value = value;
+        pass.type = 'text';
+      }) }, t('generate')))),
+    extra.websites, ...extra.sections,
+  ].filter(Boolean));
+  if (readOnly) {
+    for (const el of controls.querySelectorAll('input, textarea, select, button')) {
+      if (el.matches('textarea, input:not([type=checkbox])')) el.readOnly = true;
+      else if (!el.classList.contains('reveal')) el.disabled = true;
+    }
+  }
+  form.append(controls, ...(extra.personalFiling ? [extra.personalFiling] : []), ...(item ? loginHistoryView({ item, h, t, errorText,
+    loadHistory: async () => (await loadItem(item, 'history')).history }) : []),
+    err, h('div', { className: 'inline review-actions' }, btn, cancel, item && canDeleteLogin(item.raw) && del, item && itemShareButton(item, true)));
+  showView(title(item ? t('editLogin') : t('addLogin')), item && popup.accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
+  popup.editingItem = item;
+  name.focus();
+}
+
+export { editView, openEdit, passwordPrompt, repromptView };

@@ -25,6 +25,8 @@ jobs:
           I_REALLY_WANT_VOLATILE_STORAGE: 'true'
           LOGIN_RATELIMIT_MAX_BURST: '100'
           LOGIN_RATELIMIT_SECONDS: '1'
+          UNAUTHENTICATED_RATELIMIT_MAX_BURST: '100'
+          UNAUTHENTICATED_RATELIMIT_SECONDS: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -42,6 +44,14 @@ jobs:
         run: ./pack.sh
       - name: Check vault transfer in the packaged extension
         run: node test/test-vault-transfer-browser.mjs dist/bw-lite-pro
+      - name: Check vault catalog in the packaged extension
+        run: node test/test-catalog-browser.mjs dist/bw-lite-pro
+      - name: Check item sharing in the packaged extension
+        run: node test/test-item-share-browser.mjs dist/bw-lite-pro
+      - name: Check typed vault editing in the packaged extension
+        run: node test/test-typed-items-browser.mjs dist/bw-lite-pro
+      - name: Check login verification in the packaged extension
+        run: node test/test-login-verification-browser.mjs "$PWD/dist/bw-lite-pro"
       - name: Lint for Firefox
         run: npx --yes web-ext@10.8.0 lint --source-dir dist/firefox
       - uses: actions/upload-artifact@v7

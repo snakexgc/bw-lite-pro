@@ -1,4 +1,7 @@
+import { allowedItemType, loginTypeAllowed } from './vault/item-types.js';
 import * as bw from './bw.js';
+import { activeLogin } from './vault-login-details.js';
+import { vaultResponse } from './vault/sync-response.js';
 
 const decoder = new TextDecoder();
 const issue = messageId => Object.assign(new Error(messageId), { messageId, messageArgs: [] });
@@ -28,6 +31,7 @@ export function legacyIndexes(id) {
 }
 
 function cachedProfile(profile) {
+  profile = vaultResponse(profile);
   // Older versions discarded accountKeys, so a missing state cannot prove a
   // keyless cipher belongs to Crypto V1. Sync records the actual decision.
   return profile && typeof profile.requireUriChecksums !== 'boolean' && !Object.hasOwn(profile, 'accountKeys')
@@ -128,10 +132,10 @@ export async function readVaultIndex(local, id, key) {
   if (!profile) return null;
   const slots = ids.map(itemId => id + ':c:' + itemId);
   const raw = await local.get(slots);
-  if (slots.some((slot, i) => raw[slot]?.id !== ids[i])) return null;
-  const ciphers = slots.map(slot => raw[slot]);
+  const ciphers = slots.map(slot => vaultResponse(raw[slot]));
+  if (ciphers.some((cipher, i) => cipher?.id !== ids[i])) return null;
   const items = (await bw.listVault({ ciphers, profile }, key)).map(item => ({ ...item, a: id }));
-  if (!items.length && ciphers.some(c => c.type === 1 && !c.deletedDate)) return null;
+  if (!items.length && ciphers.some(c => activeLogin(c) && loginTypeAllowed(profile, c.organizationId))) return null;
   await local.set({ [index]: await bw.encrypt(JSON.stringify(items), key) });
   await local.remove(obsolete);
   return items;
@@ -146,14 +150,17 @@ export function cipherPlacement(raw) {
 
 async function selectedCipher(local, summary) {
   const id = summary.a, slot = id + ':c:' + summary.id, profileSlot = id + ':profile';
-  const stored = await local.get([slot, profileSlot]), raw = stored[slot];
-  if (!raw || raw.id !== summary.id || raw.type !== 1 || raw.deletedDate) throw issue('loginUnavailable');
+  const policySlot = id + ':transfer';
+  const stored = await local.get([slot, profileSlot, policySlot]), raw = vaultResponse(stored[slot]);
+  if (!raw || raw.id !== summary.id || raw.type !== 1 || raw.deletedDate != null || raw.archivedDate != null) throw issue('loginUnavailable');
   if (raw.partialData != null || (summary.requireShare && raw.permissions?.share === false)) throw issue('readOnlyLogin');
   if (summary.placement && summary.placement !== cipherPlacement(raw)) throw issue('loginChanged');
   if ((summary.raw && (raw.edit === false) !== (summary.raw.edit === false)) ||
       raw.revisionDate !== summary.rev || (raw.reprompt === 1) !== !!summary.reprompt ||
       (raw.viewPassword === false) !== (summary.viewPassword === false)) throw issue('loginChanged');
   const profile = cachedProfile(stored[profileSlot]);
+  if (!loginTypeAllowed(profile, raw.organizationId) || (stored[policySlot] && !allowedItemType(vaultResponse(stored[policySlot]), 1, raw.organizationId)))
+    throw issue('vaultTypeUnavailable');
   if (raw.organizationId && !profile) throw issue('profileMissing');
   if (summary.uriStamp && summary.uriStamp !== await bw.uriSourceStamp(raw, profile)) throw issue('loginChanged');
   return { raw, profile };

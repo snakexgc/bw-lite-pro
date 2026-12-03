@@ -29,6 +29,11 @@ const placeholderFolder = await readVaultFile(JSON.stringify({ ...fixture, folde
 assert.deepEqual(placeholderFolder.folders, fixture.folders);
 const shortCsv = await readVaultFile('folder,type,name,notes,login_totp\r\n,note,Fixture note,Contents', 'csv');
 assert.equal(shortCsv.items[0].notes, 'Contents');
+const legacyCsv = await readVaultFile('folder,name,login_password,password,login_uri,fields\r\n/Work\\Apps,Example,,old,example.org,ignored', 'csv');
+assert.deepEqual(legacyCsv.folders.map(row => row.name), ['Work/Apps']);
+assert.equal(legacyCsv.items[0].login.password, 'old');
+assert.equal(legacyCsv.items[0].login.uris[0].uri, 'http://example.org');
+await assert.rejects(readVaultFile('type,name\nlogin,--', 'csv'), { messageId: 'transferInvalidFile' });
 await assert.rejects(readVaultFile('name,type\nBad,"login', 'csv'), { messageId: 'transferInvalidFile' });
 await assert.rejects(readVaultFile(JSON.stringify({ items: [{ ...login, organizationId: 'org' }] }), 'json'),
   { messageId: 'transferPersonalOnly' });
@@ -76,16 +81,62 @@ assert.deepEqual(await readVaultFile(JSON.stringify(argon), 'json', { password }
   const fetch = globalThis.fetch;
   let wire;
   try {
-    globalThis.fetch = async (_, options) => {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(new URL(url).pathname, '/api/ciphers/import');
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers.Authorization, 'Bearer fixture');
+      assert.equal(options.headers['Content-Type'], 'application/json; charset=utf-8');
+      assert.equal(options.headers.Accept, undefined);
       wire = JSON.parse(options.body);
       return new Response(null, { status: 204 });
     };
     await importVault({ server: 'https://fixture.invalid', tokens: { access: 'fixture' } }, { profile }, key, draft, () => true);
-    assert.ok(wire.ciphers.every(row => row.data && row.name === undefined && row.key.startsWith('7.')));
+    assert.ok(wire.ciphers.every(row => row.data && row.name === null && row.notes === null && row.key.startsWith('7.')));
+    assert.ok(wire.ciphers.every(row => Number.isFinite(Date.parse(row.lastKnownRevisionDate))));
     assert.deepEqual(wire.folderRelationships, [{ key: 0, value: 0 }]);
+    const target = 'e19d642a-318b-4599-b788-a6ee2f0772d3';
+    const targetSync = { profile, folders: [{ id: target, name: await encrypt('Target', key) }] };
+    const source = { folders: [{ id: 'child', name: 'Work' }], items: [
+      { ...draft.items[0], folderId: 'child' }, { ...draft.items[1], folderId: 'unrelated' }, draft.items[2]] };
+    const mixed = { ...targetSync, policiesNew: [{ type: 15, enabled: true, data: [3] }] };
+    const totals = await importVault({ server: 'https://fixture.invalid', tokens: { access: 'fixture' } },
+      mixed, key, source, () => true, target);
+    assert.deepEqual(totals, { items: 2, folders: 1, skipped: 1 });
+    assert.deepEqual(wire.folders.map(row => row.id), [target, undefined]);
+    assert.deepEqual(await Promise.all(wire.folders.map(row => decStr(row.name, key))), ['Target', 'Target/Work']);
+    assert.equal(wire.ciphers[1].folderId, target);
+    assert.deepEqual(wire.folderRelationships, [{ key: 1, value: 0 }, { key: 0, value: 1 }]);
+    await importVault({ server: 'https://fixture.invalid', tokens: { access: 'fixture' } }, { profile }, key, draft, () => true);
     const json = await makeVaultFile({ profile, ciphers: wire.ciphers, folders: [{ ...wire.folders[0], id: 'folder' }] }, key, 'json');
     const roundTrip = await readVaultFile(json, 'json');
     assert.deepEqual(roundTrip.items, draft.items.map(row => ({ ...row, folderId: null })), 'modern blobs preserve all eight item types');
+
+    const session = { server: 'https://fixture.invalid', tokens: { access: 'fixture' } };
+    const folderId = 'e19d642a-318b-4599-b788-a6ee2f0772d0';
+    const restore = await readVaultFile(JSON.stringify({ folders: [{ id: folderId, name: 'Original' }],
+      items: [{ ...login, folderId, revisionDate: date }] }), 'json');
+    await importVault(session, { profile }, key, restore, () => true);
+    assert.equal(wire.folders[0].id, folderId);
+    assert.equal(wire.ciphers[0].folderId, folderId);
+    assert.equal(wire.ciphers[0].lastKnownRevisionDate, date);
+    assert.equal(wire.ciphers[0].organizationId, undefined);
+
+    const csv = await readVaultFile('folder,type,name\nWork,note,Imported note', 'csv');
+    await importVault(session, { profile }, key, csv, () => true);
+    assert.equal(wire.folders[0].id, undefined);
+    assert.equal(wire.ciphers[0].folderId, undefined);
+    assert.deepEqual(wire.folderRelationships, [{ key: 0, value: 0 }]);
+    let cancelled = false;
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(64 * 1024)); },
+      cancel() { cancelled = true; },
+    }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    await assert.rejects(importVault(session, { profile }, key, csv, () => true), error =>
+      error.messageId === 'transferImportRejected' && !error.validationMessages);
+    assert.equal(cancelled, true, 'an oversized response without Content-Length is cancelled');
+    globalThis.fetch = async () => new Response('private fixture response', { status: 409 });
+    await assert.rejects(api(session, '/sync'), error => error.messageId === 'apiFailed' &&
+      !error.message.includes('private fixture') && !error.messageArgs.some(value => String(value).includes('private fixture')));
   } finally { globalThis.fetch = fetch; }
 }
 
@@ -119,5 +170,12 @@ export async function vaultTransferIntegrationChecks(session, key) {
   assert.equal(csv.items.some(item => item.type > 2), false);
   await assert.rejects(importVault(session, next, key, draft, () => false), { messageId: 'vaultClosedDuringSave' });
   assert.equal((await get()).ciphers.length, next.ciphers.length);
+  const folder = backup.folders.find(row => row.id === saved.folderId);
+  const restored = await readVaultFile(JSON.stringify({ folders: [folder], items: [saved] }), 'json');
+  await importVault(session, next, key, restored, authorize);
+  const afterRestore = await get();
+  assert.equal(afterRestore.folders.length, next.folders.length, 'restoring to the same vault reuses the original folder');
+  assert.ok(afterRestore.ciphers.some(row => row.id !== saved.id && row.folderId === folder.id &&
+    !next.ciphers.some(previous => previous.id === row.id)));
   console.log('vault transfer: eight item types, encrypted request and folder relationships verified against Vaultwarden');
 }

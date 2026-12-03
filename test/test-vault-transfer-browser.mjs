@@ -29,11 +29,25 @@ try {
   }, { server, master });
   let ciphers = [];
   const profile = { id: 'fixture-profile' };
-  await page.route(`${server}/api/sync`, route => route.fulfill({ json: { profile, folders: [], ciphers } }));
+  const targetId = 'a7f1608d-1244-43b7-9995-18f6284e097e';
+  const folders = await page.evaluate(async id => {
+    const bw = await import('./bw.js');
+    return [{ id, name: await bw.encrypt('Receipts', new Uint8Array(64)) }];
+  }, targetId);
+  let syncCount = 0, imports = 0;
+  await page.route(`${server}/api/sync`, route => {
+    syncCount++;
+    return route.fulfill({ json: { profile, folders, ciphers } });
+  });
   await page.route(`${server}/api/ciphers/import`, async route => {
     const request = route.request();
     assert.equal(request.method(), 'POST');
     assert.ok(!request.postData().includes('fixture login secret'));
+    imports++;
+    assert.equal(request.postDataJSON().folders[0].id, targetId);
+    assert.deepEqual(request.postDataJSON().folderRelationships, [{ key: 0, value: 0 }]);
+    if (imports === 1) return route.fulfill({ status: 400, json: { validationErrors: {
+      'Ciphers[0].Name': ['Value is too long'], 'Folders[0].Name': ['Invalid folder name'], other: ['private debug detail'] } } });
     ciphers = request.postDataJSON().ciphers.map((row, index) => ({ ...row, id: `fixture-${index}`, revisionDate: new Date().toISOString() }));
     await route.fulfill({ status: 204 });
   });
@@ -66,11 +80,20 @@ try {
   await page.getByRole('button', { name: 'Change file or account', exact: true }).click();
   await page.getByText('Paste file contents instead', { exact: true }).click();
   await page.getByLabel('File contents', { exact: true }).fill(fixture);
+  await page.locator('#transfer-folder').selectOption(targetId);
   await page.getByRole('button', { name: 'Review import', exact: true }).click();
   await page.getByText('Pasted contents contains 1 item(s) and 0 folder(s).', { exact: true }).waitFor();
+  const beforeImport = syncCount;
+  await page.getByRole('button', { name: 'Import vault', exact: true }).click();
+  const errors = page.getByRole('alert');
+  await errors.getByText('[1] [Login] Transfer smoke test — Value is too long', { exact: true }).waitFor();
+  await errors.getByText('[Folder] Receipts — Invalid folder name', { exact: true }).waitFor();
+  assert.ok(!(await errors.innerText()).includes('private debug detail'));
+  assert.equal(syncCount, beforeImport);
   await page.getByRole('button', { name: 'Import vault', exact: true }).click();
   await page.getByText('Imported 1 item(s) and 0 folder(s).', { exact: true }).waitFor();
   assert.equal(await page.locator('#transfer-contents').inputValue(), '');
+  assert.equal(syncCount, beforeImport + 1, 'only the confirmed import requires a full sync');
 
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.locator('#export-vault').click();

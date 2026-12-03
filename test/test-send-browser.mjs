@@ -58,6 +58,32 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await copy.waitFor({ state: 'detached' });
   await button(textCard, 'Copy link').click();
   await popup.waitForFunction(original => window.fixtureClipboard === original, textLink);
+  await popup.evaluate(async id => {
+    const { accounts } = await chrome.storage.local.get('accounts'), slot = accounts[0].id + ':sends';
+    const { [slot]: rows } = await chrome.storage.local.get(slot);
+    await chrome.storage.local.set({ [slot]: rows.map(row => row.id === id ? { ...row, disabled: true } : row) });
+  }, createdRequests[1][1].split('/').at(-1));
+  await button(popup.locator('.main-nav'), 'Vault').click();
+  await button(popup.locator('.main-nav'), 'Send').click();
+  await button(textCard, 'View Send').click();
+  assert.equal(await button(popup, 'Edit').count(), 0);
+  await button(popup, 'Create with a new link').click();
+  assert.equal(await popup.locator('[name=disabled]').isChecked(), false);
+  assert.equal(await popup.locator('[name=text]').inputValue(), 'A private fixture message');
+  await button(popup, 'Back').click();
+  await button(popup, 'Refresh').click();
+  await button(textCard, 'View Send').click();
+  await button(popup, 'Edit').click();
+  await popup.locator('[name=authType]').selectOption('1');
+  await popup.locator('[name=password]').fill('disposable-protection');
+  await button(popup, 'Save').click();
+  await popup.getByRole('status').filter({ hasText: 'Send updated.' }).waitFor();
+  await button(popup, 'Copy link').click();
+  assert.equal(await popup.evaluate(() => window.fixtureClipboard), textLink);
+  await button(popup, 'Back').click();
+  await button(textCard, 'Remove password').click();
+  await button(textCard, 'Remove password').click();
+  await popup.getByRole('status').filter({ hasText: 'Access verification removed.' }).waitFor();
 
   // The owner still has the authenticated deletion route if the stored seed is unreadable.
   await popup.route('**/api/sync', async route => {
@@ -139,5 +165,33 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
     await popup.locator('.send-status').filter({ hasText: 'deleted' }).waitFor();
     assert.equal(await card.count(), 0);
   }
-  console.log('Chromium Send navigation, independent links, unreadable revocation controls, file upload and deletion ok');
+  let rule = null;
+  await popup.route('**/api/sync', async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.profile.premium = false;
+    data.profile.premiumFromOrganization = false;
+    data.policiesNew = rule ? [{ type: 21, enabled: true, organizationId: 'fixture-org', data: rule }] : [];
+    await route.fulfill({ response, json: data });
+  });
+  await button(popup, 'Refresh').click();
+  await popup.locator('.send-empty').waitFor();
+  await button(popup, 'New file').click();
+  await popup.getByRole('alert').filter({ hasText: 'Premium' }).waitFor();
+  rule = { disableSend: true };
+  await button(popup, 'Refresh').click();
+  await popup.locator('.send-account').filter({ hasText: 'policy restricts' }).waitFor();
+  assert.equal(await button(popup, 'New text').count(), 0);
+  assert.equal(await button(popup, 'New file').count(), 0);
+  rule = { allowedSendTypes: [0], whoCanAccess: 1, disableHideEmail: true, deletionHours: 24 };
+  await button(popup, 'Refresh').click();
+  await button(popup, 'New text').click();
+  assert.equal(await popup.locator('[name=authType]').inputValue(), '1');
+  assert.equal(await popup.locator('[name=password]').isVisible(), true);
+  assert.equal(await popup.locator('[name=hideEmail]').isVisible(), false);
+  assert.equal(await popup.locator('[name=deletionDate]').isDisabled(), true);
+  await popup.unroute('**/api/sync');
+  await button(popup, 'Back').click();
+  await button(popup, 'Refresh').click();
+  await button(popup, 'New file').waitFor();
+  console.log('Chromium Send creation, original-link edits, auth removal, file handoff, account and policy gates passed');
 }

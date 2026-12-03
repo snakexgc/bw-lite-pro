@@ -1,27 +1,15 @@
 import { errorText, t } from './i18n/messages.js';
 
-const day = 24 * 60 * 60 * 1000;
-
-function localMinute(iso) {
-  if (!iso) return '';
-  const date = new Date(iso);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
-function dateValue(input, original) {
-  if (!input.value) return null;
-  // Keep seconds, milliseconds and the original offset during unrelated edits.
-  return input.value === localMinute(original) ? original : new Date(input.value).toISOString();
-}
+import { createSendForm } from './send-form.js';
+import { canRemoveSendAuth, sendCreationError } from './send-policy.js';
 
 function availability(item) {
-  if (item.disabled) return t('sendDisabled');
-  if ([item.deletionDate, item.expirationDate].some(date => date && Date.parse(date) <= Date.now())) return t('sendExpired');
-  if (item.maxAccessCount != null && item.accessCount >= item.maxAccessCount) return t('sendLimitReached');
-  return '';
+  return [item.disabled && t('sendDisabled'), Date.parse(item.expirationDate) <= Date.now() && t('sendExpired'),
+    item.maxAccessCount != null && item.accessCount >= item.maxAccessCount && t('sendLimitReached'),
+    Date.parse(item.deletionDate) <= Date.now() && t('sendPendingDeletion')].filter(Boolean).join(' · ');
 }
 
-export function createSendView({ h, accounts, accountId, onSelectAccount, operations, openFileWindow, initialType,
+export function createSendView({ h, accounts, accountId, onSelectAccount, operations, openFileWindow, initialType, policy,
   copyText = text => navigator.clipboard.writeText(text) }) {
   const root = h('section', { className: 'send-view' });
   const account = accounts.find(entry => entry.id === accountId);
@@ -34,6 +22,7 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
   const alert = h('p', { role: 'alert', className: 'err' });
   const status = h('p', { role: 'status', className: 'send-status' });
   let query = '';
+  let typeFilter = '';
 
   function display(...nodes) {
     alert.textContent = status.textContent = '';
@@ -57,7 +46,8 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
 
   function confirmAction(container, prompt, action, job) {
     const previous = [...container.childNodes];
-    const cancel = btn(t('cancel'), () => { container.replaceChildren(...previous); previous.at(-1)?.focus(); });
+    const trigger = document.activeElement;
+    const cancel = btn(t('cancel'), () => { container.replaceChildren(...previous); trigger?.focus(); });
     const confirm = btn(t(action), async () => {
       if (confirm.disabled) return;
       confirm.disabled = cancel.disabled = true;
@@ -69,19 +59,31 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
   }
 
   async function showList(message = '', refresh = false) {
+    const actions = h('div', { className: 'send-actions' });
+    const notice = h('p', { className: 'send-account' });
     const newFile = btn(t('sendNewFile'), async () => {
+      const blocked = sendCreationError(policy(), 'file');
+      if (blocked) { alert.textContent = t(blocked); return; }
       if (!openFileWindow) return showForm('file');
       newFile.disabled = true;
       try { await openFileWindow(); }
       catch (error) { if (newFile.isConnected) alert.textContent = errorText(error); }
       finally { newFile.disabled = false; }
     });
-    const title = heading(t('navSend'), h('div', { className: 'send-actions' },
-      btn(t('sendNewText'), () => showForm('text')), newFile));
+    function showCreationActions() {
+      const permissions = policy();
+      actions.replaceChildren();
+      notice.textContent = permissions?.disabled ? t('sendPolicyRestricted') : '';
+      if (!permissions || permissions.disabled) return;
+      if (permissions.types.includes('text')) actions.append(btn(t('sendNewText'), () => showForm('text')));
+      if (permissions.types.includes('file')) actions.append(newFile);
+    }
+    const title = heading(t('navSend'), actions);
+    showCreationActions();
     const content = h('div', {});
     const picker = accounts.length > 1 ? row(t('vault'), h('select', { onchange: event => onSelectAccount(event.target.value) },
       accounts.map(entry => h('option', { value: entry.id, selected: entry.id === accountId }, entry.label)))) : null;
-    display(title, ...(picker ? [picker] : []), alert, status, content);
+    display(title, ...(picker ? [picker] : []), notice, alert, status, content);
     status.textContent = t('sendLoading');
     let response;
     try {
@@ -95,6 +97,7 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
       return;
     }
     if (!content.isConnected) return;
+    showCreationActions();
     status.textContent = message;
     const refreshButton = btn(t('sendRefresh'), () => showList('', true), 'quiet');
     const items = response.sort((a, b) => (Date.parse(b.revisionDate) || 0) - (Date.parse(a.revisionDate) || 0) ||
@@ -107,9 +110,17 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
       return;
     }
     const list = h('ul', { className: 'send-list' });
-    function filter() {
+    let searchVersion = 0;
+    async function filter() {
+      const version = ++searchVersion;
       const match = query.trim().toLocaleLowerCase();
-      const rows = items.filter(item => [item.name, item.fileName, item.id].some(value => value?.toLocaleLowerCase().includes(match)));
+      let rows = items;
+      if (match) {
+        try { rows = await operations.search(items, match); }
+        catch (error) { if (version === searchVersion && list.isConnected) alert.textContent = errorText(error); return; }
+      }
+      if (version !== searchVersion || !list.isConnected) return;
+      if (typeFilter) rows = rows.filter(item => item.type === typeFilter);
       list.replaceChildren(...rows.map(item => {
         const label = item.unreadable ? item.id : item.name;
         const actions = h('div', { className: 'send-actions' });
@@ -124,6 +135,15 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
             } finally { open.disabled = false; }
           }, 'quiet');
           actions.append(copyLink(item, 'quiet'), open);
+          if (canRemoveSendAuth(policy(), item)) {
+            const label = item.hasPassword ? 'sendRemovePassword' : 'sendRemoveEmails';
+            actions.append(btn(t(label), () => confirmAction(actions, t('sendRemoveAuthConfirm'), label, async () => {
+              try {
+                await operations.removeAuth(item);
+                if (content.isConnected) await showList(t('sendAuthRemoved'));
+              } catch (error) { if (content.isConnected) alert.textContent = errorText(error); }
+            }), 'quiet'));
+          }
         }
         actions.append(btn(t('deleteButton'), () => confirmAction(actions, t('sendConfirmDelete', label), 'deleteButton', async () => {
           try {
@@ -132,11 +152,11 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
           } catch (error) {
             if (content.isConnected) alert.textContent = errorText(error);
           }
-        }), 'quiet'));
+        }), 'quiet send-delete'));
         if (item.unreadable) return h('li', { className: 'send-card' }, h('h3', {}, t('sendUnreadableItem')), h('p', {}, label), actions);
         const note = availability(item);
-        const type = item.type === 'file' ? t('sendFile') : t('sendText');
-        const details = [type, item.fileName, item.hasPassword ? t('sendPasswordProtected') : '', note].filter(Boolean);
+        const type = t({ file: 'sendFile', item: 'sendItem', text: 'sendText' }[item.type]);
+        const details = [type, item.fileName, item.hasPassword ? t('sendPasswordProtected') : item.authType === 0 ? t('sendEmailProtected') : '', note].filter(Boolean);
         const accesses = item.maxAccessCount == null ? t('sendAccessCount', item.accessCount) :
           t('sendAccessLimitCount', item.accessCount, item.maxAccessCount);
         return h('li', { className: 'send-card' }, h('h3', {}, item.name),
@@ -148,7 +168,10 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
     }
     const search = h('input', { type: 'search', value: query, ariaLabel: t('sendSearch'), placeholder: t('sendSearch'),
       oninput: event => { query = event.target.value; filter(); } });
-    content.append(h('div', { className: 'send-search' }, search, refreshButton), list);
+    const type = h('select', { ariaLabel: t('sendFilterType'), onchange: event => { typeFilter = event.target.value; filter(); } },
+      [['', 'sendAllTypes'], ['text', 'sendText'], ['file', 'sendFile'], ['item', 'sendItem']].map(([value, key]) =>
+        h('option', { value, selected: value === typeFilter }, t(key))));
+    content.append(h('div', { className: 'send-search' }, search, type, refreshButton), list);
     filter();
   }
 
@@ -160,99 +183,8 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
     copy.focus();
   }
 
-  function showForm(type, item, copying = false) {
-    const isFile = type === 'file', readOnly = !!item && !copying;
-    const title = t(readOnly ? 'sendView' : copying ? 'sendNewLink' : isFile ? 'sendNewFileTitle' : 'sendNewTextTitle');
-    const back = btn(t('genBack'), () => showList(), 'link');
-    const name = h('input', { type: 'text', name: 'name', value: item?.name || '', required: true });
-    const text = h('textarea', { name: 'text', rows: 5, value: item?.text || '', required: true });
-    const file = h('input', { type: 'file', name: 'file', required: true,
-      onchange: () => { if (!name.value.trim() && file.files[0]) name.value = file.files[0].name; } });
-    const hidden = checked('hidden', 'sendHideText', item?.hidden);
-    const now = Date.now();
-    const deletion = h('input', { type: 'datetime-local', name: 'deletionDate', required: true,
-      value: localMinute(item?.deletionDate || now + 7 * day), min: localMinute(now),
-      max: localMinute(copying ? item.deletionDate : now + 31 * day) });
-    const originalExpiry = copying && localMinute(item.expirationDate);
-    const expiryMax = () => originalExpiry && originalExpiry < deletion.value ? originalExpiry : deletion.value;
-    const expiry = h('input', { type: 'datetime-local', name: 'expirationDate', value: localMinute(item?.expirationDate),
-      required: !!originalExpiry, max: expiryMax() });
-    deletion.addEventListener('input', () => { expiry.max = expiryMax(); });
-    const limit = copying && item.maxAccessCount != null ? item.maxAccessCount - item.accessCount : item?.maxAccessCount;
-    const maximum = h('input', { type: 'number', name: 'maxAccessCount', min: 1,
-      max: copying && limit != null ? limit : 2147483647, step: 1, required: copying && limit != null,
-      value: limit ?? '', placeholder: t('sendUnlimited') });
-    const password = h('input', { type: 'password', name: 'password', autocomplete: 'new-password',
-      required: copying && item.hasPassword });
-    const notes = h('textarea', { name: 'notes', rows: 2, value: item?.notes || '' });
-    const hideEmail = checked('hideEmail', 'sendHideEmail', item?.hideEmail);
-    const disabled = checked('disabled', 'sendDisable', item?.disabled);
-    if (copying) {
-      hidden.control.disabled = item.hidden;
-      hideEmail.control.disabled = item.hideEmail;
-      disabled.control.disabled = item.disabled;
-    }
-    const options = h('details', { className: 'send-options', open: copying }, h('summary', {}, t('sendOptions')),
-      h('div', { className: 'send-fields' }, row(t('sendExpiration'), expiry), row(t('sendLimit'), maximum),
-        readOnly ? (item.hasPassword && h('span', {}, t('sendPasswordProtected'))) : row(t('sendAccessPassword'), password),
-        row(t('sendPrivateNotes'), notes), hideEmail, disabled));
-    const controls = h('fieldset', { className: 'send-fields', disabled: readOnly },
-      row(t('nameLabel'), name),
-      isFile ? (item ? h('p', { className: 'send-filename' }, item.fileName) : row(t('sendFile'), file)) :
-        [row(t('sendText'), text), hidden],
-      row(t('sendDeletion'), deletion), options);
-    const actions = h('fieldset', { className: 'send-actions' });
-    const submit = h('button', { type: 'submit', className: 'primary' }, t('sendCreate'));
-    const form = h('form', { className: 'send-form', onsubmit: event => {
-      event.preventDefault();
-      if (readOnly) return;
-      run(async () => {
-        const draft = { type, name: name.value.trim(), notes: notes.value,
-          text: isFile ? undefined : text.value, file: isFile && !item ? file.files[0] : undefined,
-          hidden: !isFile && hidden.control.checked, deletionDate: dateValue(deletion, item?.deletionDate),
-          expirationDate: dateValue(expiry, item?.expirationDate), maxAccessCount: maximum.value ? maximum.valueAsNumber : null,
-          password: password.value, disabled: disabled.control.checked, hideEmail: hideEmail.control.checked };
-        const created = await operations.create(draft, copying ? item : undefined);
-        if (form.isConnected) showCreated(created);
-      });
-    } }, controls, alert, status, actions);
-    form.addEventListener('invalid', event => { if (options.contains(event.target)) options.open = true; }, true);
-
-    async function run(job) {
-      if (actions.disabled) return;
-      actions.disabled = controls.disabled = back.disabled = true;
-      alert.textContent = '';
-      status.textContent = isFile && !item ? t('sendUploading') : t('sendSaving');
-      try { await job(); } catch (error) { if (form.isConnected) alert.textContent = errorText(error); }
-      finally {
-        if (form.isConnected) {
-          status.textContent = '';
-          controls.disabled = readOnly;
-          actions.disabled = back.disabled = false;
-        }
-      }
-    }
-
-    if (!readOnly) actions.append(submit);
-    if (readOnly) {
-      if (!isFile && !item.readOnly && Date.parse(item.deletionDate) > now &&
-          (!item.expirationDate || Date.parse(item.expirationDate) > now) &&
-          (item.maxAccessCount == null || item.accessCount < item.maxAccessCount)) {
-        actions.append(btn(t('sendNewLink'), () => showForm(type, item, true)));
-      }
-      actions.append(btn(t('sendWebVault'), async () => {
-        try { await operations.openWebVault(); }
-        catch (error) { if (form.isConnected) alert.textContent = errorText(error); }
-      }));
-      actions.append(copyLink(item), btn(t('deleteButton'), () => confirmAction(actions, t('sendConfirmDelete', item.name), 'deleteButton', () => run(async () => {
-        await operations.remove(item);
-        if (form.isConnected) await showList(t('sendDeleted'));
-      })), 'danger'));
-    }
-    display(heading(title, back), ...(accounts.length > 1 ? [h('p', { className: 'send-account' }, account.label)] : []),
-      ...(readOnly || copying ? [h('p', { className: 'send-account' }, t(copying ? 'sendNewLinkHint' : 'sendUnsupportedAuth'))] : []), form);
-    (readOnly ? back : name).focus();
-  }
+  const showForm = createSendForm({ h, btn, heading, row, checked, alert, status, display, confirmAction, showList,
+    copyLink, showCreated, operations, policy, account: accounts.length > 1 ? account : null });
 
   if (initialType === 'file') showForm('file');
   else showList();

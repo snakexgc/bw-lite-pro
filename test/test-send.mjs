@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { createSend, copyTextSend, deleteSend, listSends, readCachedSend, sendLink, sendManagementUrl } from '../send.js';
+import { canRemoveSendAuth, sendCreationError, sendDraftError, sendPolicyFromSync } from '../send-policy.js';
+import { sealCipherBlob } from '../cipher-blob.js';
+import { b64, encrypt } from '../bw.js';
+import { createSend, copyDisabledSend, copyTextSend, editSend, removeSendAuth, deleteSend, listSends, readCachedSend, sendLink, sendManagementUrl } from '../send.js';
 
 // Check the wire format against an independent recipient implementation, including
 // Azure storage, which the Vaultwarden integration fixture does not implement.
@@ -17,6 +20,24 @@ function openField(value, key) {
 const session = { server: 'https://vault.example.test/warden', tokens: { access: 'test-token', expires: Date.now() + 3600000 },
   getDeviceId: async () => 'fixture-device' };
 const key = randomBytes(64);
+const member = { id: 'org', type: 2, enabled: true, usePolicies: true, status: 2 };
+const sendControls = { organizationId: 'org', enabled: true, type: 21, data: {
+  allowedSendTypes: [0], disableHideEmail: true, whoCanAccess: 2, allowedDomains: 'EXAMPLE.TEST', deletionHours: 24 } };
+const policy = sendPolicyFromSync({ profile: { premiumFromOrganization: true, organizationsNew: [member] },
+  policiesNew: [], policies: [sendControls] });
+assert.deepEqual(policy, { premium: true, disabled: false, types: ['text'], hideEmailDisabled: true, whoCanAccess: 2,
+  domains: ['example.test'], deletionHours: 24 });
+assert.equal(sendCreationError(policy, 'file'), 'sendPolicyRestricted');
+assert.equal(sendDraftError(policy, { type: 'text', authType: 0, emails: ['reader@elsewhere.test'] }), 'sendEmailDomains');
+assert.equal(sendDraftError(policy, { type: 'text', authType: 2 }), 'sendPolicyRestricted');
+assert.equal(sendDraftError(policy, { type: 'text', authType: 0, emails: ['reader@example.test'] }), '');
+assert.equal(canRemoveSendAuth(policy, { type: 'text', authType: 0 }), false);
+for (const profile of [{ organizations: [{ ...member, type: 0 }] }, { providerOrganizations: [member] },
+  { organizationsNew: [{ ...member, usePolicies: false }] }]) {
+  const free = sendPolicyFromSync({ profile, policies: [sendControls] });
+  assert.equal(free.whoCanAccess, 0);
+  assert.equal(sendCreationError(free, 'file'), 'sendFilePremium');
+}
 const base = { type: 'text', name: '测试 Send', text: 'example secret', hidden: true, notes: 'owner note',
   deletionDate: new Date(Date.now() + 7 * 86400000).toISOString(), maxAccessCount: 3 };
 const fileContents = Buffer.from([0, 3, 255, 128, 0, 98]);
@@ -54,6 +75,20 @@ globalThis.fetch = async (input, options) => {
     readBacks++;
     return Response.json(row, { status: readBackFailed ? 503 : 200 });
   }
+  if (path === '/sends/s-1' && options.method === 'PUT') {
+    const update = JSON.parse(options.body);
+    assert.equal(headers.get('content-type'), 'application/json');
+    assert.equal(headers.get('accept'), null);
+    rawRequest = update;
+    row = { ...row, ...update, password: update.authType === 1 ? 'server-hash' : null,
+      emails: update.authType === 0 ? update.emails : null, revisionDate: new Date().toISOString() };
+    return Response.json(row);
+  }
+  if (path === '/sends/s-1/remove-password' && options.method === 'PUT') {
+    assert.equal(options.body, undefined);
+    row = { ...row, password: null, authType: 2, emails: null };
+    return Response.json(row);
+  }
   if (path === '/sends/s-1' && options.method === 'DELETE') {
     assert.equal(headers.get('accept'), null);
     deleted++;
@@ -83,7 +118,7 @@ globalThis.fetch = async (input, options) => {
   rawRequest = JSON.parse(options.body);
   const hasPassword = !!rawRequest.password || rawRequest.authType === 1;
   row = { ...rawRequest, id: 's-1', accessId: 'access_1', revisionDate: new Date().toISOString(),
-    authType: hasPassword ? 1 : 2, password: hasPassword ? 'server-side-hash' : null };
+    authType: rawRequest.authType ?? (hasPassword ? 1 : 2), password: hasPassword ? 'server-side-hash' : null };
   if (row.type === 1) {
     row.file = { ...row.file, id: 'f-1', size: String(rawRequest.fileLength) };
     if (changeAccessAfterReservation) authorized = false;
@@ -165,9 +200,41 @@ try {
   row.authType = 0;
   row.emails = 'reader@example.test';
   const [restricted] = await listedSends();
-  assert.ok(restricted.readOnly);
+  assert.equal(restricted.authType, 0);
   await assert.rejects(copyTextSend(session, key, [row], readable, guarded), { messageId: 'sendCopyRestricted' });
   assert.equal(row.authType, 0);
+  const replacement = await copyDisabledSend(session, key, [row], restricted, { ...base, disabled: false, hideEmail: false, authType: 2 });
+  assert.equal(replacement.disabled, false);
+  assert.equal(replacement.authType, 2);
+  row = { ...originalRow, authType: 1, password: 'hash', emails: null, disabled: false };
+  await assert.rejects(copyDisabledSend(session, key, [row], readable, base), { messageId: 'sendCopyRestricted' });
+  const source = await readCachedSend([row], key, item);
+  const edited = await editSend(session, key, [row], source, { ...base, text: 'edited in place', authType: 1 });
+  assert.equal(edited.text, 'edited in place');
+  assert.equal(rawRequest.password, undefined);
+  assert.equal(await sendLink(session.server, edited, key), link);
+  const emails = ['first@example.test', 'second@example.test'];
+  const emailProtected = await editSend(session, key, [row], edited, { ...base, authType: 0, emails });
+  assert.equal(rawRequest.emails, emails.join(','));
+  assert.deepEqual(emailProtected.emails, emails);
+  const removed = await removeSendAuth(session, key, emailProtected);
+  assert.equal(removed.authType, 2);
+  assert.equal(await sendLink(session.server, removed, key), link);
+  const newEmail = await createSend(session, key, { ...base, authType: 0, emails });
+  assert.equal(newEmail.authType, 0);
+  const itemSeed = openField(row.key, key);
+  const itemKey = Buffer.from(hkdfSync('sha256', itemSeed, 'bitwarden-send', 'send', 64));
+  const sealed = await sealCipherBlob({ name: 'vault snapshot', typeData: { type: 'secureNote', secureNoteType: 0 },
+    notes: 'shared note' }, itemKey, encrypt, b64);
+  const data = { encryptionVersion: 1, data: sealed, metadata: { itemId: 'source', folderName: await encrypt('Folder', itemKey) } };
+  row = { ...row, type: 2, text: undefined, data };
+  const sharedItem = await readCachedSend([row], key, newEmail);
+  assert.equal(sharedItem.sharedItem.data.notes, 'shared note');
+  assert.equal(sharedItem.sharedItem.folder, 'Folder');
+  const editedItem = await editSend(session, key, [row], sharedItem, { ...base, type: 'item', authType: 0, emails });
+  assert.deepEqual(rawRequest.data, data);
+  assert.equal(editedItem.sharedItem.raw.id, 'source');
+  await assert.rejects(createSend(session, key, { ...base, authType: 0, emails: [] }), { messageId: 'sendInvalidEmails' });
   for (storeType of [0, 1]) {
     const file = await createSend(session, key, draftFile);
     const fileSeed = openField(rawRequest.key, key);
@@ -177,6 +244,10 @@ try {
     assert.deepEqual(decryptParts(recipient, uploaded.subarray(1, 17), uploaded.subarray(49), uploaded.subarray(17, 49)), fileContents);
     assert.equal(file.fileSize, uploaded.length);
     assert.notDeepEqual(fileSeed, seed);
+    const changedFile = await editSend(session, key, [row], file, { ...draftFile, file: undefined, name: 'renamed' });
+    assert.equal(changedFile.fileName, file.fileName);
+    assert.equal(rawRequest.file.id, 'f-1');
+    assert.equal(rawRequest.fileLength, undefined);
   }
   failUpload = true;
   await assert.rejects(createSend(session, key, draftFile), { messageId: 'sendUploadFailed' });

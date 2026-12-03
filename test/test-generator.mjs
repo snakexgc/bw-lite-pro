@@ -122,9 +122,9 @@ const wordsOnly = [{ type: 2, enabled: true, data: {
   overridePasswordType: 'passphrase', minNumberWords: 8, includeNumber: true, capitalize: true,
 } }];
 assert.throws(() => generate('password', {}, wordsOnly), { code: 'generatorPolicy' });
-const enforcedPhrase = generate('passphrase', { words: 3 }, wordsOnly);
-assert.equal(enforcedPhrase.split('-').length, 8);
-assert.ok(enforcedPhrase.split('-').every(part => /^[A-Z]/.test(part)));
+const enforcedPhrase = generate('passphrase', { words: 3, separator: ' ' }, wordsOnly);
+assert.equal(enforcedPhrase.split(' ').length, 8);
+assert.ok(enforcedPhrase.split(' ').every(part => /^[A-Z]/.test(part)));
 assert.match(enforcedPhrase, /\d/);
 assert.ok(dictionary.has(generate('username', {}, wordsOnly)));
 console.log('Offline generator checks passed');

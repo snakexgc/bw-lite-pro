@@ -1,0 +1,40 @@
+const app = document.getElementById('app');
+
+const local = chrome.storage.local, session = chrome.storage.session;
+
+const collator = new Intl.Collator();
+const [mode, modeKey] = location.hash.slice(1).split('=');
+
+const popup = {
+  settings: undefined,
+  accounts: [],
+  keys: Object.create(null),
+  lists: Object.create(null),
+  vault: [],
+  equiv: new Map(),
+  tab: undefined,
+  host: undefined,
+  pageUrl: undefined,
+  query: '',
+  fileSendRequest: !mode && location.search && new URLSearchParams(location.search).get('sendFile'),
+  passkeyRequest: undefined,
+  saveOffer: undefined,
+  tabSites: [],
+  reviewRead: 0,
+  pendingBarRead: 0,
+  generatorState: undefined,
+  editingItem: undefined,
+  sendAccountId: undefined,
+  renderTimer: undefined,
+  totpObserver: undefined,
+  viewVersion: 0,
+  passkeyTimeout: undefined,
+};
+
+const replacingSessionKeys = new Map();
+
+const signingOut = new Set();
+
+const visibleTotps = new Set();
+
+export { app, collator, local, mode, modeKey, popup, replacingSessionKeys, session, signingOut, visibleTotps };
