@@ -5,11 +5,13 @@
 A lightweight Chrome and Firefox extension for Bitwarden and Vaultwarden. Add your accounts and search their logins together. The popup follows your browser language and supports English and Simplified Chinese.
 
 <p>
-  <img src="screenshots/popup.png" width="300" alt="Vault tab showing suggested logins for the current site above the full list">
-  <img src="screenshots/generator.png" width="300" alt="Generator tab with a 15-character password and its character options">
+  <img src="screenshots/popup.png" width="360" alt="Vault tab with two accounts grouped in one card in Autofill suggestions and All items">
+  <img src="screenshots/generator.png" width="360" alt="Generator tab showing a sample password, character options and access to generator history">
 </p>
 
 Open **Vault** to see suggestions for the site you’re on. If the account you want is saved under another address, search for it and review the destination before filling. On a saved HTTPS site with one matching login, bw lite+ can fill the sign-in form as you open it. It also handles website passkeys.
+
+Logins in the same vault with the same name and saved website addresses share one card, with a divider between accounts.
 
 The toolbar icon flashes yellow when there’s a new login to review. Open the extension to stop the reminder, then choose a bubble under **Pending logins** at the top of the vault. You can edit, save or discard each login in any order, even after the site redirects you.
 

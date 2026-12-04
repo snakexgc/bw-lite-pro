@@ -86,6 +86,18 @@ export async function checkVaultCards(context, popupUrl) {
     }
     assert.equal(await popup.locator('html').evaluate(el => getComputedStyle(el).colorScheme), theme);
     assert.equal(await popup.evaluate(() => document.documentElement.scrollWidth), 380);
+    const borders = await workspace.evaluate(card => {
+      const outline = getComputedStyle(card);
+      const accounts = [...card.querySelectorAll('.login-account')].map(row => getComputedStyle(row));
+      return {
+        outer: outline.borderWidth,
+        rounded: parseFloat(outline.borderTopLeftRadius) > 0,
+        rows: accounts.map(row => row.borderWidth),
+        dividerMatchesOutline: accounts[1].borderTopColor === outline.borderTopColor,
+      };
+    });
+    assert.deepEqual(borders, { outer: '1px', rounded: true, rows: ['0px', '1px 0px 0px'], dividerMatchesOutline: true },
+      'a group has one rounded outline and a single divider between unboxed accounts');
     const uri = workspace.getByText(longUrl, { exact: true });
     assert.ok(await uri.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'),
       'long web addresses truncate at popup width');

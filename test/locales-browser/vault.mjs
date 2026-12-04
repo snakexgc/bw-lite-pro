@@ -73,15 +73,18 @@ export async function checkChineseAccountCards(page) {
   await page.reload();
   await page.locator('#search').fill('google');
   await page.getByText('alice@example.test', { exact: true }).waitFor();
+  const cards = page.locator('.login-card');
+  assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(card => card.querySelectorAll('.login-account').length)), [2, 1],
+    'accounts with the same name and address share a card, and a different name gets its own card');
   for (const width of [480, 380, 320]) {
     await page.setViewportSize({ width, height: 480 });
-    const rows = await page.locator('.login-card .row').evaluateAll(nodes => nodes.map(row => {
+    const rows = await cards.locator('.login-account').evaluateAll(nodes => nodes.map(row => {
       const bounds = node => node.getBoundingClientRect();
       const name = bounds(row.querySelector('.login-username'));
       const buttons = [...row.querySelectorAll('.actions button')].map(bounds);
       const meta = row.querySelector('.login-meta'), details = [...meta.children];
       const rects = details.map(bounds);
-      const card = row.closest('.login-group') ? row : row.closest('.login-card');
+      const card = row.closest('.login-card');
       const bubble = bounds(card), style = getComputedStyle(card);
       return { centered: buttons.every(b => Math.abs(b.top + b.height / 2 - name.top - name.height / 2) < 1),
         metadataBelow: buttons.every(b => b.bottom <= bounds(meta).top),
@@ -100,7 +103,7 @@ export async function checkChineseAccountCards(page) {
       assert.ok(row.detailsStartAtUsername, 'the first detail starts at the left edge of the username');
       assert.ok(row.detailsAligned, 'passkeys, codes and notes share a vertical center and text size');
       assert.ok(row.bordered && row.width >= width - 32 && row.left >= 0 && row.right <= width && row.allInside,
-        'each matching account has a distinct, nearly full-width bubble within the viewport');
+        'each rounded card fits the viewport and contains its account actions');
     }
   }
 }

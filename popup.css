@@ -251,15 +251,12 @@ button.settings-link:focus-visible { outline-offset: -2px; }
 .login-frame-host, .login-meta { grid-column: 1 / -1; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .login-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 11px; }
 .login-meta :is(.tag, .totp) { padding: 0; font-size: inherit; }
-.login-group { padding: 0; border: 0; }
-.login-group > :is(.login-name, .login-site) { margin-inline: 9px; }
-.login-group .login-account { padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; }
-.login-group .login-account + .login-account { margin-top: 4px; }
 @media (max-width: 260px) {
   .login-account { grid-template-columns: minmax(0, 1fr); }
   .login-account .actions { flex-wrap: wrap; }
 }
 .login-name + .row, .login-site + .row, .login-card .row + .row { margin-top: 3px; }
+.login-group > .login-account + .login-account { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 .login-username { color: var(--muted); }
 .vault-account .actions { flex: none; }
 .info small { display: flex; gap: 8px; align-items: center; }
