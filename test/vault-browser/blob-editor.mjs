@@ -7,8 +7,8 @@ export async function checkBlobEditor(context, popupUrl) {
   await popup.goto(popupUrl);
   await popup.locator('#search').waitFor();
   await popup.evaluate(async ({ cipher, modern, signedAccountV2, server }) => {
-    const bw = await import('./bw.js');
-    const { encryptCoseValue } = await import('./cipher-blob.js');
+    const bw = await import('/platform/bitwarden.js');
+    const { encryptCoseValue } = await import('/platform/cose.js');
     const userKey = bw.unb64(signedAccountV2.key);
     const itemKey = await bw.decrypt(modern.itemKey, bw.unb64(modern.key));
     const raw = { ...cipher, key: '7.' + bw.b64(await encryptCoseValue(itemKey, userKey, true)) };

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../../platform/extension.js';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -14,10 +15,10 @@ test('the installed extension previews and fills the selected authenticator code
   const uri = 'https://verify.example.test/step';
   const secret = 'otpauth://totp/Example?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=7';
   const setup = await context.newPage();
-  await setup.goto(new URL('popup.html', worker.url()).href);
+  await setup.goto(await worker.evaluate(extensionPopupUrl));
   await setup.locator('#login-code,button').first().waitFor();
   await setup.evaluate(async ({ uri, secret }) => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const key = crypto.getRandomValues(new Uint8Array(64));
     const profile = { organizations: [], requireUriChecksums: false };
     const entries = [['Password only', uri], ['Re-prompt', uri, secret], ['Unrelated', 'https://another.test', secret], ['My authenticator', uri, secret]];
@@ -64,7 +65,7 @@ test('the installed extension previews and fills the selected authenticator code
   const before = Date.now();
   await menu.click({ position: { x: 10, y: 10 } });
   await site.waitForFunction(() => /^\d{8}$/.test(document.querySelector('[name=mfaCode]').value));
-  const bw = await import('../../bw.js');
+  const bw = await import('../../platform/bitwarden.js');
   const valid = await Promise.all([before, Date.now()].map(now => bw.totp(secret, now)));
   assert.ok(valid.map(v => v.code).includes(await input.inputValue()));
   assert.deepEqual(await site.locator('input').evaluateAll(inputs => inputs.slice(0, 2).map(el => el.value)), ['untouched', 'unchanged']);

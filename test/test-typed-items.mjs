@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { saveManualLogin } from '../save-commit.js';
+import { saveManualLogin } from '../vault/manual-login-save.js';
 import { typedRevision } from '../vault/typed-commit.js';
 import { readItem } from '../transfer/cipher-codec.js';
 import { b64, decStr, decrypt, encrypt, unb64 } from '../platform/crypto.js';
-import { cipherBlob, openCipherBlob, sealCipherBlob } from '../cipher-blob.js';
+import { cipherBlob, openCipherBlob, sealCipherBlob } from '../vault/cipher-blob.js';
 import { secretFields, types } from '../vault/item-types.js';
 import { generateVaultSshKey } from '../vault/ssh-key.js';
 

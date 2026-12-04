@@ -1,8 +1,8 @@
 import { toolbarSender } from './platform.js';
 import { accountId, local, requestId, session, td } from './platform.js';
-import { withStateLock } from '../coord.js';
+import { withStateLock } from '../auth/account-state.js';
 import { sessionKeyBytes } from './vault.js';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 
 async function generatorHistory(request, sender) {
   if (!toolbarSender(sender)) return null;

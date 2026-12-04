@@ -21,11 +21,11 @@
 
 密码验证界面能切换服务器实际提供的验证器、邮箱、Duo、组织 Duo、YubiKey OTP 和 WebAuthn，支持记住设备和前导零。新设备邮件与二步验证使用独立状态。WebAuthn 和 Duo 从选定服务器的 Web Vault 打开 `/webauthn-fallback-connector.html` 和 `/duo-redirect-connector.html`。扩展核对标签页、顶层 frame、来源和路径，再把验证结果交给原登录请求。恢复链接在 Web Vault 打开 `/#/recover-2fa`。对应的官方入口是 `extension-two-factor-auth-{webauthn,duo}-component.service.ts`、`webauthn-iframe.ts` 和 `apps/web/src/connectors/`。Chromium 虚拟 USB 验证器产生的 ECDSA 签名已独立验签。Duo 回调和 YubiKey OTP 使用测试数据。
 
-传输由 `platform/environment.js`、`platform/transport.js`、`auth/session.js` 和 `coord.js` 实现。Cloud US、EU、Gov 各使用自己的 API、Identity 和 Web Vault 域名，自托管保留路径前缀。官方浏览器 TypeScript 请求与 SDK 请求有不同的包名头、Accept、设备标识、凭据模式和状态码处理。TypeScript 的有返回值认证请求遇到 401 时重建授权并重试一次。SDK 写入不因 401、超时或网络中断而自动重放。失效令牌只注销发起请求的那一代会话。对照 `libs/common/src/services/api.service.ts` 的 `send/buildHeadersAndBody/getCredentials` 及 SDK 生成的 API 方法。 [官方预登录](../../clients/libs/common/src/auth/password-prelogin/default-password-prelogin.service.ts) · [官方 HTTP 客户端](../../clients/libs/common/src/services/api.service.ts) · [官方同步](../../clients/libs/common/src/platform/sync/default-sync.service.ts) · [后台入口](../../clients/apps/browser/src/background/main.background.ts)
+传输由 `platform/environment.js`、`platform/transport.js`、`auth/session.js` 和 `auth/account-state.js` 实现。Cloud US、EU、Gov 各使用自己的 API、Identity 和 Web Vault 域名，自托管保留路径前缀。官方浏览器 TypeScript 请求与 SDK 请求有不同的包名头、Accept、设备标识、凭据模式和状态码处理。TypeScript 的有返回值认证请求遇到 401 时重建授权并重试一次。SDK 写入不因 401、超时或网络中断而自动重放。失效令牌只注销发起请求的那一代会话。对照 `libs/common/src/services/api.service.ts` 的 `send/buildHeadersAndBody/getCredentials` 及 SDK 生成的 API 方法。 [官方预登录](../../clients/libs/common/src/auth/password-prelogin/default-password-prelogin.service.ts) · [官方 HTTP 客户端](../../clients/libs/common/src/services/api.service.ts) · [官方同步](../../clients/libs/common/src/platform/sync/default-sync.service.ts) · [后台入口](../../clients/apps/browser/src/background/main.background.ts)
 
 ## 保险库、集合与个人导入
 
-下表的新建、内容编辑和组织共享由 `vault/cipher-request.js` 组装。个人归档属性及集合走 `login-options.js`，软删除走 `vault/login-writer.js`，批量导入走 `transfer/import.js`。登录项目使用 `vault/login-writer.js`，其他七类使用 `vault/typed-writer.js`。普通编辑、网站捕获保存和组织共享各有独立的授权、修订和写入确认。官方 Rust 路径均相对于 `crates/bitwarden-vault/src/cipher/cipher_client/`，网络路径位于 `crates/bitwarden-api-api/src/apis/ciphers_api.rs`。
+下表的新建、内容编辑和组织共享由 `vault/cipher-request.js` 组装。个人归档属性及集合走 `vault/login-options.js`，软删除走 `vault/login-writer.js`，批量导入走 `transfer/import.js`。登录项目使用 `vault/login-writer.js`，其他七类使用 `vault/typed-writer.js`。普通编辑、网站捕获保存和组织共享各有独立的授权、修订和写入确认。官方 Rust 路径均相对于 `crates/bitwarden-vault/src/cipher/cipher_client/`，网络路径位于 `crates/bitwarden-api-api/src/apis/ciphers_api.rs`。
 
 | 方法与 API 路径 | 本扩展的触发位置、数据与界面 | 官方浏览器执行路径 | 验证 |
 |---|---|---|---|
@@ -52,7 +52,7 @@ SSH 编辑器可本地生成 Ed25519，也可从私钥派生公钥和指纹。Op
 
 ## Send 所有者端
 
-官方表单位于 `apps/browser/src/tools/popup/send-v2`，写入经 `DefaultSendFormService.submit`、`SendApiService.saveView` 进入 `crates/bitwarden-send/src/`。本扩展入口是 `popup/send.js`、`send-view.js` 和 `send-form.js`，数据模型、策略和传输分别在 `send-model.js`、`send-policy.js` 和 `send-upload.js`。
+官方表单位于 `apps/browser/src/tools/popup/send-v2`，写入经 `DefaultSendFormService.submit`、`SendApiService.saveView` 进入 `crates/bitwarden-send/src/`。本扩展入口是 `popup/send.js`、`send/view.js` 和 `send/form.js`，数据模型、策略和传输分别在 `send/model.js`、`send/policy.js` 和 `send/upload.js`。
 
 | 方法与路径 | 本扩展的触发位置、数据与界面 | 官方浏览器执行路径 | 验证 |
 |---|---|---|---|
@@ -74,12 +74,12 @@ SSH 编辑器可本地生成 Ed25519，也可从私钥派生公钥和指纹。Op
 
 | 模块 | 职责和入口 |
 |---|---|
-| `popup/` | 表单、确认、状态提示及导航。`popup.js` 只负责启动。登录、编辑、Send 和设置分别有自己的视图。 |
+| `popup/` | 表单、确认、状态提示及导航。`popup/index.js` 只负责启动。登录、编辑、Send 和设置分别有自己的视图。 |
 | `auth/`、`platform/` | 前者负责密码 grant、验证和会话。后者负责服务器 URL、请求头、受限错误响应读取、COSE 加密和服务端功能开关。 |
 | `vault/` | 分开处理同步、解密投影、普通与只读写入、写入确认和目录显示。手动编辑和网页捕获分别进入 `manual-login-save.js` 与 `pending-login-save.js`。 |
 | `transfer/` | 解析文件、映射类型、构建导入请求和生成导出文件。 |
 | `background/`、`autofill/` | 浏览器后台调度、网页凭据请求、表单字段识别及菜单。自动填充沿用 Kee 风格的匹配，不把其他七种项目放进网站凭据列表。 |
-| `send*.js` | 表单、已解密模型、策略、文件上传和变更请求分别维护。 |
+| `send/` | 表单、已解密模型、策略、文件上传和变更请求分别维护。 |
 
 ## 实现边界与复验
 

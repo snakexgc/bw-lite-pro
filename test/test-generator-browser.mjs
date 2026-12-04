@@ -1,4 +1,5 @@
 // Run independently with node test/test-generator-browser.mjs.
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -18,7 +19,7 @@ const context = await chromium.launchPersistentContext('', {
 });
 try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
-  const popupUrl = new URL('popup.html', worker.url()).href;
+  const popupUrl = await worker.evaluate(extensionPopupUrl);
   const popup = await context.newPage();
   await popup.goto(popupUrl);
   await button(popup, 'Log in').waitFor();

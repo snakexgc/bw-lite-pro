@@ -1,7 +1,7 @@
 import { isCipherRevisionConflict } from '../platform/http-errors.js';
 import { b64, clearKey, sha256, vaultKeyBytes } from '../platform/crypto.js';
-import { mutateAccounts, vaultApiSession, withStateLock } from '../coord.js';
-import { applyLoginCollections, prepareLoginLocation, readLoginOptions, saveLoginFiling } from '../login-options.js';
+import { mutateAccounts, vaultApiSession, withStateLock } from '../auth/account-state.js';
+import { applyLoginCollections, prepareLoginLocation, readLoginOptions, saveLoginFiling } from './login-options.js';
 import { cipherCollectionIds } from './profile.js';
 import { vaultResponse } from './sync-response.js';
 import { allowedItemType, types } from './item-types.js';

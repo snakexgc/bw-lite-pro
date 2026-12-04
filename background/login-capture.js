@@ -1,9 +1,9 @@
-import { withStateLock } from '../coord.js';
+import { withStateLock } from '../auth/account-state.js';
 import { forSite, readSelected, sessionKeyBytes, stateVersion, vault } from './vault.js';
 import { http, local, session } from './platform.js';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { hasSavedOrigin } from './autofill.js';
-import { enqueuePendingSave } from '../pending-saves.js';
+import { enqueuePendingSave } from '../vault/pending-saves.js';
 
 // Keep the username step across worker suspension and same-origin navigation.
 // Messages from successive steps in one tab must see each other's completed storage writes.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { b64 } from '../bw.js';
+import { b64 } from '../platform/bitwarden.js';
 import { syncVaultAccount } from '../vault/sync.js';
 
 function storage(initial) {

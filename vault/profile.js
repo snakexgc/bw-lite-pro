@@ -1,5 +1,6 @@
 import { responseValue } from '../platform/transport.js';
-import { vaultKeyId, verifySecurityState } from '../cipher-blob.js';
+import { vaultKeyId } from '../platform/cose.js';
+import { verifySecurityState } from './security-state.js';
 import { decrypt, protocolError, subtle, unb64 } from '../platform/crypto.js';
 
 const cipherCollectionIds = raw => responseValue(raw, 'SharedFolderIds') ?? responseValue(raw, 'CollectionIds');

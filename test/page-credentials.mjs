@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
       response: { clientDataJSON: 'e30', authenticatorData: 'AA', signature: 'AA', userHandle: null } } } }))),
   };
   ctx.window = ctx;
-  vm.runInNewContext(await readSource('page.js'), ctx);
+  vm.runInNewContext(await readSource('passkeys/page.js'), ctx);
   const cred = await ctx.navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1]) } });
   assert.doesNotThrow(() => { 'use strict'; cred.toJSON = () => 'mine'; }, 'credential.toJSON is assignable');
   assert.equal(cred.toJSON(), 'mine');
@@ -31,8 +31,8 @@ import assert from 'node:assert/strict';
   console.log('page credential checks ok');
 }
 
-const menuSource = await readSource('autofill/field-menu.js');
-const inpageSource = (await readSource('inpage.js')) + menuSource;
+const menuSource = await readSource('autofill/content/field-menu.js');
+const inpageSource = (await readSource('autofill/content/inpage.js')) + menuSource;
 
 assert.doesNotMatch(inpageSource, /bwliteBar|bwliteSaveOpen|bwlite-save/, 'save reviews stay inside the extension');
 

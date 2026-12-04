@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { withStateLock } from '../../coord.js';
-import { enqueuePendingSave, removePendingSave, restorePendingSaves, revokePendingSaves, updatePendingDraft } from '../../pending-saves.js';
+import { withStateLock } from '../../auth/account-state.js';
+import { enqueuePendingSave, removePendingSave, restorePendingSaves, revokePendingSaves, updatePendingDraft } from '../../vault/pending-saves.js';
 import { storage } from './fixtures.mjs';
 
 export async function checkPendingQueue() {

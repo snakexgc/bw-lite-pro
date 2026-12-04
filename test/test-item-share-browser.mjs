@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
-import { readSend } from '../send-model.js';
+import { readSend } from '../send/model.js';
 import { accountPremium, canShareItem, premiumConfirmed } from '../vault/item-share.js';
-import { sendPolicyFromSync } from '../send-policy.js';
+import { sendPolicyFromSync } from '../send/policy.js';
 
 const server = 'https://vault.example.test', extension = resolve(process.argv[2] ?? '.');
 const source = crypto.randomUUID(), destination = crypto.randomUUID(), group = crypto.randomUUID();
@@ -97,10 +98,10 @@ try {
     reads++;
     return route.fulfill({ json: row });
   });
-  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.goto(await worker.evaluate(extensionPopupUrl));
   await page.locator('#login-form').waitFor();
   const userKey = await page.evaluate(async ({ server, source, group }) => {
-    const bw = await import('./bw.js'), { mapContent } = await import('./transfer/cipher-codec.js');
+    const bw = await import('/platform/bitwarden.js'), { mapContent } = await import('/transfer/cipher-codec.js');
     const key = crypto.getRandomValues(new Uint8Array(64)), text = value => bw.encrypt(value, key);
     const date = new Date().toISOString();
     const data = { name: 'Source for sharing', type: 1, notes: 'Shared note', login: {
@@ -156,7 +157,7 @@ try {
   let releaseConfig;
   configGate = new Promise(resolve => { releaseConfig = resolve; });
   const firstConfig = page.waitForResponse(server + '/api/config');
-  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.goto(await worker.evaluate(extensionPopupUrl));
   await page.waitForFunction(() => window.firstAccountFrame);
   const unconfirmed = await page.evaluate(() => window.firstAccountFrame);
   releaseConfig();
@@ -281,7 +282,7 @@ try {
   });
   const failedReads = Promise.all(['/api/config', '/api/accounts/profile'].map(path =>
     page.waitForEvent('requestfailed', request => request.url() === server + path)));
-  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.goto(await worker.evaluate(extensionPopupUrl));
   await failedReads;
   await page.waitForFunction(() => window.firstAccountFrame);
   assert.equal(await share().count(), 0, 'an unavailable server leaves Share absent');
@@ -301,7 +302,7 @@ try {
   const actionableShare = () => page.waitForFunction(() => [...document.querySelectorAll('button')]
     .some(b => b.textContent === 'Share' && !b.disabled));
   const openVault = async () => {
-    await page.goto(new URL('popup.html', worker.url()).href);
+    await page.goto(await worker.evaluate(extensionPopupUrl));
     await page.waitForFunction(() => window.firstAccountFrame);
   };
   const firstFrame = () => page.evaluate(() => { const f = window.firstAccountFrame; return [f.share, f.disabled]; });

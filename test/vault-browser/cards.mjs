@@ -6,7 +6,7 @@ export async function checkVaultCards(context, popupUrl) {
   await popup.goto(popupUrl);
   await popup.getByRole('button', { name: 'Log in', exact: true }).waitFor();
   await popup.evaluate(async () => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const key = crypto.getRandomValues(new Uint8Array(64));
     await chrome.storage.local.set({
       accounts: ['personal', 'team'].map(id => ({ id, label: id === 'team' ? 'Engineering team vault' : 'Personal',
@@ -21,7 +21,7 @@ export async function checkVaultCards(context, popupUrl) {
   await popup.reload();
   await popup.locator('#search').waitFor();
   assert.ok(await popup.evaluate(async () => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const cache = await chrome.storage.session.get(null);
     return ['personal', 'team'].every(id => !(id + ':list' in cache)
       && bw.isVaultList(JSON.parse(cache[id + ':summary8'])) && !cache[id + ':summary8'].includes('fixture-password'));

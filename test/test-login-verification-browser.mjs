@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { encrypt, makeMasterKey, stretch } from '../bw.js';
+import { encrypt, makeMasterKey, stretch } from '../platform/bitwarden.js';
+import './environment.mjs';
 
 const extension = process.argv[2] || fileURLToPath(new URL('../', import.meta.url));
 const server = 'https://verification.example.test/vault';
 const email = 'verification@example.test', password = 'fixture master password';
-const kdf = { kdf: 0, kdfIterations: 5000 };
-const wrapped = await encrypt(new Uint8Array(64).fill(71), await stretch(await makeMasterKey(password, email, kdf)));
+const pbkdf2 = { kdf: 0, kdfIterations: 5000 };
+const argon2 = { kdf: 1, kdfIterations: 2, kdfMemory: 16, kdfParallelism: 1 };
 const challenge = 'Y2hhbGxlbmdl';
 const webauthn = { challenge, rpId: 'verification.example.test', allowCredentials: [{ type: 'public-key', id: 'aWQ' }] };
 const credential = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -19,8 +21,8 @@ const context = await chromium.launchPersistentContext('', { channel: 'chromium'
 try {
   context.setDefaultTimeout(15000);
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
-  const popup = new URL('popup.html', worker.url()).href;
-  let provider, grants, prelogins, enforcePolicy;
+  const popup = await worker.evaluate(extensionPopupUrl);
+  let provider, grants, prelogins, enforcePolicy, kdf, wrapped;
   await context.route(server + '/api/config', route => route.fulfill({ json: { featureStates: {} } }));
   await context.route(server + '/identity/accounts/prelogin/password', route => {
     prelogins++;
@@ -43,6 +45,9 @@ try {
   for (const scenario of ['3', '6', '2', '7', 'weak-password-duo']) {
     enforcePolicy = scenario === 'weak-password-duo';
     provider = enforcePolicy ? '2' : scenario;
+    // Exercise the lazy Argon2 script load from the built popup as well as PBKDF2.
+    kdf = provider === '3' ? argon2 : pbkdf2;
+    wrapped = await encrypt(new Uint8Array(64).fill(71), await stretch(await makeMasterKey(password, email, kdf)));
     const handedOff = provider === '7' || enforcePolicy;
     grants = [];
     prelogins = 0;

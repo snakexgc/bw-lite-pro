@@ -30,8 +30,8 @@ export async function fixture(t, html, path = '/', automatic = false) {
     } };
     document.addEventListener('submit', e => e.preventDefault());
   });
-  const scripts = ['autofill/form-fields.js', 'autofill/form-purpose.js', 'kee-forms.js', 'kee-capture.js', 'inpage.js', 'autofill/field-menu.js'];
-  if (automatic) scripts.push('kee-auto.js');
+  const scripts = ['autofill/content/form-fields.js', 'autofill/content/form-purpose.js', 'autofill/content/kee-forms.js', 'autofill/content/kee-capture.js', 'autofill/content/inpage.js', 'autofill/content/field-menu.js'];
+  if (automatic) scripts.push('autofill/content/kee-auto.js');
   for (const name of scripts) await page.addScriptTag({ path: fileURLToPath(new URL(`../../${name}`, import.meta.url)) });
   return page;
 }

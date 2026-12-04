@@ -22,7 +22,7 @@ const items = [
 const region = (page, name) => page.getByRole('region', { name, exact: true });
 async function openSitePopup(context, worker) {
   const opened = context.waitForEvent('page');
-  await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL('popup.html') }));
+  await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup) }));
   const popup = await opened;
   await popup.locator('#search').waitFor();
   return popup;
@@ -30,7 +30,7 @@ async function openSitePopup(context, worker) {
 
 // Exercise both the encrypted records used by fill and the lightweight list used by search.
 async function seedLogins({ entries, legacy }) {
-  const bw = await import('./bw.js');
+  const bw = await import('/platform/bitwarden.js');
   for (const id of ['personal', 'team']) {
     const items = entries.filter(item => item.a === id);
     const key = bw.unb64((await chrome.storage.session.get(id + ':key'))[id + ':key']);

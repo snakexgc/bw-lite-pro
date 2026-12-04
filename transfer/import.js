@@ -1,7 +1,8 @@
 import { boundedErrorJson } from '../platform/http-errors.js';
 import { fail, pick, vaultFolderId } from './validation.js';
-import { api, b64, checkSyncKey, clearKey, decStr, encrypt, syncSecurityVersion, wrapVaultKey } from '../bw.js';
-import { sealCipherBlob, vaultKeyId } from '../cipher-blob.js';
+import { api, b64, checkSyncKey, clearKey, decStr, encrypt, syncSecurityVersion, wrapVaultKey } from '../platform/bitwarden.js';
+import { sealCipherBlob } from '../vault/cipher-blob.js';
+import { vaultKeyId } from '../platform/cose.js';
 import { mapContent, toBlob, types } from './cipher-codec.js';
 import { organizationOwnership, policies, restrictedItemTypes } from './policies.js';
 

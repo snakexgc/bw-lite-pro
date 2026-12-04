@@ -1,5 +1,5 @@
-import * as bw from '../bw.js';
-import { mutateAccounts, vaultApiSession, withStateLock } from '../coord.js';
+import * as bw from '../platform/bitwarden.js';
+import { mutateAccounts, vaultApiSession, withStateLock } from '../auth/account-state.js';
 import { applyVaultSnapshot } from './sync-snapshot.js';
 import { passwordPolicyFromSync } from '../auth/master-password-policy.js';
 

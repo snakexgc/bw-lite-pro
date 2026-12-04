@@ -1,8 +1,9 @@
 import { b64, clearKey, decStr, decrypt, encrypt, unb64, wrapVaultKey } from '../platform/crypto.js';
 import { api } from '../auth/session.js';
-import { cipherBlob, openCipherBlob, sealCipherBlob, vaultKeyId } from '../cipher-blob.js';
+import { cipherBlob, openCipherBlob, sealCipherBlob } from './cipher-blob.js';
+import { vaultKeyId } from '../platform/cose.js';
 import { fromBlob, mapContent, toBlob } from '../transfer/cipher-codec.js';
-import { hiddenFieldHistory } from '../vault-login-details.js';
+import { hiddenFieldHistory } from './login-details.js';
 import { checkSyncKey, loginOrganizationKey, syncSecurityVersion } from './profile.js';
 import { submitCipher } from './cipher-request.js';
 import { rotateCipher } from './login-writer.js';

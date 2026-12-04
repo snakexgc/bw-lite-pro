@@ -1,4 +1,4 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { jwt, k, oldFetch } from './transport.mjs';
 import assert from 'node:assert/strict';
 

@@ -1,7 +1,7 @@
 import { acct, adoptAccounts, dropAccountKey, locked, normalizedAccounts, setKey, unlocked, update } from './accounts.js';
 import { brand, field, h, run, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { loadVaults, merge, refreshStale } from './vault-sync.js';
 import { openUnlockedView, showView } from './navigation.js';
 import { vaultView } from './vault-list.js';
@@ -9,7 +9,7 @@ import { local, mode, popup, session, signingOut } from './state.js';
 import { settingsView, showSettingsPage, vaultSettingsView } from './settings.js';
 import { loginView } from './login.js';
 import { CANCEL, answer } from './passkeys.js';
-import { removeVaultAccount, withStateLock } from '../coord.js';
+import { removeVaultAccount, withStateLock } from '../auth/account-state.js';
 
 // One password box for every locked vault: each vault it opens unlocks, the rest stay locked.
 function unlockView() {

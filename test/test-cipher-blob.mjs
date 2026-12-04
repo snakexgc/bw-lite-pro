@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { pbkdf2Sync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import * as bw from '../bw.js';
-import { cipherPlacement, readVaultIndex, vaultItemIsCurrent } from '../vault-cache.js';
-import { saveManualLogin } from '../save-commit.js';
+import * as bw from '../platform/bitwarden.js';
+import { cipherPlacement, readVaultIndex, vaultItemIsCurrent } from '../vault/cache.js';
+import { saveManualLogin } from '../vault/manual-login-save.js';
 
 // LoginDataV1 known-answer vector from SDK 28bd625, with both keys wrapped
 // using the matching official SDK's PureCrypto.wrap_symmetric_key.

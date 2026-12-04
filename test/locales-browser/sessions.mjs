@@ -9,7 +9,7 @@ export async function checkFirstLoginAfterVerification(page, locale) {
   });
   await page.reload();
   const wrapped = await page.evaluate(async ({ email, password }) => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const wrapping = await bw.stretch(await bw.makeMasterKey(password, email, { kdf: 0, kdfIterations: 5000 }));
     return bw.encrypt(new Uint8Array(64).fill(2), wrapping);
   }, { email, password });
@@ -87,7 +87,7 @@ export async function checkFirstLoginAfterVerification(page, locale) {
 export async function checkReloginAfterVerification(page, locale) {
   const credentials = { server: 'https://relogin.example.test', email: 'existing@example.test', password: 'fixture master password' };
   const wrapped = await page.evaluate(async ({ server, email, password }) => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const kdf = { kdf: 0, kdfIterations: 5000 };
     const wrapping = await bw.stretch(await bw.makeMasterKey(password, email, kdf));
     const oldKey = new Uint8Array(64), newKey = new Uint8Array(64).fill(1);
@@ -190,4 +190,40 @@ export async function checkLogout(page, locale) {
     await other.getByLabel(locale.server, { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(async () => (await chrome.storage.local.get('accounts')).accounts), []);
   } finally { await other.close(); }
+
+  const last = 'logout-last-unlocked';
+  await page.evaluate(async id => {
+    const key = btoa(String.fromCharCode(...new Uint8Array(64)));
+    await chrome.storage.local.set({ accounts: [{ id, server: 'https://logout.example.test',
+      email: `${id}@example.test`, label: id, lastSync: Date.now(), tokens: { access: 'fixture' } }] });
+    await chrome.storage.session.set({ [`${id}:key`]: key, [`${id}:summary8`]: '[]' });
+  }, last);
+  await page.reload();
+  await page.locator('#search').waitFor();
+  await page.locator('.nav-settings').click();
+  await page.locator('#account-security').click();
+  await page.locator('#logout-settings').click();
+  await page.evaluate(id => {
+    // Force the logout popup to handle session revocation before its own cleanup returns.
+    const local = chrome.storage.local;
+    const remove = local.remove.bind(local);
+    const revoked = new Promise(resolve => {
+      const listener = (changes, area) => {
+        if (area !== 'session' || !changes[`${id}:key`]?.oldValue || changes[`${id}:key`].newValue !== undefined) return;
+        chrome.storage.onChanged.removeListener(listener);
+        resolve();
+      };
+      chrome.storage.onChanged.addListener(listener);
+    });
+    local.remove = async keys => {
+      local.remove = remove;
+      await Promise.all([remove(keys), revoked]);
+    };
+  }, last);
+  await page.locator('.logout-form .primary').click();
+  await page.getByLabel(locale.server, { exact: true }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.evaluate(async id => ({
+    accounts: (await chrome.storage.local.get('accounts')).accounts,
+    sessionKeys: (await chrome.storage.session.getKeys()).filter(key => key.startsWith(id + ':')),
+  }), last), { accounts: [], sessionKeys: [] });
 }

@@ -14,7 +14,7 @@ async function checkEmbeddedLogin(context, worker, loginOrigin, loginForm, usern
       await page.locator('#outer').focus();
       // A background extension page uses the same active-tab lookup as the toolbar popup.
       const opened = context.waitForEvent('page');
-      await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL('popup.html') }));
+      await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup) }));
       const popup = await opened;
       try {
         await popup.getByRole('region', { name: 'Autofill suggestions', exact: true }).getByRole('button', { name: 'Fill', exact: true }).click();

@@ -3,10 +3,11 @@ import { h, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
 import { repromptView } from './vault-editor.js';
 import { itemIsCurrent, loadItem } from './vault-actions.js';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { accountTask, acct, markUsed } from './accounts.js';
-import { fillManualSelection, prepareManualFill } from '../autofill.js';
-import { loginSites, vaultView } from './vault-list.js';
+import { fillManualSelection, prepareManualFill } from '../autofill/inject.js';
+import { loginSites } from './vault-rows.js';
+import { vaultView } from './vault-list.js';
 import { latestList } from './vault-sync.js';
 import { showView } from './navigation.js';
 

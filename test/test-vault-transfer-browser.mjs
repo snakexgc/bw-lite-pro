@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { readVaultFile } from '../vault-transfer.js';
+import { readVaultFile } from '../transfer/index.js';
 
 const extension = resolve(process.argv[2] ?? '.');
 const context = await chromium.launchPersistentContext('', {
@@ -13,14 +14,14 @@ const context = await chromium.launchPersistentContext('', {
 try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const page = await context.newPage();
-  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.goto(await worker.evaluate(extensionPopupUrl));
   await page.locator('#login-form').waitFor();
   const server = 'https://vault.example.test', master = 'fixture master password', exportPassword = 'fixture export password';
   const fixture = JSON.stringify({ encrypted: false, folders: [], items: [{
     type: 1, name: 'Transfer smoke test', login: { password: 'fixture login secret' },
   }] });
   await page.evaluate(async ({ server, master }) => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const email = 'transfer@example.test', kdf = { kdf: 0, kdfIterations: 5000 };
     const key = new Uint8Array(64), wrapping = await bw.stretch(await bw.makeMasterKey(master, email, kdf));
     await chrome.storage.local.set({ accounts: [{ id: 'transfer-test', server, email, kdf,
@@ -31,7 +32,7 @@ try {
   const profile = { id: 'fixture-profile' };
   const targetId = 'a7f1608d-1244-43b7-9995-18f6284e097e';
   const folders = await page.evaluate(async id => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     return [{ id, name: await bw.encrypt('Receipts', new Uint8Array(64)) }];
   }, targetId);
   let syncCount = 0, imports = 0;

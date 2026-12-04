@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
@@ -28,7 +29,7 @@ try {
   const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
-  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.goto(await worker.evaluate(extensionPopupUrl));
   await page.locator('#login-form').waitFor();
   const name = type => 'Fixture ' + types[type];
   const bodyValue = (type, key) => types[type] + ' ' + key + ' value';
@@ -47,8 +48,8 @@ try {
   catalog.push({ item: { name: 'No password access', type: 3, card: { cardholderName: 'Visible holder', number: 'forbidden card number' },
     fields: [{ type: 1, name: 'Forbidden field', value: 'forbidden field value' }] }, raw: { id: 'hidden', viewPassword: false } });
   await page.evaluate(async catalog => {
-    const bw = await import('./bw.js');
-    const { mapContent } = await import('./transfer/cipher-codec.js');
+    const bw = await import('/platform/bitwarden.js');
+    const { mapContent } = await import('/transfer/cipher-codec.js');
     const key = crypto.getRandomValues(new Uint8Array(64)), orgKey = crypto.getRandomValues(new Uint8Array(64));
     const rsa = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048,
       publicExponent: Uint8Array.of(1, 0, 1), hash: 'SHA-1' }, true, ['encrypt', 'decrypt']);

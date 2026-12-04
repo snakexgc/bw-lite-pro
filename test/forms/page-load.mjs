@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../../platform/extension.js';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -15,11 +16,11 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
   const origin = 'https://registration.example.test';
   const savedUri = origin + '/sign-in/?source=vault';
   const setup = await context.newPage();
-  await setup.goto(new URL('popup.html', worker.url()).href);
+  await setup.goto(await worker.evaluate(extensionPopupUrl));
   // Let the first-run popup finish initializing storage before installing the fixture.
   await setup.getByRole('button', { name: 'Log in', exact: true }).waitFor();
   await setup.evaluate(async uri => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const key = crypto.getRandomValues(new Uint8Array(64));
     const item = { id: 'one', a: 'test', name: 'Example account', username: 'Alice@example.test', password: 'saved-password',
       totp: 'JBSWY3DPEHPK3PXP', uris: [uri] };
@@ -52,7 +53,7 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
     });
     if (action === 'popup') {
       const opened = context.waitForEvent('page');
-      await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL('popup.html') }));
+      await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup) }));
       const popup = await opened;
       const suggestions = popup.getByRole('region', { name: 'Autofill suggestions', exact: true });
       await suggestions.waitFor();
@@ -73,7 +74,7 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
       undefined, 'registration does not copy a TOTP from the popup');
   }
   const settings = await context.newPage();
-  await settings.goto(new URL('popup.html', worker.url()).href);
+  await settings.goto(await worker.evaluate(extensionPopupUrl));
   await settings.getByRole('button', { name: 'Settings', exact: true }).click();
   await settings.locator('#autofill-settings').click();
   const match = settings.getByRole('combobox', { name: 'Default URI match detection', exact: true });
@@ -88,7 +89,7 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
   }
 
   await settings.evaluate(async savedUri => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const stored = await chrome.storage.session.get(['test:key', 'test:summary8']);
     const key = bw.unb64(stored['test:key']);
     const recent = { id: 'recent', a: 'test', name: 'Recent account', username: 'recent@example.test',

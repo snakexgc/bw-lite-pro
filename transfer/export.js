@@ -1,8 +1,8 @@
-import { b64, checkSyncKey, clearKey, decStr, encrypt } from '../bw.js';
+import { b64, checkSyncKey, clearKey, decStr, encrypt } from '../platform/bitwarden.js';
 import { disableExport, organizationOwnership, policies, restrictedItemTypes } from './policies.js';
 import { fail, pick } from './validation.js';
 import { exportMetadata, mapContent, readItem, types } from './cipher-codec.js';
-import { cipherBlob } from '../cipher-blob.js';
+import { cipherBlob } from '../vault/cipher-blob.js';
 import { writeCsv } from './csv.js';
 import { fileKey } from './file-reader.js';
 

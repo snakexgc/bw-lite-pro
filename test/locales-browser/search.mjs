@@ -15,7 +15,7 @@ export async function checkAdvancedVaultSearch(page) {
     { name: 'Regex sample ' + datePattern, username: 'user-sample' },
   ];
   await page.evaluate(async rows => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const key = crypto.getRandomValues(new Uint8Array(64));
     const encrypt = value => bw.encrypt(value, key);
     const account = { id: 'search-fixture', server: 'https://example.test', email: 'search@example.test',

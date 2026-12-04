@@ -2,10 +2,10 @@ import { brand, field, h, run, status, title } from './dom.js';
 import { local, mode, popup } from './state.js';
 import { errorText, t } from '../i18n/messages.js';
 import { accountsView, showAccountState } from './account-views.js';
-import { externalVerification, moveLoginToTab, providerId, verifyInTab } from '../login-verification.js';
-import * as bw from '../bw.js';
+import { externalVerification, moveLoginToTab, providerId, verifyInTab } from '../auth/login-verification.js';
+import * as bw from '../platform/bitwarden.js';
 import { accountTask, adoptAccounts, newId, setKey, updateAccounts } from './accounts.js';
-import { withStateLock } from '../coord.js';
+import { withStateLock } from '../auth/account-state.js';
 import { loadAccount, merge, syncAccount } from './vault-sync.js';
 import { openUnlockedView, showView } from './navigation.js';
 

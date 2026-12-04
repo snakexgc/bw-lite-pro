@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import * as bw from '../../bw.js';
-import { commitPendingSave, saveManualLogin } from '../../save-commit.js';
-import { cipherPlacement } from '../../vault-cache.js';
-import { encryptedLoginOptions, readLoginOptions } from '../../login-options.js';
+import * as bw from '../../platform/bitwarden.js';
+import { commitPendingSave } from '../../vault/pending-login-save.js';
+import { saveManualLogin } from '../../vault/manual-login-save.js';
+import { cipherPlacement } from '../../vault/cache.js';
+import { encryptedLoginOptions, readLoginOptions } from '../../vault/login-options.js';
 import { advanced, review, site, storage } from './fixtures.mjs';
 
 // Called by the integration runner with a disposable account/organization.

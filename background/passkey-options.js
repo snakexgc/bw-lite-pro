@@ -1,4 +1,4 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 
 // WebAuthn says to ignore unknown transports and descriptors of an unknown type (popup.js ids() skips those).
 const validDescriptor = (d) => d && typeof d === 'object' && typeof d.id === 'string' && d.id.length > 0 && d.id.length < 1000

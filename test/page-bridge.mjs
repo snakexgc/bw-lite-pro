@@ -19,7 +19,7 @@ const bridgeContext = {
   },
 };
 
-vm.runInNewContext(await readSource('bridge.js'), bridgeContext);
+vm.runInNewContext(await readSource('passkeys/bridge.js'), bridgeContext);
 
 await bridgeListeners.message({ source: bridgeWindow, data: {
   bwliteReq: 'bridge-1', kind: 'get', options: { challenge: 'c', rpId: 'example.com', evil: 'discard' }, evil: 'discard',

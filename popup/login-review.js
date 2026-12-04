@@ -1,17 +1,19 @@
 import { local, mode, popup, session } from './state.js';
 import { acct, keyIsCurrent, unlocked } from './accounts.js';
-import { vaultTag, vaultView } from './vault-list.js';
+import { vaultTag } from './vault-rows.js';
+import { vaultView } from './vault-list.js';
 import { field, h, run, title } from './dom.js';
-import { removePendingSave } from '../pending-saves.js';
-import { withStateLock } from '../coord.js';
+import { removePendingSave } from '../vault/pending-saves.js';
+import { withStateLock } from '../auth/account-state.js';
 import { errorText, t } from '../i18n/messages.js';
 import { openPendingSave } from './pending-saves.js';
 import { showView } from './navigation.js';
-import { loginReviewFields, normalizeLoginReviewDraft } from '../login-review-fields.js';
+import { normalizeLoginReviewDraft } from '../vault/login-review-draft.js';
+import { loginReviewFields } from './login-review-fields.js';
 import { loadItem } from './vault-actions.js';
-import { readLoginOptions } from '../login-options.js';
-import * as bw from '../bw.js';
-import { vaultItemIsCurrent } from '../vault-cache.js';
+import { readLoginOptions } from '../vault/login-options.js';
+import * as bw from '../platform/bitwarden.js';
+import { vaultItemIsCurrent } from '../vault/cache.js';
 import { passwordPrompt } from './vault-editor.js';
 
 async function saveView(proof) {

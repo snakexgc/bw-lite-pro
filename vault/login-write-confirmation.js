@@ -1,4 +1,4 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 
 const issue = messageId => Object.assign(new Error(messageId), { messageId, messageArgs: [] });
 

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { catalogDetail, catalogItems } from '../vault/item-catalog.js';
 import { vaultResponse } from '../vault/sync-response.js';
-import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault-cache.js';
+import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault/cache.js';
 
 async function cacheChecks(raw, full, summary, profile, key) {
   const stored = new Map([['account:profile', profile], ['account:ids', [raw.id]], ['account:c:' + raw.id, raw]]);

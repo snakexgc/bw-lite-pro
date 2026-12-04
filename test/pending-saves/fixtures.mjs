@@ -1,5 +1,5 @@
-import * as bw from '../../bw.js';
-import { commitPendingSave } from '../../save-commit.js';
+import * as bw from '../../platform/bitwarden.js';
+import { commitPendingSave } from '../../vault/pending-login-save.js';
 
 function storage(initial = {}) {
   const data = structuredClone(initial);

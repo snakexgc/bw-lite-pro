@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import * as bw from '../bw.js';
-import { mutateAccounts } from '../coord.js';
-import { fillTab, findFillSites, loginsBySite } from '../autofill.js';
+import * as bw from '../platform/bitwarden.js';
+import { mutateAccounts } from '../auth/account-state.js';
+import { fillTab, findFillSites, loginsBySite } from '../autofill/inject.js';
 import { readSource } from './environment.mjs';
 
 const item = (uris, m) => ({ uris, m });
@@ -211,7 +211,7 @@ assert.deepEqual(fillTargets, [{ tabId: 1, allFrames: true }, { tabId: 1, allFra
 
 const manifest = JSON.parse(await readSource('manifest.json'));
 
-assert.deepEqual(requestedFiles, manifest.content_scripts.find(s => s.all_frames && s.js.includes('inpage.js')).js);
+assert.deepEqual(requestedFiles, manifest.content_scripts.find(s => s.all_frames && s.js.includes('autofill/content/inpage.js')).js);
 
 assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => true,
   { frameId: 0, href: 'https://example.com/login' }), 'login');

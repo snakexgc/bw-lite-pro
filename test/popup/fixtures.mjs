@@ -1,4 +1,4 @@
-import * as bw from '../../bw.js';
+import * as bw from '../../platform/bitwarden.js';
 import { popupAccount, popupKey, popupList } from './harness.mjs';
 
 const challenge=bw.b64u(crypto.getRandomValues(new Uint8Array(32)));

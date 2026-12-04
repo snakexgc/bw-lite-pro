@@ -1,9 +1,9 @@
-import { mutateAccounts, vaultApiSession, withStateLock } from '../coord.js';
+import { mutateAccounts, vaultApiSession, withStateLock } from '../auth/account-state.js';
 import { commitTypedItem } from './typed-commit.js';
 import { issue, matchesSavedLogin, sameAccount } from './login-write-confirmation.js';
-import * as bw from '../bw.js';
-import { cacheSavedCipher, cipherPlacement, readVaultItem, removeInaccessibleCipher, vaultItemIsCurrent } from '../vault-cache.js';
-import { applyLoginCollections, prepareLoginLocation, readLoginOptions, saveLoginFiling } from '../login-options.js';
+import * as bw from '../platform/bitwarden.js';
+import { cacheSavedCipher, cipherPlacement, readVaultItem, removeInaccessibleCipher, vaultItemIsCurrent } from './cache.js';
+import { applyLoginCollections, prepareLoginLocation, readLoginOptions, saveLoginFiling } from './login-options.js';
 import { vaultResponse } from './sync-response.js';
 import { isCipherRevisionConflict } from '../platform/http-errors.js';
 

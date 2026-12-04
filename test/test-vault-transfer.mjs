@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { pbkdf2Sync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { api, decStr, decrypt, encrypt, makeMasterKey, stretch, unb64 } from '../bw.js';
-import { importVault, makeVaultFile, readVaultFile } from '../vault-transfer.js';
+import { api, decStr, decrypt, encrypt, makeMasterKey, stretch, unb64 } from '../platform/bitwarden.js';
+import { importVault, makeVaultFile, readVaultFile } from '../transfer/index.js';
 
 const date = '2026-06-01T12:00:00.000Z';
 const login = { name: 'Transfer fixture, "quoted"', folderId: 'folder', type: 1, favorite: true, reprompt: 1,

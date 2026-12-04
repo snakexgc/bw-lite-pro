@@ -1,6 +1,6 @@
 import { localStore, sendRuntime, sessionStore } from './worker-fixture.mjs';
 import assert from 'node:assert/strict';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { seedBackgroundItems, testSessionKey, testVaultKey } from './worker-cache.mjs';
 
 const autoPage = { tab: { id: 1 }, frameId: 0, url: 'https://two.example/home', origin: 'https://two.example' };

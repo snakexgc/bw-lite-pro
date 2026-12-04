@@ -146,7 +146,7 @@ export async function checkToolbarLayout(driver) {
   await driver.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length);
 
   await driver.evaluate(async () => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const { 'fixture:key': key } = await chrome.storage.session.get('fixture:key');
     const items = Array.from({ length: 50 }, (_, i) => ({ a: 'fixture', id: String(i), name: 'Entry ' + i,
       username: 'member-' + i, password: 'fixture-password', uris: ['https://site-' + i + '.example.test/'] }));

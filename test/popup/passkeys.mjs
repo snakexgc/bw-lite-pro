@@ -1,7 +1,7 @@
 import { chinese, makePopup, popupAccount, popupKey, popupList } from './harness.mjs';
 import { cipherCredential, encryptPopupField, findButton, passkeyAccount, passkeyItem, pkRequest, popupSummary } from './fixtures.mjs';
 import assert from 'node:assert/strict';
-import * as bw from '../../bw.js';
+import * as bw from '../../platform/bitwarden.js';
 
 const listenerPopup = await makePopup('#pk=handoff', { session: { 'pk:handoff': pkRequest } });
 

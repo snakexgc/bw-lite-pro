@@ -1,8 +1,8 @@
 import { syncVaultAccount } from '../vault/sync.js';
 import { accountTask, acct, adoptAccounts, byName, unlocked } from './accounts.js';
 import { local, popup, session } from './state.js';
-import { readVaultIndex, writeVaultList, writeVaultSummary } from '../vault-cache.js';
-import * as bw from '../bw.js';
+import { readVaultIndex, writeVaultList, writeVaultSummary } from '../vault/cache.js';
+import * as bw from '../platform/bitwarden.js';
 import { errorText } from '../i18n/messages.js';
 import { vaultView } from './vault-list.js';
 import { status } from './dom.js';

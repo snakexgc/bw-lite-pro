@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { cases } from './locales-browser/fixtures.mjs';
@@ -18,7 +19,7 @@ for (const locale of cases) {
   try {
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     const page = await context.newPage();
-    const url = new URL('popup.html', worker.url()).href;
+    const url = await worker.evaluate(extensionPopupUrl);
     await page.goto(url);
     await page.getByRole('button', { name: locale.login, exact: true }).waitFor();
     assert.equal(await page.evaluate(() => chrome.i18n.getUILanguage()), locale.browser);

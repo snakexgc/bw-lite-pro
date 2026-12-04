@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { createServer } from 'node:http';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { b64, encrypt, makeMasterKey, stretch } from '../bw.js';
+import { b64, encrypt, makeMasterKey, stretch } from '../platform/bitwarden.js';
 import { mapContent, readItem } from '../transfer/cipher-codec.js';
 
 const cases = [
@@ -96,7 +97,7 @@ try {
   context.setDefaultTimeout(10000);
   const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
   const page = await context.newPage();
-  await page.goto(new URL('popup.html', worker.url()).href);
+  await page.goto(await worker.evaluate(extensionPopupUrl));
   await page.locator('#login-form').waitFor();
   const account = { id: 'typed-fixture', label: 'Typed fixture', email: 'typed@example.test', server: endpoint,
     tokens: { access: 'fixture-access' }, kdf: { kdf: 0, kdfIterations: 5000 } };

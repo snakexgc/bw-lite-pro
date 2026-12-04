@@ -1,6 +1,6 @@
 import { b64, decStr, encrypt, protocolError, sha256 } from '../platform/crypto.js';
 import { PASSKEY_FIELDS } from '../platform/passkey.js';
-import { hiddenFieldHistory } from '../vault-login-details.js';
+import { hiddenFieldHistory } from './login-details.js';
 
 async function mapSecretFields(value, names, transform) {
   return Object.fromEntries(await Promise.all(names.map(async field => [field,

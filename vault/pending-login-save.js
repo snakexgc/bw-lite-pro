@@ -1,10 +1,10 @@
-import { loginDraft, removePendingSave } from '../pending-saves.js';
+import { loginDraft, removePendingSave } from './pending-saves.js';
 import { issue, sameAccount, verifyWrappedKey } from './login-write-confirmation.js';
-import * as bw from '../bw.js';
-import { mutateAccounts, vaultApiSession, withStateLock } from '../coord.js';
+import * as bw from '../platform/bitwarden.js';
+import { mutateAccounts, vaultApiSession, withStateLock } from '../auth/account-state.js';
 import { vaultResponse } from './sync-response.js';
-import { cacheSavedCipher, cipherPlacement, readVaultItem, removeInaccessibleCipher, vaultItemIsCurrent } from '../vault-cache.js';
-import { applyLoginCollections, prepareLoginLocation } from '../login-options.js';
+import { cacheSavedCipher, cipherPlacement, readVaultItem, removeInaccessibleCipher, vaultItemIsCurrent } from './cache.js';
+import { applyLoginCollections, prepareLoginLocation } from './login-options.js';
 import { isCipherRevisionConflict } from '../platform/http-errors.js';
 
 function reviewedUrls(item, captured, edited) {

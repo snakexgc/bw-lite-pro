@@ -1,7 +1,8 @@
 import { http, https, session } from './platform.js';
-import { withStateLock } from '../coord.js';
+import { withStateLock } from '../auth/account-state.js';
 import { markUsed, readSelected, stateVersion, vault } from './vault.js';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
+import { popupUrl } from '../platform/extension.js';
 
 // page directly. The origin comes from Chrome (sender.origin), never from the page.
 
@@ -111,7 +112,7 @@ async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection,
       await session.remove(slot);
       return assertion;
     }
-    await chrome.windows.create({ url: `popup.html#pk=${key}`, type: 'popup', width: 410, height: 320 });
+    await chrome.windows.create({ url: `${popupUrl()}#pk=${key}`, type: 'popup', width: 410, height: 320 });
   } catch (e) {
     await session.remove(slot);
     throw e;

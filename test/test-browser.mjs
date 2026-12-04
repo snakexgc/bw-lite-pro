@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { checkCloseDuringManualSave, checkManualEditor } from './vaultwarden/manual-editor.mjs';
@@ -19,7 +20,7 @@ async function browserChecks({ server, email, secondEmail, masterPassword, readV
   try {
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     const popup = await context.newPage();
-    await popup.goto(new URL('popup.html', worker.url()).href);
+    await popup.goto(await worker.evaluate(extensionPopupUrl));
     await popup.getByLabel('Server', { exact: true }).fill(server);
     await popup.getByLabel('Email', { exact: true }).fill(email);
     await popup.getByLabel('Master password', { exact: true }).fill(masterPassword);
@@ -56,7 +57,7 @@ async function browserChecks({ server, email, secondEmail, masterPassword, readV
     const page = await context.newPage();
     const openReview = async () => {
       const review = await context.newPage();
-      await review.goto(new URL('popup.html', worker.url()).href);
+      await review.goto(await worker.evaluate(extensionPopupUrl));
       await review.locator('#search').waitFor();
       await review.locator('.pending-login-bubble').click();
       await review.locator('#save-password').waitFor();
@@ -124,7 +125,7 @@ async function browserChecks({ server, email, secondEmail, masterPassword, readV
     }, { times: 1 });
     await review.getByRole('button', { name: 'Save', exact: true }).click();
     const reopened = await context.newPage();
-    await reopened.goto(new URL('popup.html', worker.url()).href);
+    await reopened.goto(await worker.evaluate(extensionPopupUrl));
     await reopened.locator('#search').waitFor();
     await reopened.waitForFunction(async () => !(await chrome.storage.session.get('saveQueue')).saveQueue.length);
     await reopened.locator('#pending-logins').waitFor({ state: 'hidden' });
@@ -206,7 +207,7 @@ async function browserChecks({ server, email, secondEmail, masterPassword, readV
     // Set the policy on the actual test cipher, sync the extension, then change its password.
     await requireReprompt(updated[0]);
     const vaultPage = await context.newPage();
-    await vaultPage.goto(new URL('popup.html', worker.url()).href);
+    await vaultPage.goto(await worker.evaluate(extensionPopupUrl));
     await vaultPage.locator('#sync').click();
     await vaultPage.getByRole('button', { name: 'sync', exact: true }).waitFor();
     assert.ok(await vaultPage.evaluate(async id => Object.entries(await chrome.storage.session.get(null))
@@ -247,7 +248,7 @@ async function browserChecks({ server, email, secondEmail, masterPassword, readV
     await checkGooglePasskeyOptions(context, masterPassword);
     await checkWebsitePasskey(context, masterPassword);
     const sendPopup = await context.newPage();
-    await sendPopup.goto(new URL('popup.html', worker.url()).href);
+    await sendPopup.goto(await worker.evaluate(extensionPopupUrl));
     await sendPopup.locator('#search').waitFor();
     await sendBrowserChecks(sendPopup, { secondEmail, masterPassword });
     await checkVaultTransfer(sendPopup, { email, secondEmail, masterPassword, readVault });

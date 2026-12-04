@@ -1,5 +1,5 @@
 import { accessTokenClaims } from '../auth/session.js';
-import { cipherCollectionIds, clearKey, loginOrganizationKey } from '../bw.js';
+import { cipherCollectionIds, clearKey, loginOrganizationKey } from '../platform/bitwarden.js';
 import { serverCheck, serverFeature } from '../platform/server-features.js';
 import { responseValue } from '../platform/transport.js';
 import { readItem } from '../transfer/cipher-codec.js';

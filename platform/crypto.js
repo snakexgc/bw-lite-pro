@@ -1,5 +1,5 @@
 import { kdfSalt } from '../auth/prelogin.js';
-import { decryptCoseValue, encryptCoseValue, isVaultKey } from '../cipher-blob.js';
+import { decryptCoseValue, encryptCoseValue, isVaultKey } from './cose.js';
 
 const subtle = crypto.subtle, te = new TextEncoder(), td = new TextDecoder();
 
@@ -37,8 +37,9 @@ async function makeMasterKey(password, email, kdf) {
   }
   if (kdf.kdf === 1) {
     if (!globalThis.hashwasm) { // loaded on demand so PBKDF2 accounts never pay for it
+      const src = new URL('../vendor/argon2.umd.min.js', import.meta.url).href;
       await new Promise((resolve, reject) =>
-        document.head.append(Object.assign(document.createElement('script'), { src: 'vendor/argon2.umd.min.js', onload: resolve, onerror: reject })));
+        document.head.append(Object.assign(document.createElement('script'), { src, onload: resolve, onerror: reject })));
     }
     return globalThis.hashwasm.argon2id({
       password, salt: await sha256(salt), iterations: kdf.kdfIterations, memorySize: kdf.kdfMemory * 1024,

@@ -1,0 +1,20 @@
+.review-password { display: grid; gap: 4px; }
+.review-password input { min-width: 0; }
+.review-footer .link { margin: 0; }
+.review-advanced, .review-fields, .review-section[open] > div, .review-list { display: grid; gap: 10px; }
+.review-advanced { border: 0; padding: 0; margin: 0; min-width: 0; }
+.review-section { border-top: 1px solid var(--line); }
+.review-section > summary { padding: 8px 0; cursor: pointer; font-weight: 600; }
+.review-section > summary:focus-visible { outline: 1px solid var(--fg); outline-offset: 1px; }
+.review-fields > .inline, .review-row .inline { align-items: end; }
+.review-fields .inline label { flex: 1; min-width: 0; }
+.review-row + .review-row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.review-row-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.review-row-actions:not(:empty) { margin-top: 5px; }
+.review-row-actions button { border: 0; padding: 2px 4px; color: var(--muted); }
+.review-list > button { justify-self: start; }
+.review-collections { display: grid; gap: 5px; }
+.review-label { font-weight: 600; }
+.review-actions { position: sticky; bottom: 0; padding-block: 7px; background: var(--bg); border-top: 1px solid var(--line); }
+
+#unlock-form .review-fields:empty { display: none; }

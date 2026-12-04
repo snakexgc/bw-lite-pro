@@ -11,7 +11,7 @@ export const output = page => page.getByLabel('Generated value', { exact: true }
 
 export async function seedVault(popup) {
   await popup.evaluate(async ({ master, legacy, migrated, confirmed }) => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const id = 'fixture', email = 'member@example.test';
     const key = crypto.getRandomValues(new Uint8Array(64));
     const kdf = { kdf: 0, kdfIterations: 1000 };

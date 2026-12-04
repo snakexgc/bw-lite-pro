@@ -4,10 +4,10 @@ import { acct, keyIsCurrent, locked, markUsed, unlocked } from './accounts.js';
 import { itemIsCurrent, loadItem, saveItem } from './vault-actions.js';
 import { repromptView } from './vault-editor.js';
 import { t } from '../i18n/messages.js';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { showView } from './navigation.js';
 import { unlockView } from './account-views.js';
-import { withStateLock } from '../coord.js';
+import { withStateLock } from '../auth/account-state.js';
 import { syncAccount } from './vault-sync.js';
 
 const CANCEL = { error: { name: 'NotAllowedError', message: 'Cancelled' } };

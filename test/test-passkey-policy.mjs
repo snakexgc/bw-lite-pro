@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { topLevelPasskeyPolicy } from '../passkey-policy.js';
+import { topLevelPasskeyPolicy } from '../passkeys/policy.js';
 
 let observe, close;
 const read = topLevelPasskeyPolicy({

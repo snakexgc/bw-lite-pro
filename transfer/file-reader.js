@@ -1,5 +1,5 @@
 import { array, fail, inRange, nullableString, object, validDate } from './validation.js';
-import { clearKey, decStr, makeMasterKey, stretch } from '../bw.js';
+import { clearKey, decStr, makeMasterKey, stretch } from '../platform/bitwarden.js';
 import { readCsv } from './csv.js';
 import { mapContent, readItem } from './cipher-codec.js';
 

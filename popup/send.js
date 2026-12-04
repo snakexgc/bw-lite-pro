@@ -2,14 +2,15 @@ import { local, mode, popup, session } from './state.js';
 import { acct, sess, unlocked } from './accounts.js';
 import { h } from './dom.js';
 import { showMainTab } from './navigation.js';
-import * as bw from '../bw.js';
-import { withStateLock } from '../coord.js';
+import * as bw from '../platform/bitwarden.js';
+import { withStateLock } from '../auth/account-state.js';
 import { syncAccount } from './vault-sync.js';
-import { canRemoveSendAuth, sendDraftError } from '../send-policy.js';
+import { canRemoveSendAuth, sendDraftError } from '../send/policy.js';
 import { errorText, t } from '../i18n/messages.js';
 import { openEdit } from './vault-editor.js';
 import { catalogItems } from '../vault/item-catalog.js';
 import { openCatalogItem } from './vault-list.js';
+import { popupUrl } from '../platform/extension.js';
 
 export function updateCachedSend({ id, server, protectedKey }, sendId, row) {
   const slot = id + ':sends';
@@ -42,7 +43,7 @@ async function sendView(accountId = popup.sendAccountId, initialType) {
   };
   const updateSends = (sendId, row) => updateCachedSend({ id, server, protectedKey }, sendId, row).catch(() => {});
   try {
-    const [api, { createSendView }, generator] = await Promise.all([import('../send.js'), import('../send-view.js'), import('../generator.js')]);
+    const [api, { createSendView }, generator] = await Promise.all([import('../send/operations.js'), import('../send/view.js'), import('../generator/generate.js')]);
     if (!acct(id)?.sendPolicy && current()) await syncAccount(account);
     if (!panel.isConnected || !current()) return;
     const policy = () => acct(id)?.sendPolicy;
@@ -62,7 +63,7 @@ async function sendView(accountId = popup.sendAccountId, initialType) {
       h, accountId: id, accounts: available.map(({ id, label }) => ({ id, label })),
       onSelectAccount: sendView, initialType, policy,
       openFileWindow: toolbar ? () => {
-        const url = new URL(chrome.runtime.getURL('popup.html'));
+        const url = new URL(popupUrl());
         url.searchParams.set('sendFile', id);
         // Keep the file picker and upload alive when the toolbar popup loses focus.
         if (!chrome.windows?.create) return chrome.tabs.create({ url: url.href });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { applyLoginCollections } from '../../login-options.js';
+import { applyLoginCollections } from '../../vault/login-options.js';
 import { storage } from './fixtures.mjs';
 
 export async function checkCollectionRoutes(catalog, userKey) {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import * as bw from '../../bw.js';
-import { updatePendingDraft } from '../../pending-saves.js';
-import { saveManualLogin } from '../../save-commit.js';
-import { cipherPlacement } from '../../vault-cache.js';
-import { encryptedLoginOptions, readLoginOptions } from '../../login-options.js';
+import * as bw from '../../platform/bitwarden.js';
+import { updatePendingDraft } from '../../vault/pending-saves.js';
+import { saveManualLogin } from '../../vault/manual-login-save.js';
+import { cipherPlacement } from '../../vault/cache.js';
+import { encryptedLoginOptions, readLoginOptions } from '../../vault/login-options.js';
 import { account, advanced, commitFixture, original, request, review, userKey, wrapping } from './fixtures.mjs';
 import { checkCollectionRoutes } from './collection-routes.mjs';
 

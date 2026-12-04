@@ -1,7 +1,7 @@
-import * as bw from '../bw.js';
-import { readAccountsWithoutLegacyTrust, withStateLock } from '../coord.js';
+import * as bw from '../platform/bitwarden.js';
+import { readAccountsWithoutLegacyTrust, withStateLock } from '../auth/account-state.js';
 import { accountId, local, session } from './platform.js';
-import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault-cache.js';
+import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault/cache.js';
 
 const sessionKeyBytes = bw.vaultKeyBytes;
 

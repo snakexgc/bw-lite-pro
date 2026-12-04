@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import * as bw from '../../bw.js';
-import { saveManualLogin } from '../../save-commit.js';
-import { cacheSavedCipher, cipherPlacement, vaultItemIsCurrent } from '../../vault-cache.js';
+import * as bw from '../../platform/bitwarden.js';
+import { saveManualLogin } from '../../vault/manual-login-save.js';
+import { cacheSavedCipher, cipherPlacement, vaultItemIsCurrent } from '../../vault/cache.js';
 import { account, commitFixture, original, profile, request, review, site, stamp, storage, userKey, wrapping } from './fixtures.mjs';
 
 export async function checkWorkerSaves() {

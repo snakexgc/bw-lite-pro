@@ -1,7 +1,7 @@
 import { createdWindows, expectReminderMotion, iconFrames, sendRuntime, sessionStore, tabRemovals, tabUpdates, windowFocusEvents } from './worker-fixture.mjs';
 import { seedBackgroundItems } from './worker-cache.mjs';
 import assert from 'node:assert/strict';
-import { removePendingSave } from '../pending-saves.js';
+import { removePendingSave } from '../vault/pending-saves.js';
 import { autoEntry, autoPage } from './worker-autofill.mjs';
 
 const queue = () => sessionStore.data.get('saveQueue') || [];
@@ -67,7 +67,7 @@ for (const fn of windowFocusEvents) { fn(11); fn(-1); fn(22); }
 
 await expectReminderMotion('the same unread login animates after switching browser windows');
 
-const toolbarDocument = { id: chrome.runtime.id, frameId: 0, documentId: 'real-toolbar', url: chrome.runtime.getURL('popup.html') };
+const toolbarDocument = { id: chrome.runtime.id, frameId: 0, documentId: 'real-toolbar', url: chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup) };
 
 chrome.runtime.getContexts = async ({ contextTypes, documentIds }) =>
   contextTypes.includes('POPUP') && documentIds.includes('real-toolbar') ? [{ contextType: 'POPUP' }] : [];

@@ -1,4 +1,4 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { PASSWORD, SERVER } from './environment.mjs';
 import assert from 'node:assert/strict';
 import { created, pkReg, verifyGet } from './passkey-protocol.mjs';

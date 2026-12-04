@@ -4,14 +4,15 @@ import { deleteItem, itemIsCurrent, loadItem, saveEditedLogin, saveItem } from '
 import { local, mode, popup } from './state.js';
 import { showView } from './navigation.js';
 import { acct, keyIsCurrent, unlocked } from './accounts.js';
-import * as bw from '../bw.js';
-import { vaultTag, vaultView } from './vault-list.js';
+import * as bw from '../platform/bitwarden.js';
+import { vaultTag } from './vault-rows.js';
+import { vaultView } from './vault-list.js';
 import { CANCEL, answer } from './passkeys.js';
-import { readLoginOptions } from '../login-options.js';
+import { readLoginOptions } from '../vault/login-options.js';
 import { allowedItemType, types } from '../vault/item-types.js';
-import { loginReviewFields } from '../login-review-fields.js';
+import { loginReviewFields } from './login-review-fields.js';
 import { generatorHistory, generatorPolicies } from './generator.js';
-import { canDeleteLogin, loginHistoryView } from '../vault-login-details.js';
+import { canDeleteLogin, loginHistoryView } from '../vault/login-details.js';
 import { itemShareButton, prepareItemShares } from './item-share.js';
 
 const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'review')));
@@ -161,7 +162,7 @@ async function editView(item, accountId) {
         if (!account) throw new Error(t('vaultClosedDuringSave'));
         const key = popup.keys[account.id];
         const previous = pass.value;
-        const { generate, requiredPasswordType } = await import('../generator.js');
+        const { generate, requiredPasswordType } = await import('../generator/generate.js');
         const policies = await generatorPolicies(account);
         if (item && !await itemIsCurrent(item, key)) throw new Error(t('loginChanged'));
         if (!pass.isConnected || owner() !== account || popup.keys[account.id] !== key || pass.value !== previous) return;

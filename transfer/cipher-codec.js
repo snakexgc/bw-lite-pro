@@ -1,6 +1,6 @@
 import { array, fail, inRange, nullableString, object, pick, te, validDate } from './validation.js';
-import { b64, clearKey, decStr, decrypt, unb64 } from '../bw.js';
-import { cipherBlob, openCipherBlob } from '../cipher-blob.js';
+import { b64, clearKey, decStr, decrypt, unb64 } from '../platform/bitwarden.js';
+import { cipherBlob, openCipherBlob } from '../vault/cipher-blob.js';
 
 import { secretFields, types } from '../vault/item-types.js';
 

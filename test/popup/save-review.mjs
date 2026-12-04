@@ -1,8 +1,8 @@
 import { english, makePopup, popupAccount, popupKey, popupList } from './harness.mjs';
-import * as bw from '../../bw.js';
+import * as bw from '../../platform/bitwarden.js';
 import { challenge, cipherCredential, encryptPopupField, findButton, findById, passkeyAccount, passkeyItem, pkRequest, popupSummary, textOf } from './fixtures.mjs';
 import assert from 'node:assert/strict';
-import { removePendingSave } from '../../pending-saves.js';
+import { removePendingSave } from '../../vault/pending-saves.js';
 
 const saveBase = {
   kind: 'add', name: 'Website title', username: 'user', password: 'new', origin: 'https://example.com',

@@ -1,8 +1,8 @@
 import { http, session } from './platform.js';
 import { forSite, vault } from './vault.js';
-import { setSaveReminder } from '../icons/save-reminder.js';
+import { setSaveReminder } from './save-reminder-icons.js';
 import { toolbarSender } from './platform.js';
-import { withStateLock } from '../coord.js';
+import { withStateLock } from '../auth/account-state.js';
 
 async function badge(tabId, url) {
   const n = http(url) ? forSite(await vault(), url).length : 0;

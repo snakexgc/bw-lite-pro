@@ -41,7 +41,7 @@ export async function checkManualFill(context, worker, locale) {
   const site = await context.newPage();
   await site.goto(origin);
   const opened = context.waitForEvent('page');
-  await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL('popup.html') }));
+  await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup) }));
   const sitePopup = await opened;
   const suggestions = sitePopup.getByRole('region', { name: locale.suggestions, exact: true });
   assert.equal(await suggestions.locator('.section-count').innerText(), '0');

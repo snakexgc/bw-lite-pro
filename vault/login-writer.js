@@ -1,7 +1,8 @@
 import { loginTypeAllowed } from './item-types.js';
 import { b64, clearKey, decrypt, encrypt, protocolError, unb64, wrapVaultKey } from '../platform/crypto.js';
-import { activeLogin } from '../vault-login-details.js';
-import { cipherBlob, openCipherBlob, sealCipherBlob, vaultKeyId } from '../cipher-blob.js';
+import { activeLogin } from './login-details.js';
+import { cipherBlob, openCipherBlob, sealCipherBlob } from './cipher-blob.js';
+import { vaultKeyId } from '../platform/cose.js';
 import { checkSyncKey, loginOrganizationKey, syncSecurityVersion } from './profile.js';
 import { api } from '../auth/session.js';
 import { submitCipher } from './cipher-request.js';

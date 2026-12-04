@@ -1,10 +1,10 @@
 import { loginTypeAllowed } from './item-types.js';
 import { cipherCollectionIds, cipherKeyResolver, organizationKeySource, requiresUriChecksums } from './profile.js';
 import { b64, clearKey, decStr, decrypt, protocolError, sha256, unb64 } from '../platform/crypto.js';
-import { cipherBlob, openCipherBlob } from '../cipher-blob.js';
+import { cipherBlob, openCipherBlob } from './cipher-blob.js';
 import { PASSKEY_FIELDS } from '../platform/passkey.js';
 import { PUBLIC_PASSKEY_FIELDS, isSummary } from './login-summary.js';
-import { activeLogin, attachmentDetails } from '../vault-login-details.js';
+import { activeLogin, attachmentDetails } from './login-details.js';
 
 const collator = new Intl.Collator();
 

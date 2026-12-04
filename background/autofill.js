@@ -1,7 +1,8 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
+import { fillTab, findFillSites, loginsBySite } from '../autofill/inject.js';
 import { http, https, local, session } from './platform.js';
 import { autoFillSettings, forSite, markUsed, readSelected, sameAutoFillPolicy, stateVersion, vault } from './vault.js';
-import { vaultItemIsCurrent } from '../vault-cache.js';
+import { vaultItemIsCurrent } from '../vault/cache.js';
 
 function hasSavedOrigin(item, url) {
   const origin = new URL(url).origin;
@@ -127,4 +128,23 @@ async function fillFromMenu(k, sender, otp) {
   return { username, password, code, fields };
 }
 
-export { autoLogin, fillFromMenu, fillLocation, hasSavedOrigin, menu };
+async function handleAutofillCommand(command, tab) {
+  if (command !== 'autofill' || !http(tab?.url)) return;
+  const v = await vault();
+  const version = v.version;
+  const sites = await findFillSites(tab);
+  const found = loginsBySite(v.items.filter(i => !i.reprompt), sites, i => v.equiv.get(i.a), v.rank, v.used);
+  const first = found.entries().next().value;
+  if (!first) return chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
+  const [item, site] = first;
+  const origin = new URL(site.href).origin;
+  if (!site.focused && origin !== new URL(tab.url).origin && [...found.values()].some(s => new URL(s.href).origin !== origin)) {
+    return chrome.action.openPopup().catch(() => {}); // let the user choose between different providers
+  }
+  const selected = await readSelected(item, 'fill', v).catch(() => null);
+  if (!selected) return;
+  const code = selected.data.totp ? (await bw.totp(selected.data.totp).catch(() => null))?.code || null : null;
+  if (await fillTab(tab.id, selected.data, v.equiv.get(item.a), code, selected.current, site) && version === stateVersion) await markUsed(item, version);
+}
+
+export { autoLogin, handleAutofillCommand, fillFromMenu, fillLocation, hasSavedOrigin, menu };

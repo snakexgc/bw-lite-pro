@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { PASSWORD } from './environment.mjs';
 import { oldFetch } from './transport.mjs';
-import { mutateAccounts, vaultApiSession } from '../coord.js';
+import { mutateAccounts, vaultApiSession } from '../auth/account-state.js';
 import { passwordPolicyFromSync, requiresPasswordChange } from '../auth/master-password-policy.js';
 
 {

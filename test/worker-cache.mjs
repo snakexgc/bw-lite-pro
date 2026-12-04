@@ -1,5 +1,5 @@
 import { commandListeners, localStore, sendRuntime, sessionStore } from './worker-fixture.mjs';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import assert from 'node:assert/strict';
 
 const accountA = { id: 'a', label: 'A' }, accountB = { id: 'b', label: 'B' };

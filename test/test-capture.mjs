@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 // Exercise the production event listeners with the form analysis isolated. The fixtures
 // distinguish the event's form from the focused form and record just the messages sent.
-const script = await readFile(new URL('../kee-capture.js', import.meta.url), 'utf8');
+const script = await readFile(new URL('../autofill/content/kee-capture.js', import.meta.url), 'utf8');
 const listeners = new Map(), groups = new Map(), messages = [];
 const document = { addEventListener(type, fn) { listeners.set(type, fn); } };
 const Element = class {

@@ -1,6 +1,6 @@
 import { errorText, t } from '../i18n/messages.js';
 import { concealedFields, fieldLabel, linkedFields, types } from './item-types.js';
-import { loginHistoryView } from '../vault-login-details.js';
+import { loginHistoryView } from './login-details.js';
 
 export function typeLabel(type) {
   const name = types[type];

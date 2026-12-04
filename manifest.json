@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "bw lite+",
   "default_locale": "en",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "__MSG_extensionDescription__",
   "homepage_url": "https://github.com/snakexgc/bw-lite-pro",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAovIe82DEx5BM4XC8C0hP1ChprtWTNwDR8xOE11ftlDLZ5iHdI8SaBzcyMlm7ZvkVexbI+LByvTEIu31yphn5M9K4qcXT3Qwf4PszxhBFJ6/qnOpQRrMo9HMytYSlhXTi3xNoByGYo17ra5sYyTPcy39nQdqbiklJ6aQeSYduR6eBCpYjyp85aRLHYx45MMmJGmdaGH79HdFX58BecA1pUggzuezx+Xd2k+n+HG7enHutPAq0+JcR/gHLyU9Vd1La1TrKEkybwUcq/YnsIyv6oJyAeRYbqb/a/tJg5XrHbMkaAboadAZkaOHuebGiFAip4MOh0qBbzUKTSCo0X/J4RQIDAQAB",
@@ -13,14 +13,14 @@
     "128": "icons/128.png"
   },
   "action": {
-    "default_popup": "popup.html",
+    "default_popup": "popup/index.html",
     "default_icon": {
       "16": "icons/16.png",
       "48": "icons/48.png"
     }
   },
   "background": {
-    "service_worker": "background.js",
+    "service_worker": "background/index.js",
     "type": "module"
   },
   "content_scripts": [
@@ -29,7 +29,7 @@
         "*://*/*webauthn-fallback-connector.html*",
         "*://*/*duo-redirect-connector.html*"
       ],
-      "js": ["login-connector.js"],
+      "js": ["auth/login-connector.js"],
       "run_at": "document_start"
     },
     {
@@ -38,7 +38,7 @@
         "http://localhost/*"
       ],
       "js": [
-        "page.js"
+        "passkeys/page.js"
       ],
       "run_at": "document_start",
       "world": "MAIN",
@@ -50,7 +50,7 @@
         "http://localhost/*"
       ],
       "js": [
-        "bridge.js"
+        "passkeys/bridge.js"
       ],
       "run_at": "document_start",
       "all_frames": true
@@ -61,13 +61,13 @@
         "http://*/*"
       ],
       "js": [
-        "autofill/form-fields.js",
-        "autofill/form-purpose.js",
-        "kee-forms.js",
-        "kee-capture.js",
-        "inpage.js",
-        "autofill/field-menu.js",
-        "kee-auto.js"
+        "autofill/content/form-fields.js",
+        "autofill/content/form-purpose.js",
+        "autofill/content/kee-forms.js",
+        "autofill/content/kee-capture.js",
+        "autofill/content/inpage.js",
+        "autofill/content/field-menu.js",
+        "autofill/content/kee-auto.js"
       ],
       "all_frames": true
     }

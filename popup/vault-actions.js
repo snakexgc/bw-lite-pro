@@ -1,12 +1,12 @@
 import { isCipherRevisionConflict } from '../platform/http-errors.js';
 import { vaultResponse } from '../vault/sync-response.js';
-import { cacheSavedCipher, cipherPlacement, readVaultItem, vaultItemIsCurrent } from '../vault-cache.js';
+import { cacheSavedCipher, cipherPlacement, readVaultItem, vaultItemIsCurrent } from '../vault/cache.js';
 import { local, popup, session } from './state.js';
 import { accountTask, acct, keyIsCurrent, sess } from './accounts.js';
 import { errorText, t } from '../i18n/messages.js';
 import { latestList, merge, setList } from './vault-sync.js';
-import { canDeleteLogin } from '../vault-login-details.js';
-import * as bw from '../bw.js';
+import { canDeleteLogin } from '../vault/login-details.js';
+import * as bw from '../platform/bitwarden.js';
 import { vaultView } from './vault-list.js';
 import { status } from './dom.js';
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { PASSWORD } from './environment.mjs';
 
 // Offline checks

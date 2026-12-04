@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { decode } from '../vendor/bitwarden-blob-deps.js';
-import { passkeyCreate } from '../bw.js';
+import { passkeyCreate } from '../platform/bitwarden.js';
 
 // A local relying party issues one-use challenges, records the registration public key
 // from CBOR attested credential data, then verifies the actual ES256 assertions.
@@ -82,7 +83,7 @@ async function checkImportedAndNative(context, rp, site, start, result) {
     fido2Credentials: [{ ...imported.passkey, credentialId: 'b64.' + id, discoverable: 'false', counter: '7' }] } };
   const settings = await context.newPage();
   const worker = context.serviceWorkers()[0];
-  await settings.goto(new URL('popup.html', worker.url()).href);
+  await settings.goto(await worker.evaluate(extensionPopupUrl));
   await settings.locator('.nav-settings').click();
   await settings.getByRole('button', { name: 'Vault options', exact: true }).click();
   await settings.locator('#import-vault').click();
@@ -145,7 +146,7 @@ export async function checkPasskeyEditor(context, origin, username) {
     await popup.locator('#search').waitFor();
   };
   try {
-    await popup.goto(new URL('popup.html', context.serviceWorkers()[0].url()).href);
+    await popup.goto(await context.serviceWorkers()[0].evaluate(extensionPopupUrl));
     await openEditor();
     const name = await popup.locator('#save-name').inputValue();
     assert.equal(await popup.getByLabel('Passkey website', { exact: true }).inputValue(), new URL(origin).hostname);

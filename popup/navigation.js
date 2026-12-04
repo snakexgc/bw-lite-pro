@@ -6,7 +6,7 @@ import { vaultView } from './vault-list.js';
 import { generatorView } from './generator.js';
 import { sendView } from './send.js';
 import { settingsView } from './settings.js';
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { locked, unlocked } from './accounts.js';
 import { merge, syncAccount } from './vault-sync.js';
 import { answer, passkeyView } from './passkeys.js';

@@ -2,6 +2,19 @@
 
 bw lite+ runs directly from the JavaScript in this repository. To try a change in Chromium, enable **Developer mode** on `chrome://extensions`, click **Load unpacked**, and select the repository root. Reload the extension after editing its files.
 
+## Source layout
+
+| Directory | Responsibility |
+| --- | --- |
+| `popup/` | Toolbar popup, extension tabs, views, navigation and shared styles. The page starts at `popup/index.html`. |
+| `background/` | Browser event registration, message routing, vault sync and toolbar state. The entry point is `background/index.js`. |
+| `autofill/`, `passkeys/` | Form matching, script injection and WebAuthn. The manifest sets the execution worlds and order for page scripts. |
+| `auth/`, `platform/` | Account state, sign-in, verification, cryptography and server requests. |
+| `vault/`, `transfer/` | Vault records, editing, search, and import and export. |
+| `generator/`, `send/` | Generation algorithms and policies, and Send forms, encryption and uploads. |
+
+The root manifest is the source for the popup URL. Both packers use `package-files.txt` to copy runtime directories and selected vendor assets.
+
 ## Tests
 
 Run these commands from the repository root. CI uses Node.js 24. The offline checks cover vault operations, form capture, the popup and the generator.

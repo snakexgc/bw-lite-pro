@@ -2,8 +2,8 @@ import { clearKey, decrypt, makeMasterKey, passwordHash, protocolError, stretch 
 import { post, responseValue } from '../platform/transport.js';
 import { browserDevice, urls } from '../platform/environment.js';
 import { kdfSalt, prelogin, readKdf } from './prelogin.js';
-import { availableLoginMethods, providerId } from '../login-verification.js';
-import { isVaultKey } from '../cipher-blob.js';
+import { availableLoginMethods, providerId } from './login-verification.js';
+import { isVaultKey } from '../platform/cose.js';
 import { requiresUriChecksums } from '../vault/profile.js';
 import { requiresPasswordChange } from './master-password-policy.js';
 

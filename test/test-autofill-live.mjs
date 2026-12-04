@@ -1,4 +1,5 @@
 // Opt-in live compatibility check. No site receives a login submission.
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 // Run: node test/test-autofill-live.mjs --live [--output=path.json] [site names...]
 import { chromium } from 'playwright';
 import { randomUUID } from 'node:crypto';
@@ -78,7 +79,7 @@ const extension = fileURLToPath(new URL('../', import.meta.url));
 
 // Runs in the extension popup. Supply a real encrypted login through the normal cached-vault path.
 async function seed({ host, name, username, password }) {
-  const bw = await import('./bw.js');
+  const bw = await import('/platform/bitwarden.js');
   const key = crypto.getRandomValues(new Uint8Array(64));
   const account = 'website-audit', uri = 'https://' + host + '/';
   const encrypt = value => bw.encrypt(value, key);
@@ -253,7 +254,7 @@ async function run() {
     await worker.evaluate(() => chrome.scripting.registerContentScripts([{ id: 'live-audit-observer',
       matches: ['https://*/*'], js: ['test/autofill-live-observer.js'], allFrames: true, runAt: 'document_start', persistAcrossSessions: false }]));
     const control = await context.newPage();
-    await control.goto(new URL('popup.html', worker.url()).href);
+    await control.goto(await worker.evaluate(extensionPopupUrl));
     await control.getByRole('button', { name: 'Log in', exact: true }).waitFor();
     report.browser = context.browser().version();
     while (next < selected.length) {

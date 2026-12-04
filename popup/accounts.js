@@ -1,6 +1,6 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { collator, local, mode, popup, replacingSessionKeys, session } from './state.js';
-import { mutateAccounts, vaultApiSession, withStateLock } from '../coord.js';
+import { mutateAccounts, vaultApiSession, withStateLock } from '../auth/account-state.js';
 import { t } from '../i18n/messages.js';
 import { requiresPasswordChange } from '../auth/master-password-policy.js';
 

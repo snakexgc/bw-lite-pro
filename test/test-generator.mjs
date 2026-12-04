@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { generate, generatorDefaults } from '../generator.js';
+import { generate, generatorDefaults } from '../generator/generate.js';
 import { words } from '../vendor/eff-wordlist.js';
 
 assert.equal(words.length, 7776);

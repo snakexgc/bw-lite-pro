@@ -3,7 +3,7 @@ import { button, openGenerator } from './fixtures.mjs';
 
 export async function checkEditorOwner(page) {
   await page.evaluate(async () => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const key = crypto.getRandomValues(new Uint8Array(64));
     const { accounts } = await chrome.storage.local.get('accounts');
     const restricted = { id: 'restricted', type: 1, viewPassword: false, edit: false,
@@ -34,7 +34,7 @@ export async function checkEditorOwner(page) {
     const value = await pass.inputValue();
     assert.equal(value.length, 37);
     await page.waitForFunction(async value => {
-      const bw = await import('./bw.js');
+      const bw = await import('/platform/bitwarden.js');
       const slot = 'second:generatorHistory', data = (await chrome.storage.local.get(slot))[slot];
       const key = (await chrome.storage.session.get('second:key'))['second:key'];
       if (!data) return false;
@@ -47,7 +47,7 @@ export async function checkEditorOwner(page) {
     await button(page, 'Cancel').click();
   }
   const leaked = await page.evaluate(async () => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     async function history(id) {
       const slot = id + ':generatorHistory', keySlot = id + ':key';
       const data = (await chrome.storage.local.get(slot))[slot];
@@ -107,7 +107,7 @@ export async function checkGenerationDuringSync(context, driver, popupUrl) {
     await driver.evaluate(() => window.finishSync());
   }
   await driver.waitForFunction(async expected => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const { 'fixture:key': key } = await chrome.storage.session.get('fixture:key');
     const { 'fixture:generatorHistory': cipher } = await chrome.storage.local.get('fixture:generatorHistory');
     if (!cipher) return false;

@@ -1,9 +1,9 @@
 import { makePopup, popupAccount, popupKey } from './harness.mjs';
 import { encryptPopupField } from './fixtures.mjs';
-import * as bw from '../../bw.js';
+import * as bw from '../../platform/bitwarden.js';
 import assert from 'node:assert/strict';
-import { cipherPlacement, readVaultIndex } from '../../vault-cache.js';
-import { withStateLock } from '../../coord.js';
+import { cipherPlacement, readVaultIndex } from '../../vault/cache.js';
+import { withStateLock } from '../../auth/account-state.js';
 
 {
   const account = { ...popupAccount('edit-reply'), lastSync: Date.now() };

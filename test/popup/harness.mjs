@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import * as bw from '../../bw.js';
-import * as cache from '../../vault-cache.js';
-import * as coordination from '../../coord.js';
-import * as autofill from '../../autofill.js';
+import * as bw from '../../platform/bitwarden.js';
+import * as cache from '../../vault/cache.js';
+import * as coordination from '../../auth/account-state.js';
+import * as autofill from '../../autofill/inject.js';
 import { loadPopupModules } from './module-loader.mjs';
 
 const readSource = file => readFileSync(new URL('../../'+file, import.meta.url), 'utf8');
@@ -129,6 +129,7 @@ async function makePopup(hash, initial = {}, options = {}) {
       get: async (id) => ({ id, windowId: 1 }),
     },
     runtime: {
+      getManifest: () => manifest,
       getURL: path => 'chrome-extension://fixture/' + path,
       sendMessage: async (message) => {
         runtimeMessages.push(message);
@@ -146,9 +147,9 @@ async function makePopup(hash, initial = {}, options = {}) {
     addEventListener: () => {},
   };
   const api = await loadPopupModules(vm.createContext(context), {
-    'bw.js': bwHarness, 'coord.js': coordination,
-    'vault-cache.js': { ...cache, readVaultItem: options.readVaultItem ?? cache.readVaultItem },
-    'autofill.js': { ...autofill, fillTab: options.fillTab ?? (async () => false), prepareManualFill: async () => null,
+    'platform/bitwarden.js': bwHarness, 'auth/account-state.js': coordination,
+    'vault/cache.js': { ...cache, readVaultItem: options.readVaultItem ?? cache.readVaultItem },
+    'autofill/inject.js': { ...autofill, fillTab: options.fillTab ?? (async () => false), prepareManualFill: async () => null,
       fillManualSelection: async () => false, findFillSites: async tab => [{ href: tab.url, focused: false }] },
   });
   return { local, session, sent, runtimeMessages, parentMessages, app, context, api,

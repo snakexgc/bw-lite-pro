@@ -1,6 +1,6 @@
 import { PASSWORD, makePopup, popupAccount, popupKey, popupList } from './harness.mjs';
 import assert from 'node:assert/strict';
-import * as bw from '../../bw.js';
+import * as bw from '../../platform/bitwarden.js';
 import { findButton, findById, popupSummary, textOf } from './fixtures.mjs';
 
 {

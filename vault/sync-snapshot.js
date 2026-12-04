@@ -1,10 +1,10 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { syncedOrganizationKeys } from './profile.js';
-import { writeVaultList } from '../vault-cache.js';
+import { writeVaultList } from './cache.js';
 import { applicablePolicies } from './policies.js';
 import { allowedItemType } from './item-types.js';
-import { encryptedLoginOptions } from '../login-options.js';
-import { sendPolicyFromSync } from '../send-policy.js';
+import { encryptedLoginOptions } from './login-options.js';
+import { sendPolicyFromSync } from '../send/policy.js';
 import { transferMetadata } from '../transfer/snapshot.js';
 import { passwordPolicyFromSync } from '../auth/master-password-policy.js';
 

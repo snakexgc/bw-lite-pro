@@ -1,8 +1,8 @@
 // Called by test.mjs --integration with its disposable Vaultwarden account.
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync } from 'node:crypto';
-import { api } from '../bw.js';
-import { listSends, readCachedSend, createSend, copyTextSend, deleteSend, editSend, removeSendAuth, sendLink } from '../send.js';
+import { api } from '../platform/bitwarden.js';
+import { listSends, readCachedSend, createSend, copyTextSend, deleteSend, editSend, removeSendAuth, sendLink } from '../send/operations.js';
 
 // The recipient has only the public link and an optional password. Use Node's
 // crypto independently of the extension to verify the on-the-wire format.

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { canRemoveSendAuth, sendCreationError, sendDraftError, sendPolicyFromSync } from '../send-policy.js';
-import { sealCipherBlob } from '../cipher-blob.js';
-import { b64, encrypt } from '../bw.js';
-import { createSend, copyDisabledSend, copyTextSend, editSend, removeSendAuth, deleteSend, listSends, readCachedSend, sendLink, sendManagementUrl } from '../send.js';
+import { canRemoveSendAuth, sendCreationError, sendDraftError, sendPolicyFromSync } from '../send/policy.js';
+import { sealCipherBlob } from '../vault/cipher-blob.js';
+import { b64, encrypt } from '../platform/bitwarden.js';
+import { createSend, copyDisabledSend, copyTextSend, editSend, removeSendAuth, deleteSend, listSends, readCachedSend, sendLink, sendManagementUrl } from '../send/operations.js';
 
 // Check the wire format against an independent recipient implementation, including
 // Azure storage, which the Vaultwarden integration fixture does not implement.

@@ -47,7 +47,7 @@ async function generatorView() {
   const panel = h('div', { className: 'main-scroll' });
   showMainTab('generator', [], panel);
   try {
-    const [{ createGeneratorView }, policies] = await Promise.all([import('../generator-view.js'), generatorPolicies(account)]);
+    const [{ createGeneratorView }, policies] = await Promise.all([import('../generator/view.js'), generatorPolicies(account)]);
     if (!panel.isConnected || popup.generatorState !== state) return;
     panel.append(createGeneratorView({ h, state, policies, website: popup.host || '', ...generatorHistory(account, key),
       savePreferences: async preferences => {

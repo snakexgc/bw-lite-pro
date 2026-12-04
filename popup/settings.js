@@ -3,10 +3,10 @@ import { t } from '../i18n/messages.js';
 import { local, mode, popup, session } from './state.js';
 import { accountTask, acct, adoptAccounts, keyIsCurrent, normalizedAccounts, sess, unlocked } from './accounts.js';
 import { showMainTab, showView } from './navigation.js';
-import * as bw from '../bw.js';
-import { withStateLock } from '../coord.js';
+import * as bw from '../platform/bitwarden.js';
+import { withStateLock } from '../auth/account-state.js';
 import { accountsView, logoutView, unlockView } from './account-views.js';
-import { browserAutofillSettingsUrl, browserAutofillState, isFirefox, requestBrowserAutofillPermission } from '../browser-autofill.js';
+import { defaultPasswordManagerSetting } from './browser-autofill-settings.js';
 import { vaultSyncButton } from './vault-list.js';
 import { merge, syncAccount } from './vault-sync.js';
 import { transferSnapshot } from '../transfer/snapshot.js';
@@ -120,49 +120,6 @@ function securitySettingsView() {
     }))));
 }
 
-function defaultPasswordManagerSetting() {
-  const id = 'setting-defaultPasswordManager';
-  const err = h('p', { className: 'err settings-hint', role: 'alert' });
-  let state = {};
-  const refresh = async () => {
-    state = await browserAutofillState();
-    if (state.issue) err.textContent = t(state.issue);
-  };
-  const render = () => {
-    input.checked = !!(state.enabled || state.partial);
-    input.indeterminate = !!state.partial;
-    input.disabled = state.issue === 'browserAutofillUnavailable';
-  };
-  const input = h('input', { id, type: 'checkbox', onchange: async () => {
-    const enabled = input.checked;
-    const focused = document.activeElement === input;
-    await run(input, err, async () => {
-      if (enabled && !state.granted && !await requestBrowserAutofillPermission()) {
-        err.textContent = t('browserAutofillPermissionDenied');
-        return;
-      }
-      const result = await chrome.runtime.sendMessage({ bwliteBrowserAutofill: enabled });
-      await refresh();
-      if (!result) err.textContent = t('browserAutofillUpdateFailed');
-      else if (result.issue) err.textContent = t(result.issue);
-    });
-    render();
-    if (focused && input.isConnected && document.activeElement === document.body) input.focus();
-  } });
-  const url = browserAutofillSettingsUrl();
-  const hint = h('p', { id: `${id}-hint`, className: 'settings-hint' },
-    t(isFirefox ? 'defaultPasswordManagerFirefoxHint' : 'defaultPasswordManagerHint'), ' ',
-    h('a', { href: url, target: '_blank', rel: 'noreferrer', onclick: async (event) => {
-      event.preventDefault();
-      try { await chrome.tabs.create({ url }); }
-      catch { err.textContent = t('browserAutofillSettingsOpenFailed'); }
-    } }, t(isFirefox ? 'browserAutofillSettingsHelp' : 'manageBrowserAutofillSettings')));
-  input.setAttribute('aria-describedby', hint.id);
-  void run(input, err, refresh).then(render);
-  return h('div', { className: 'settings-browser-autofill' },
-    h('label', { className: 'check settings-check' }, input, t('defaultPasswordManager')), hint, err);
-}
-
 function autofillSettingsView() {
   const err = h('p', { className: 'err', role: 'alert' });
   showSettingsPage(t('settingsAutofill'), () => settingsView('autofill-settings'),
@@ -198,7 +155,7 @@ async function vaultTransferView(action) {
   showSettingsPage(t(action === 'import' ? 'transferImport' : 'transferExport'), () => vaultSettingsView(`${action}-vault`), body);
   const before = popup.viewVersion;
   try {
-    const { vaultTransferForm } = await import('../vault-transfer-view.js');
+    const { vaultTransferForm } = await import('../transfer/view.js');
     if (popup.viewVersion !== before || !unlocked().length) return;
     body.replaceChildren(vaultTransferForm(action, {
       h, available: unlocked(),

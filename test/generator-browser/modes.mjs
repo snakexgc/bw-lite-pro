@@ -114,7 +114,7 @@ export async function checkGeneratorModes(popup) {
   assert.notEqual((await record(popup)).value, beforeVault.value, 'returning from Vault generates a fresh value');
   await checkHistory(popup, expected);
   const decryptedRows = await popup.evaluate(async () => {
-    const bw = await import('./bw.js');
+    const bw = await import('/platform/bitwarden.js');
     const { 'fixture:key': key } = await chrome.storage.session.get('fixture:key');
     const { 'fixture:generatorHistory': cipher } = await chrome.storage.local.get('fixture:generatorHistory');
     return JSON.parse(new TextDecoder().decode(await bw.decrypt(cipher, bw.unb64(key)))).map(({ value, copied }) => [value, copied]);

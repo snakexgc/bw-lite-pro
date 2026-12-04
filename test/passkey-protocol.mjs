@@ -1,4 +1,4 @@
-import * as bw from '../bw.js';
+import * as bw from '../platform/bitwarden.js';
 import { validPasskeyOptions } from '../background/passkey-options.js';
 import assert from 'node:assert/strict';
 import nodeCrypto from 'node:crypto';

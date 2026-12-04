@@ -1,4 +1,5 @@
 // Run independently with node test/test-vault-browser.mjs.
+import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { checkVaultCards } from './vault-browser/cards.mjs';
@@ -14,7 +15,7 @@ const context = await chromium.launchPersistentContext('', {
 });
 try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
-  const popupUrl = new URL('popup.html', worker.url()).href;
+  const popupUrl = await worker.evaluate(extensionPopupUrl);
   await checkVaultCards(context, popupUrl);
   await checkSiteAutofill(context, worker);
   await checkLargeVault(context, popupUrl);

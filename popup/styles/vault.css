@@ -1,0 +1,53 @@
+.pending-logins { margin: 0 0 10px; }
+.pending-logins h2 { margin: 0 0 4px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.pending-bubbles { max-height: min(170px, 30vh); padding-bottom: 2px; }
+.pending-login-bubble { display: block; width: 100%; background: transparent; text-align: start; white-space: normal; }
+
+.catalog-field .inline > :first-child { flex: 1; min-width: 0; }
+.catalog-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.login-fill:hover:not(:disabled) { border-color: var(--muted); }
+.totp { font-variant-numeric: tabular-nums; }
+
+.vault-section + .vault-section { margin-top: 16px; }
+.vault-sections { padding-inline: 6px 4px; }
+.vault-sections .section-heading, .vault-sections .section-empty { margin-inline: 6px; }
+.section-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 5px; font-size: 12px; font-weight: 600; }
+
+.section-count, .section-empty, .fill-destination dt { color: var(--muted); font-size: 11px; font-weight: 400; }
+.section-empty { margin: 0; }
+
+.login-card { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; content-visibility: auto; contain-intrinsic-block-size: auto 54px; }
+.login-card + .login-card { margin-top: 6px; }
+.login-card > .vault { float: inline-end; max-width: 35%; margin-inline-start: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.login-name { display: flow-root; margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.login-name + .login-site { margin-top: 2px; }
+.login-site { display: flex; align-items: center; gap: 2px; }
+.login-uri, .login-username { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.login-uri { color: var(--fg); font-size: 13px; line-height: 18px; }
+.open-website { flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--muted); }
+.open-website::before { content: ''; width: 12px; height: 12px; background: currentColor; mask: url('../../icons/external-link.svg') center / contain no-repeat; }
+@media (forced-colors: active) {
+  .open-website::before { forced-color-adjust: none; background: LinkText; }
+}
+.open-website:hover, .open-website:focus-visible { color: var(--fg); }
+.open-website:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
+.login-card .row { padding: 0; }
+.login-card .actions button { display: inline-grid; place-items: center; min-height: 24px; padding-block: 2px; line-height: 1; }
+.login-account { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 6px; }
+.login-identity { display: flex; align-items: center; gap: 4px; }
+.login-frame-host, .login-meta { grid-column: 1 / -1; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.login-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 11px; }
+.login-meta :is(.tag, .totp) { padding: 0; font-size: inherit; }
+@media (max-width: 260px) {
+  .login-account { grid-template-columns: minmax(0, 1fr); }
+  .login-account .actions { flex-wrap: wrap; }
+}
+.login-name + .row, .login-site + .row, .login-card .row + .row { margin-top: 3px; }
+.login-group > .login-account + .login-account { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+.login-username { color: var(--muted); }
+.vault-account .actions { flex: none; }
+
+.vault { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: normal; }
+.vault i { flex: none; width: 7px; height: 7px; }
+.vault span { overflow: hidden; text-overflow: ellipsis; }

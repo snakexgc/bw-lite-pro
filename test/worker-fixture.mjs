@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import * as bw from '../bw.js';
+import manifest from '../manifest.json' with { type: 'json' };
+import * as bw from '../platform/bitwarden.js';
 
 // Minimal Chrome storage/runtime harness for service-worker regressions; no browser or Docker is needed.
 const changesListeners = [], runtimeListeners = [], commandListeners = [], tabUpdates = [], tabRemovals = [], iconFrames = [], sentTabs = [], createdWindows = [];
@@ -46,11 +47,11 @@ globalThis.chrome = {
   windows: { create: async (o) => createdWindows.push(o), update: async () => {},
     WINDOW_ID_NONE: -1, getLastFocused: async () => ({ focused: false, state: 'normal' }),
     onFocusChanged: { addListener: fn => windowFocusEvents.push(fn) } },
-  runtime: { id: 'fixture', getURL: path => 'chrome-extension://fixture/' + path, onMessage: { addListener: (fn) => runtimeListeners.push(fn) } },
+  runtime: { id: 'fixture', getManifest: () => manifest, getURL: path => 'chrome-extension://fixture/' + path, onMessage: { addListener: (fn) => runtimeListeners.push(fn) } },
   scripting: { executeScript: async () => [] },
 };
 
-await import(`../background.js?offline=${Date.now()}`);
+await import(`../background/index.js?offline=${Date.now()}`);
 
 const sendRuntime = (message, sender = { tab: { id: 1 }, url: 'https://one.example/' }) => new Promise((resolve) => {
   for (const listener of runtimeListeners) {
@@ -62,7 +63,7 @@ const sendRuntime = (message, sender = { tab: { id: 1 }, url: 'https://one.examp
 });
 
 {
-  const popup = { id: chrome.runtime.id, url: chrome.runtime.getURL('popup.html') };
+  const popup = { id: chrome.runtime.id, url: chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup) };
   const account = { id: 'history', protectedKey: 'fixture-wrapped-key' };
   const key = crypto.getRandomValues(new Uint8Array(64));
   const slot = 'history:generatorHistory';
