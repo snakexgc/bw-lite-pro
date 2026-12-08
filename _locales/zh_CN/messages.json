@@ -1,4 +1,6 @@
 {
+  "openInWindow": { "message": "弹出" },
+  "openInWindowFailed": { "message": "无法打开独立窗口。" },
   "sendDisabledCopyInfo": { "message": "此 Send 已停用。可以创建副本，按当前组织设置分享文本。" },
   "sendDisabledExpiryInfo": { "message": "此 Send 已停用，将在预定删除日期移除。" },
   "vaultSshImport": {"message": "导入私钥"},

@@ -11,13 +11,13 @@ import { vaultSyncButton } from './vault-list.js';
 import { merge, syncAccount } from './vault-sync.js';
 import { transferSnapshot } from '../transfer/snapshot.js';
 
-function showSettingsPage(title, back, ...nodes) {
-  const heading = h('h1', { className: 'settings-title', tabIndex: -1 }, title);
+function showSettingsPage(page, back, ...nodes) {
+  const heading = h('h1', { className: 'settings-title', tabIndex: -1 }, t(page));
   const header = h('header', { className: 'settings-heading' }, heading,
     back && h('button', { type: 'button', className: 'link', onclick: back }, t('genBack')));
   const panel = h('div', { className: 'main-scroll settings-panel' }, header, ...nodes);
   if (!mode && unlocked().length) {
-    showMainTab(back ? 'settings-page' : 'settings', [], panel);
+    showMainTab(back ? 'settings-page' : 'settings', [], () => ({ screen: 'settings', page }), panel);
   } else {
     showView(panel);
   }
@@ -106,23 +106,27 @@ function settingsView(focusId) {
     settingsLink('autofill-settings', t('settingsAutofill'), autofillSettingsView),
     settingsLink('vault-settings', t('settingsVaultOptions'), vaultSettingsView),
     settingsLink('appearance-settings', t('settingsAppearance'), appearanceSettingsView));
-  showSettingsPage(t('navSettings'), unlocked().length ? null : unlockView, links);
+  showSettingsPage('navSettings', unlocked().length ? null : unlockView, links);
   if (typeof focusId === 'string') document.getElementById(focusId)?.focus();
 }
 
 function securitySettingsView() {
   const err = h('p', { className: 'err', role: 'alert' });
-  showSettingsPage(t('settingsSecurity'), () => settingsView('account-security'),
+  showSettingsPage('settingsSecurity', () => settingsView('account-security'),
     ...settingToggle('neverLock', t('neverLock'), err, setNeverLock, t('neverLockHint')), err,
-    settingsMenu(t('settingsSecurity'), settingsLink('logout-settings', t('logOut'), () => logoutView(popup.accounts, () => {
-      securitySettingsView();
-      document.getElementById('logout-settings')?.focus();
-    }))));
+    settingsMenu(t('settingsSecurity'), settingsLink('logout-settings', t('logOut'), logoutSettingsView)));
+}
+
+function logoutSettingsView() {
+  return logoutView(popup.accounts, () => {
+    securitySettingsView();
+    document.getElementById('logout-settings')?.focus();
+  });
 }
 
 function autofillSettingsView() {
   const err = h('p', { className: 'err', role: 'alert' });
-  showSettingsPage(t('settingsAutofill'), () => settingsView('autofill-settings'),
+  showSettingsPage('settingsAutofill', () => settingsView('autofill-settings'),
     defaultPasswordManagerSetting(),
     ...settingToggle('autoFill', t('autoFillHttps'), err, autoFill => local.set({ autoFill })), autoFillMatchSetting(err),
     ...settingToggle('enablePasskeys', t('enableWebsitePasskeys'), err, enablePasskeys => local.set({ enablePasskeys })), err);
@@ -132,7 +136,7 @@ function appearanceSettingsView() {
   const theme = h('select', { id: 'setting-theme', onchange: () => setTheme(theme.value) },
     h('option', { value: 'dark' }, t('themeDark')), h('option', { value: 'light' }, t('themeLight')));
   theme.value = currentTheme();
-  showSettingsPage(t('settingsAppearance'), () => settingsView('appearance-settings'),
+  showSettingsPage('settingsAppearance', () => settingsView('appearance-settings'),
     h('div', { className: 'settings-theme' }, h('label', { htmlFor: theme.id }, t('settingsTheme')), theme));
 }
 
@@ -144,7 +148,7 @@ function vaultSettingsView(focusId) {
     settingsLink('import-vault', t('transferImport'), () => vaultTransferView('import'), { disabled: !available }),
     settingsLink('export-vault', t('transferExport'), () => vaultTransferView('export'), { disabled: !available }));
   const sync = available && vaultSyncButton(err);
-  showSettingsPage(t('settingsVaultOptions'), () => settingsView('vault-settings'), menu, sync,
+  showSettingsPage('settingsVaultOptions', () => settingsView('vault-settings'), menu, sync,
     !available && h('p', { className: 'settings-description' }, t('transferUnlockFirst')), err);
   if (typeof focusId === 'string') document.getElementById(focusId)?.focus();
 }
@@ -152,7 +156,7 @@ function vaultSettingsView(focusId) {
 async function vaultTransferView(action) {
   if (!unlocked().length) return;
   const body = h('div', {}, h('p', { className: 'settings-description', role: 'status' }, t('transferLoading')));
-  showSettingsPage(t(action === 'import' ? 'transferImport' : 'transferExport'), () => vaultSettingsView(`${action}-vault`), body);
+  showSettingsPage(action === 'import' ? 'transferImport' : 'transferExport', () => vaultSettingsView(`${action}-vault`), body);
   const before = popup.viewVersion;
   try {
     const { vaultTransferForm } = await import('../transfer/view.js');
@@ -182,3 +186,17 @@ async function vaultTransferView(action) {
 }
 
 export { settingEnabled, settingsView, showSettingsPage, updateAutoFillMatchSetting, vaultSettingsView };
+
+export function restoreSettings(page) {
+  switch (page) {
+    case 'settingsSecurity': return securitySettingsView();
+    case 'settingsAutofill': return autofillSettingsView();
+    case 'settingsAppearance': return appearanceSettingsView();
+    case 'settingsVaultOptions': return vaultSettingsView();
+    case 'logOut': return logoutSettingsView();
+    case 'manageVaults': return accountsView();
+    case 'transferImport': return vaultTransferView('import');
+    case 'transferExport': return vaultTransferView('export');
+    default: return settingsView();
+  }
+}

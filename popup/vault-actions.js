@@ -9,6 +9,7 @@ import { canDeleteLogin } from '../vault/login-details.js';
 import * as bw from '../platform/bitwarden.js';
 import { vaultView } from './vault-list.js';
 import { status } from './dom.js';
+import { currentViewId } from './view-session.js';
 
 async function itemIsCurrent(item, key) {
   return await vaultItemIsCurrent(local, item) && await keyIsCurrent(item.a, key);
@@ -60,7 +61,7 @@ async function saveEditedLogin(a, item, value, key) {
   const pending = { changed: false };
   if (item) item.pendingManualSave = pending;
   try {
-    const reply = await chrome.runtime.sendMessage({ bwliteSaveLogin: { accountId: a.id, server, protectedKey,
+    const reply = await chrome.runtime.sendMessage({ bwliteSaveLogin: { accountId: a.id, server, protectedKey, viewId: currentViewId(),
       item: guard, value: value.partial ? { partial: true, review } : { name, username, password, notes, totp, uris, review } } }).catch(() => null);
     let current = false;
     if (reply?.ok || reply?.savedLogin || pending.changed) {

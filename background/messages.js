@@ -11,6 +11,7 @@ import { inTab, submitted } from './login-capture.js';
 import { validPasskeyOptions } from './passkey-options.js';
 import { generatorHistory } from './generator-history.js';
 import { autoLogin, fillFromMenu, fillLocation, menu } from './autofill.js';
+import { saveWithPopupView, storePopupView } from './popup-view.js';
 
 const documentPasskeyPolicy = chrome.runtime.getManifest?.().permissions.includes('webRequest')
   ? topLevelPasskeyPolicy(chrome) : () => null;
@@ -40,7 +41,8 @@ export function handleMessage(m, sender, reply) {
     : typeof m?.bwliteBrowserAutofill === 'boolean' && toolbarSender(sender)
       ? setBrowserAutofillOverride(m.bwliteBrowserAutofill).then(issue => ({ issue }))
     : m?.bwliteReviewOpened === true ? acknowledgeSaveReminder(sender)
-    : m?.bwliteSaveLogin && toolbarSender(sender) ? saveManualLogin(local, session, m.bwliteSaveLogin)
+    : m?.bwliteSaveLogin && toolbarSender(sender) ? saveWithPopupView(m.bwliteSaveLogin, () => saveManualLogin(local, session, m.bwliteSaveLogin))
+    : m && Object.hasOwn(m, 'bwlitePopupView') && toolbarSender(sender) ? storePopupView(m.bwlitePopupView).then(() => ({ ok: true }))
     : m?.bwliteCommitPending && toolbarSender(sender) ? commitPendingSave(local, session, m.bwliteCommitPending)
     : m?.bwlitePendingDraft && toolbarSender(sender) ? updatePendingDraft(session, m.bwlitePendingDraft.id, m.bwlitePendingDraft.draft).then(ok => ({ ok }))
     : m?.bwliteAuto && webSender ? inTab(sender.tab.id, () => autoLogin(sender, m.bwliteAuto))

@@ -2,6 +2,7 @@
 if (chrome.extension?.getViews?.({ type: 'popup' })?.includes(window)) {
   document.documentElement.classList.add('toolbar-popup');
 }
+if (location.search === '?popout=1') document.documentElement.classList.add('detached-window');
 try {
   if (localStorage.theme === 'light') document.documentElement.dataset.theme = 'light';
 } catch {}

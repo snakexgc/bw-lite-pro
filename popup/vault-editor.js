@@ -2,9 +2,11 @@ import { brand, field, h, run, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
 import { deleteItem, itemIsCurrent, loadItem, saveEditedLogin, saveItem } from './vault-actions.js';
 import { local, mode, popup } from './state.js';
-import { showView } from './navigation.js';
+import { showEditorView, showRememberedView } from './navigation.js';
+import { editorAccount } from './view-session.js';
 import { acct, keyIsCurrent, unlocked } from './accounts.js';
 import * as bw from '../platform/bitwarden.js';
+import { sha256 } from '../platform/crypto.js';
 import { vaultTag } from './vault-rows.js';
 import { vaultView } from './vault-list.js';
 import { CANCEL, answer } from './passkeys.js';
@@ -17,9 +19,13 @@ import { loginHistoryView } from './login-history.js';
 import { itemShareButton, prepareItemShares } from './item-share.js';
 import { editorActions, editorBody, editorSection } from './editor-layout.js';
 
-const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'review')));
+async function openEdit(i, confirmed, resume) {
+  if (!i.reprompt || confirmed) return editView(await loadItem(i, 'review'), i.a, resume);
+  const route = resume || { screen: 'editor', type: 1, itemId: i.id, account: editorAccount(acct(i.a)), rev: i.rev, uriStamp: i.uriStamp };
+  return repromptView(i, () => openEdit(i, true, resume), undefined, route);
+}
 
-function passwordPrompt(label, verify, cancel) {
+function passwordPrompt(label, verify, cancel, route) {
   const pw = h('input', { type: 'password', required: true });
   const btn = h('button', { className: 'primary' }, t('continueButton'));
   const err = h('p', { className: 'err' });
@@ -37,12 +43,12 @@ function passwordPrompt(label, verify, cancel) {
   }, field(label, pw), h('div', { className: 'inline' }, btn, h('button', {
     type: 'button', onclick: cancel,
   }, t('cancel'))), err);
-  showView(title(brand()), form);
+  showRememberedView(route, title(brand()), form);
   pw.focus();
 }
 
 // Vault operations and passkey ceremonies verify the selected account locally.
-function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisLogin'))) {
+function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisLogin')), route) {
   const a = acct(i.a);
   passwordPrompt(label, async (password, current) => {
     const k = a && popup.keys[a.id] && await bw.unlock(password, a.email, a.kdf, a.protectedKey);
@@ -50,12 +56,12 @@ function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisL
       if (!k || !await keyIsCurrent(a.id, popup.keys[a.id]) || bw.b64(k) !== bw.b64(popup.keys[a.id])) throw new Error(t('wrongMasterPassword'));
     } finally { if (k) bw.clearKey(k); }
     if (!current()) return;
-    if (mode !== 'pk') vaultView();
+    if (mode !== 'pk' && !route) vaultView();
     await next();
-  }, mode === 'pk' ? () => answer(CANCEL) : vaultView);
+  }, mode === 'pk' ? () => answer(CANCEL) : vaultView, route);
 }
 
-async function editView(item, accountId) {
+async function editView(item, accountId, resume) {
   const target = !item && unlocked().length > 1 && h('select', { id: 'save-account' }, unlocked().map(a => h('option', { value: a.id }, a.label)));
   if (target && accountId) target.value = accountId;
   const owner = () => acct(item?.a || (target ? target.value : unlocked()[0]?.id));
@@ -67,6 +73,8 @@ async function editView(item, accountId) {
   const [options, stored, shares] = await Promise.all([readLoginOptions(local, account.id, initialKey),
     item ? {} : local.get(metadataSlot), item && prepareItemShares([item])]);
   const metadata = stored[metadataSlot];
+  const stamp = item && bw.b64(await sha256(JSON.stringify(item.raw)));
+  if (resume?.stamp !== undefined && resume.stamp !== stamp) throw new Error(t('loginChanged'));
   if (item && !await itemIsCurrent(item, initialKey)) throw new Error(t('loginChanged'));
   if (!await keyIsCurrent(account.id, initialKey) || before !== popup.viewVersion) return;
   if (!item && metadata && !allowedItemType(metadata, 1)) {
@@ -74,16 +82,19 @@ async function editView(item, accountId) {
     if (alternate < 0) throw new Error(t('vaultTypeUnavailable'));
     return (await import('./typed-editor.js')).editTypedItem(null, null, alternate, account.id);
   }
-  const name = h('input', { id: 'save-name', value: item ? item.name : popup.host || '', required: true });
-  const user = h('input', { id: 'save-username', value: item?.username || '', spellcheck: false });
+  const initial = { name: item ? item.name : resume?.host ?? (popup.host || ''), username: item?.username || '', password: item?.password || '' };
+  const draft = resume?.draft || {};
+  const name = h('input', { id: 'save-name', value: draft.name ?? initial.name, required: true });
+  const user = h('input', { id: 'save-username', value: draft.username ?? initial.username, spellcheck: false });
   const hidden = item?.viewPassword === false;
-  const pass = h('input', { id: 'save-password', type: 'password', disabled: hidden, value: item?.password || '', placeholder: hidden ? t('orgHidden') : null });
+  const pass = h('input', { id: 'save-password', type: 'password', disabled: hidden, value: draft.password ?? initial.password, placeholder: hidden ? t('orgHidden') : null });
   const readOnly = item?.raw.edit === false;
-  const site = popup.host ? new URL(popup.tab.url).origin : '';
-  const extra = loginReviewFields({ h, field, t, item, values: {}, capturedUrl: site, options,
-    manual: true });
+  const site = resume?.site ?? (popup.host ? new URL(popup.tab.url).origin : '');
+  const remember = () => form.dispatchEvent(new Event('draftchange'));
+  const extra = loginReviewFields({ h, field, t, item, values: draft.review || {}, capturedUrl: site, options,
+    manual: true, remember });
   const { credentials, favorite, personalFiling, placement, sections } = extra.editor;
-  let generatedFor, unconfirmed = false;
+  let generatedFor = draft.generatedFor, unconfirmed = false;
   let selection = 0;
   if (target) target.addEventListener('change', async () => {
     const order = ++selection, a = owner(), key = a && popup.keys[a.id];
@@ -96,6 +107,7 @@ async function editView(item, accountId) {
       show.textContent = t('show');
       generatedFor = undefined;
     }
+    remember();
     try {
       if (!key) throw new Error(t('vaultClosedDuringSave'));
       const slot = a.id + ':transfer';
@@ -107,6 +119,7 @@ async function editView(item, accountId) {
       form.querySelector('#save-type')?.closest('label')?.replaceWith(next);
       extra.setOptions(options);
       btn.disabled = unconfirmed;
+      remember();
     } catch (error) { if (order === selection) err.textContent = errorText(error); }
   });
   const btn = h('button', { type: 'submit', className: 'primary' }, t('save'));
@@ -181,6 +194,7 @@ async function editView(item, accountId) {
         pass.value = value;
         pass.type = 'text';
         show.textContent = t('hidePassword');
+        remember();
       }) }, t('generate')))),
     ...credentials);
   controls.append(itemDetails, loginDetails, ...sections.filter(Boolean));
@@ -194,9 +208,15 @@ async function editView(item, accountId) {
   const accountTag = item && popup.accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a));
   form.append(editorBody(title(item ? t('editLogin') : t('addLogin')), [personalFiling, controls, ...history], accountTag),
     editorActions(err, btn, cancel, item && itemShareButton(item, shares?.get(item), true), item && canDeleteLogin(item.raw) && del));
-  showView(form);
+  showEditorView(form, () => {
+    const values = { name: name.value, username: user.value, password: pass.value };
+    const draft = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== initial[key]));
+    return { screen: 'editor', type: 1, account: editorAccount(owner()), itemId: item?.id, rev: item?.rev, uriStamp: item?.uriStamp, stamp,
+      host: item ? undefined : initial.name, site, scroll: form.querySelector('.main-scroll').scrollTop,
+      draft: { ...draft, generatedFor, review: { ...extra.read(), ...extra.readPlacement() } } };
+  }, resume);
   popup.editingItem = item;
-  name.focus();
+  name.focus({ preventScroll: true });
 }
 
 export { editView, openEdit, passwordPrompt, repromptView };

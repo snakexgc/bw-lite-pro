@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { seedVault } from '../generator-browser/fixtures.mjs';
+
+export async function checkPopupResume(context, worker, url) {
+  const control = await context.newPage();
+  await control.goto(url);
+  await seedVault(control);
+  await control.evaluate(async () => {
+    const { accounts } = await chrome.storage.local.get('accounts');
+    accounts[0].tokens = { access: 'fixture.' + btoa('{"sub":"fixture"}') + '.fixture' };
+    await chrome.storage.local.set({ accounts, 'fixture:transfer': { policies: [] } });
+  });
+  const waitFor = selector => control.waitForFunction(s => chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector(s), selector);
+  const click = selector => control.evaluate(s => chrome.extension.getViews({ type: 'popup' })[0].document.querySelector(s).click(), selector);
+  const open = async selector => {
+    await worker.evaluate(() => chrome.action.openPopup());
+    await waitFor(selector);
+  };
+  const close = async () => {
+    await control.evaluate(() => chrome.extension.getViews({ type: 'popup' })[0].close());
+    await control.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length);
+  };
+  const fill = fields => control.evaluate(values => {
+    const view = chrome.extension.getViews({ type: 'popup' })[0];
+    for (const [selector, value] of Object.entries(values)) {
+      const input = view.document.querySelector(selector);
+      input.value = value;
+      input.dispatchEvent(new view.Event('input', { bubbles: true }));
+    }
+  }, fields);
+  const values = selectors => control.evaluate(selectors => {
+    const doc = chrome.extension.getViews({ type: 'popup' })[0].document;
+    return selectors.map(s => doc.querySelector(s)?.value);
+  }, selectors);
+  try {
+    await open('#search');
+    await click('.nav-settings');
+    await click('#appearance-settings');
+    await close();
+    await open('#setting-theme');
+    await click('.nav-vault');
+    await click('.bar nav button');
+    await waitFor('#save-name');
+    await click('.review-list:has(#save-url) > button');
+    await waitFor('#save-url-2');
+    const fields = { '#save-name': 'Unfinished login', '#save-password': 'draft fixture password', '#save-url-2': 'https://draft.example.test/', '#save-notes': 'unsaved note' };
+    await fill(fields);
+    await close();
+    await open('#save-name');
+    assert.deepEqual(await values(Object.keys(fields)), Object.values(fields), 'the toolbar popup resumes an unfinished login');
+    assert.deepEqual(await values(['#save-type']), ['1']);
+    const [detached] = await Promise.all([context.waitForEvent('page'), click('.open-in-window')]);
+    await detached.waitForURL(url + '?popout=1');
+    await detached.locator('#save-name').waitFor();
+    assert.equal(await detached.locator('#save-password').inputValue(), fields['#save-password']);
+    assert.equal(await detached.locator('#save-password').getAttribute('type'), 'password');
+    assert.equal(await detached.locator('.open-in-window').count(), 0);
+    assert.equal(await detached.evaluate(async () => (await chrome.windows.getCurrent()).type), 'popup');
+    await control.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length);
+    await detached.locator('#save-notes').fill('updated in independent window');
+    await detached.close();
+    await open('#save-name');
+    assert.deepEqual(await values(['#save-notes']), ['updated in independent window']);
+    await click('.editor-actions button[type=button]');
+    await close();
+    await open('#search');
+
+    await worker.evaluate(() => {
+      const fetch = globalThis.fetch;
+      globalThis.fetch = (url, options) => String(url) === 'https://vault.example.test/api/ciphers' && options.method === 'POST'
+        ? Promise.resolve(Response.json({ ...JSON.parse(options.body), id: 'resumed-save', revisionDate: new Date().toISOString() }))
+        : fetch(url, options);
+    });
+    await click('.bar nav button');
+    await waitFor('#save-name');
+    await fill({ '#save-name': 'Saved from resumed draft', '#save-password': 'fixture value' });
+    await close();
+    await open('#save-name');
+    await click('.editor-actions button[type=submit]');
+    await close();
+    await control.waitForFunction(async () => (await chrome.storage.local.get('fixture:c:resumed-save'))['fixture:c:resumed-save']);
+    await open('#search');
+    assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get('popupView')).popupView?.draft), undefined);
+
+    await click('.bar nav button');
+    await waitFor('#save-type');
+    await control.evaluate(() => {
+      const view = chrome.extension.getViews({ type: 'popup' })[0];
+      const type = view.document.querySelector('#save-type');
+      type.value = '2';
+      type.dispatchEvent(new view.Event('change', { bubbles: true }));
+    });
+    await control.waitForFunction(() => chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector('#save-type')?.value === '2');
+    await fill({ '#save-name': 'Unfinished note', '#save-notes': 'typed draft' });
+    await close();
+    await open('#save-notes');
+    assert.deepEqual(await values(['#save-type', '#save-name', '#save-notes']), ['2', 'Unfinished note', 'typed draft']);
+    await close();
+    await control.locator('.bar nav > button:last-child').click();
+    await open('#unlock-form');
+    assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get('popupView')).popupView?.draft), undefined);
+  } finally {
+    await control.evaluate(() => chrome.extension.getViews({ type: 'popup' })[0]?.close());
+    await control.close();
+  }
+}

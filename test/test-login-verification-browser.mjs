@@ -15,6 +15,27 @@ const challenge = 'Y2hhbGxlbmdl';
 const webauthn = { challenge, rpId: 'verification.example.test', allowCredentials: [{ type: 'public-key', id: 'aWQ' }] };
 const credential = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const duo = { AuthUrl: 'https://api-synthetic.duosecurity.com/oauth/v1/authorize?state=testing' };
+
+function waitForConnector(context, url, scenario) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(), 15000);
+    function finish(page) {
+      clearTimeout(timer);
+      context.off('page', check);
+      context.off('framenavigated', check);
+      if (page) resolve(page);
+      else reject(new Error(`Verification connector did not open for ${scenario}: ${url}`));
+    }
+    function check() {
+      const page = context.pages().find(page => page.url().startsWith(url + '?'));
+      if (page) finish(page);
+    }
+    context.on('page', check);
+    context.on('framenavigated', check);
+    check();
+  });
+}
+
 const context = await chromium.launchPersistentContext('', { channel: 'chromium', headless: true, locale: 'en-US',
   env: { ...process.env, LANGUAGE: 'en_US' },
   args: ['--lang=en-US', '--disable-extensions-except=' + extension, '--load-extension=' + extension] });
@@ -69,12 +90,11 @@ try {
       // Exercise the toolbar-to-tab path in a real extension renderer, including its private port.
       if (handedOff) await page.evaluate(() => { chrome.extension.getViews = () => [window]; });
       if (provider !== '7') await page.locator('#remember-two-factor').check();
-      // The verification tab starts blank. Wait for its connector document to commit.
-      const navigated = context.waitForEvent('framenavigated', frame =>
-        !frame.parentFrame() && frame.url().includes('-connector.html'));
       await page.getByRole('button', { name: provider === '7' ? 'Use security key' : provider === '2' ? 'Verify with Duo' : 'Verify with organization Duo' }).click();
-      const frame = await navigated;
-      const connectorUrl = frame.url(), connector = frame.page();
+      // Chromium can report the new page after its connector navigation has committed.
+      const path = provider === '7' ? '/webauthn-fallback-connector.html' : '/duo-redirect-connector.html';
+      const connector = await waitForConnector(context, server + path, scenario);
+      const connectorUrl = connector.url();
       await connector.waitForURL(connectorUrl, { waitUntil: 'domcontentloaded' });
       if (provider === '7') {
         const site = new URL(connectorUrl);

@@ -1,4 +1,5 @@
 import { errorText, t } from '../i18n/messages.js';
+import { openInWindowButton } from './view-session.js';
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -14,7 +15,7 @@ const field = (label, el) => h('label', {}, label, el);
 
 const brand = () => h('span', { className: 'brand' }, 'bw lite+');
 
-const title = (text) => h('h1', {}, text, themeButton());
+const title = (text) => h('h1', {}, text, h('span', { className: 'inline' }, themeButton(), openInWindowButton(h)));
 
 // Night (default) / day toggle; the choice is a per-browser convenience, so localStorage is enough.
 const currentTheme = () => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';

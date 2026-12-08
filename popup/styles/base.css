@@ -8,6 +8,7 @@ main { padding: 12px; }
    during measurement. The tab shell follows the viewport actually provided. */
 html.toolbar-popup, html:has(main[data-main-tab], main > .vault-editor) { overflow: hidden; scrollbar-width: none; }
 .toolbar-popup body, body:has(> main[data-main-tab]) { width: 480px; height: var(--popup-height); overflow: hidden; }
+html.detached-window body { width: 100%; height: auto; max-height: none; }
 .toolbar-popup main:not([data-main-tab], :has(> .vault-editor)) { position: fixed; inset: 0; overflow: auto; scrollbar-width: thin; }
 main[data-main-tab], main:has(> .vault-editor) { position: fixed; inset: 0 auto 0 0; width: inherit; max-width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
 main[data-main-tab] > :not(.main-scroll) { flex: none; }
@@ -71,12 +72,15 @@ input[type="checkbox"]:checked { background: var(--fg); border-color: var(--fg);
 .muted { margin: 0 0 10px; }
 .list + .inline { margin-top: 10px; }
 .inline + .inline { margin-top: 6px; }
-.bar { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .brand { text-transform: none; }
 .bar .brand { font-weight: 700; font-size: 11px; letter-spacing: .12em; }
-.bar nav { display: flex; gap: 2px; }
+.bar nav { display: flex; align-items: center; gap: 2px; }
 button.quiet { border: 0; padding: 2px 5px; background: none; color: var(--muted); font-size: 11px; }
 button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }
+.popout-action { position: relative; display: inline-flex; align-items: center; }
+button.open-in-window { min-height: 28px; }
+.popout-error { position: absolute; z-index: 1; inset: 100% 0 auto auto; width: max-content; max-width: 220px; padding: 4px 8px; background: var(--bg); border: 1px solid var(--line); }
 
 .fill-destination { margin: 0 0 12px; }
 .fill-destination dt { margin-top: 8px; }

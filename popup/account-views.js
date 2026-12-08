@@ -110,7 +110,7 @@ function accountsView() {
       mode && h('button', { onclick: () => (unlocked().length ? vaultView() : unlockView()) }, t('done'))), err,
   ];
   if (mode) showView(title(t('vaults')), ...content);
-  else showSettingsPage(t('manageVaults'), () => vaultSettingsView('manage-vaults'), ...content);
+  else showSettingsPage('manageVaults', () => vaultSettingsView('manage-vaults'), ...content);
 }
 
 function logoutView(candidates, back) {
@@ -136,7 +136,7 @@ function logoutView(candidates, back) {
     : h('p', { className: 'logout-account' }, identity(candidates[0])),
   h('p', { className: 'settings-description' }, t('logOutHint')),
   h('div', { className: 'inline' }, submit), err);
-  showSettingsPage(t('logOut'), back, form);
+  showSettingsPage('logOut', back, form);
 }
 
 function showAccountState() {

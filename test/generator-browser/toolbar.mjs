@@ -142,6 +142,8 @@ export async function checkToolbarLayout(driver) {
   await ready(popup, '.settings-heading button');
   assert.deepEqual(await measure(popup), short, 'vault management keeps the settings tab visible');
   await checkSwitches(popup);
+  await select(popup, '.nav-vault');
+  await ready(popup, '#search');
   await popup.evaluate(w => w.close());
   await driver.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length);
 

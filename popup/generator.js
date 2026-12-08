@@ -4,6 +4,7 @@ import { syncAccount } from './vault-sync.js';
 import { unlocked } from './accounts.js';
 import { h } from './dom.js';
 import { showMainTab } from './navigation.js';
+import { cacheView } from './view-session.js';
 
 // Hand each request to the background before returning to the UI so an
 // accepted history write can finish even if the toolbar popup closes.
@@ -36,7 +37,7 @@ async function generatorPolicies(account) {
   return policies;
 }
 
-async function generatorView() {
+async function generatorView({ historyOpen = false } = {}) {
   const account = unlocked()[0];
   if (mode || !account) return;
   const key = popup.keys[account.id];
@@ -45,11 +46,17 @@ async function generatorView() {
   }
   const state = popup.generatorState;
   const panel = h('div', { className: 'main-scroll' });
-  showMainTab('generator', [], panel);
+  const read = () => ({ screen: 'generator', historyOpen });
+  const viewId = showMainTab('generator', [], read, panel);
   try {
     const [{ createGeneratorView }, policies] = await Promise.all([import('../generator/view.js'), generatorPolicies(account)]);
     if (!panel.isConnected || popup.generatorState !== state) return;
     panel.append(createGeneratorView({ h, state, policies, website: popup.host || '', ...generatorHistory(account, key),
+      historyOpen, onHistoryChange(open) {
+        if (open === historyOpen) return;
+        historyOpen = open;
+        if (panel.isConnected && viewId) cacheView(read, viewId);
+      },
       savePreferences: async preferences => {
         popup.settings.generatorPreferences = structuredClone(preferences);
         await local.set({ generatorPreferences: popup.settings.generatorPreferences });

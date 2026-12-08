@@ -33,7 +33,7 @@ async function sendView(accountId = popup.sendAccountId, initialType) {
   const key = popup.keys[id], keySlot = `${id}:key`, sendsSlot = `${id}:sends`;
   const cachedSends = async () => (await local.get(sendsSlot))[sendsSlot];
   const panel = h('div', { className: 'main-scroll' });
-  showMainTab('send', [], panel);
+  showMainTab('send', [], () => ({ screen: 'send', accountId: id, sendType: initialType }), panel);
 
   const current = () => panel.isConnected && popup.keys[id] === key && acct(id)?.server === server && acct(id)?.protectedKey === protectedKey;
   const authorize = async () => {

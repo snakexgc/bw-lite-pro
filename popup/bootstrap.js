@@ -1,11 +1,11 @@
-import { t } from '../i18n/messages.js';
+import { errorText, t } from '../i18n/messages.js';
 import { popupUrl } from '../platform/extension.js';
 import * as bw from '../platform/bitwarden.js';
 import { findFillSites } from '../autofill/inject.js';
 import { readAccountsWithoutLegacyTrust, withStateLock } from '../auth/account-state.js';
 import { receiveLoginDraft } from '../auth/login-verification.js';
 import { clearLegacyLists } from '../vault/cache.js';
-import { local, mode, modeKey, popup, session, visibleTotps } from './state.js';
+import { detached, local, mode, modeKey, popup, session, toolbar, visibleTotps } from './state.js';
 import { adoptAccounts, keyBytes, migrate, normalizedAccounts, unlocked } from './accounts.js';
 import { CANCEL, TIMEOUT, answer } from './passkeys.js';
 import { loginView } from './login.js';
@@ -14,19 +14,22 @@ import { loadEquiv, loadVaults, refreshStale } from './vault-sync.js';
 import { openUnlockedView } from './navigation.js';
 import { status } from './dom.js';
 import { handleStorageChange } from './storage-events.js';
+import { cachedView } from './view-session.js';
+import { restoreView } from './restore-view.js';
+import { vaultView } from './vault-list.js';
 
 document.documentElement.lang = t('interfaceLanguage');
 
 async function start() {
   if (window !== top || (mode && mode !== 'pk')) return window.close();
-  if (!mode && !location.search && chrome.extension?.getViews?.({ type: 'popup' })?.includes(window)) {
+  if (toolbar) {
     void chrome.runtime.sendMessage({ bwliteReviewOpened: true }).catch(() => {});
   }
   let s;
   [popup.settings, s, [popup.tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'autoFillMatch', 'enablePasskeys', 'generatorPreferences',
       'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
-    mode === 'pk' ? session.get(`pk:${modeKey}`) : {}, chrome.tabs.query({ active: true, currentWindow: true })]);
+    mode === 'pk' ? session.get(`pk:${modeKey}`) : {}, detached ? [] : chrome.tabs.query({ active: true, currentWindow: true })]);
   await clearLegacyLists(session, normalizedAccounts(popup.settings.accounts).map(a => a.id), local);
   if (mode === 'pk') {
     if (!(popup.passkeyRequest = s[`pk:${modeKey}`])) return window.close();
@@ -76,7 +79,10 @@ async function start() {
   if (!unlocked().length) return unlockView();
   const problems = await loadVaults();
   await loadEquiv();
-  await openUnlockedView();
+  if (toolbar || detached) {
+    try { await restoreView(await cachedView()); }
+    catch (error) { await vaultView(); status(errorText(error)); }
+  } else await openUnlockedView();
   if (problems) status(problems);
   if (!mode) refreshStale();
 }

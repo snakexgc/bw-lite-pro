@@ -6,6 +6,7 @@ import { checkVaultCards } from './vault-browser/cards.mjs';
 import { checkSiteAutofill } from './vault-browser/autofill.mjs';
 import { checkLargeVault } from './vault-browser/large-vault.mjs';
 import { checkBlobEditor } from './vault-browser/blob-editor.mjs';
+import { checkPopupResume } from './vault-browser/popup-resume.mjs';
 
 const extension = fileURLToPath(new URL('../', import.meta.url));
 const context = await chromium.launchPersistentContext('', {
@@ -20,6 +21,7 @@ try {
   await checkSiteAutofill(context, worker);
   await checkLargeVault(context, popupUrl);
   await checkBlobEditor(context, popupUrl);
+  await checkPopupResume(context, worker, popupUrl);
 } finally {
   await context.close();
 }

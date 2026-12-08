@@ -7,7 +7,7 @@ import { removePendingSave } from '../vault/pending-saves.js';
 import { withStateLock } from '../auth/account-state.js';
 import { errorText, t } from '../i18n/messages.js';
 import { openPendingSave } from './pending-saves.js';
-import { showView } from './navigation.js';
+import { showRememberedView } from './navigation.js';
 import { normalizeLoginReviewDraft } from '../vault/login-review-draft.js';
 import { loginReviewFields } from './login-review-fields.js';
 import { loadItem } from './vault-actions.js';
@@ -20,6 +20,7 @@ async function saveView(proof) {
   const offer = popup.saveOffer;
   if (!offer || mode) return;
   const { key, kind, origin } = offer;
+  const route = { screen: 'pending-login', offerId: key };
   const slot = `save:${key}`, lock = `bwlite:save:${key}`;
   const available = unlocked().filter(a => offer.accountIds.includes(a.id));
   if (!available.length) return vaultView();
@@ -52,13 +53,13 @@ async function saveView(proof) {
     const a = acct(accountId);
     const retry = raw && a && h('button', { type: 'button', className: 'primary', onclick: () =>
       run(retry, err, () => sendCommit({ id: key, draft: offer.draft, server: a.server, protectedKey: a.protectedKey })) }, t('finishPendingSave'));
-    return showView(heading, h('p', {}, offer.draft?.name || offer.name),
+    return showRememberedView(route, heading, h('p', {}, offer.draft?.name || offer.name),
       h('p', { role: 'status' }, t(raw ? 'pendingCacheRetry' : 'pendingSaveUnconfirmed')),
       h('div', { className: 'inline' }, retry, discard, back), err);
   }
   if (kind === 'update' && (!entry || offer.readOnly || entry.viewPassword === false || !offer.uriStamp ||
     entry.rev !== offer.rev || entry.uriStamp !== offer.uriStamp)) {
-    return showView(heading, h('p', {}, t(offer.readOnly ? 'readOnlyLogin' : 'loginChanged')),
+    return showRememberedView(route, heading, h('p', {}, t(offer.readOnly ? 'readOnlyLogin' : 'loginChanged')),
       h('div', { className: 'inline' }, discard, back), err);
   }
   const values = normalizeLoginReviewDraft(offer.draft || {}, entry, offer.url);
@@ -112,7 +113,7 @@ async function saveView(proof) {
       if (popup.saveOffer !== offer || popup.keys[id] !== liveKey) return;
       extra = loginReviewFields({ h, field, t, item, values, options, capturedUrl: offer.url, remember });
     } catch (error) {
-      if (popup.saveOffer === offer) showView(heading, h('p', { className: 'err' }, errorText(error)), back, discard);
+      if (popup.saveOffer === offer) showRememberedView(route, heading, h('p', { className: 'err' }, errorText(error)), back, discard);
       return;
     }
   }
@@ -181,7 +182,7 @@ async function saveView(proof) {
             bw.clearKey(master);
             bw.clearKey(wrapping);
           }
-        }, () => saveView());
+        }, () => saveView(), route);
       }
       await commit(typeof proof === 'string' ? proof : undefined);
     });
@@ -204,12 +205,12 @@ async function saveView(proof) {
           if (bw.b64(unlocked) !== bw.b64(liveKey)) throw new Error(t('wrongMasterPassword'));
           if (current() && await keyIsCurrent(a.id, liveKey) && current() && popup.saveOffer === offer) await saveView(bw.b64(wrapping));
         } finally { bw.clearKey(master); bw.clearKey(wrapping); bw.clearKey(unlocked); }
-      }, () => saveView());
+      }, () => saveView(), route);
     } }, t('rvUnlockDetails'));
     advanced.append(unlock);
   } else advanced.append(...extra.sections);
   form.append(advanced, err, h('div', { className: 'inline review-actions' }, save, discard, back));
-  showView(heading,
+  showRememberedView(route, heading,
     ...(entry ? [h('div', { className: 'row' }, h('div', { className: 'info' },
       h('b', {}, entry.name), entry.uris.map(uri => h('small', {}, uri))), vaultTag(entry.a))] : []),
     form, ...(!entry ? [h('footer', { className: 'review-footer' }, never)] : []));

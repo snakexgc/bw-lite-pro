@@ -1,4 +1,6 @@
 {
+  "openInWindow": { "message": "Pop out" },
+  "openInWindowFailed": { "message": "Could not open a new window." },
   "sendDisabledCopyInfo": { "message": "This Send is disabled. Create a copy to share the text with your current organization settings." },
   "sendDisabledExpiryInfo": { "message": "This Send is disabled and will be removed on its scheduled deletion date." },
   "vaultSshImport": {"message": "Import private key"},

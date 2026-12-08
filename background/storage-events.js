@@ -3,6 +3,7 @@ import { http, session } from './platform.js';
 import { invalidateVault, replaceUsed } from './vault.js';
 import { badge, reconcileSaveReminder } from './toolbar.js';
 import { clearPasskeys } from './passkeys.js';
+import { revokePopupView } from './popup-view.js';
 
 let redraw;
 
@@ -27,6 +28,7 @@ export function handleStorageChange(changes, area) {
     for (const host of changes.neverSave.newValue) blockedHosts.add(host);
   }
   if (revoked.size || blockedHosts.size) void revokePendingSaves(session, revoked, blockedHosts).catch(() => {});
+  if (revoked.size) void revokePopupView(revoked).catch(() => {});
   if (area === 'local' && Object.keys(changes).every(k => k === 'generatorPreferences' || k.endsWith(':generatorHistory'))) return;
   const relevant = area === 'local' || Object.keys(changes).some((k) => /:key$|:summary8$/.test(k));
   if (!relevant) return; // save/passkey hand-off records do not change the cached vault

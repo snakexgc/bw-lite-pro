@@ -7,7 +7,8 @@ import { editView, repromptView } from './vault-editor.js';
 import { local, popup } from './state.js';
 import { catalogDetail, catalogItems, invalidateCatalog } from '../vault/item-catalog.js';
 import { readLoginOptions } from '../vault/login-options.js';
-import { clearListWork, showMainTab, showView } from './navigation.js';
+import { clearListWork, showMainTab, showRememberedView } from './navigation.js';
+import { cacheView } from './view-session.js';
 import { passkeyView } from './passkeys.js';
 import { fillTab, loginsBySite } from '../autofill/inject.js';
 import { fill } from './autofill.js';
@@ -44,7 +45,8 @@ function vaultSyncButton(err, compact = false) {
 }
 
 async function openCatalogItem(item, verified = false) {
-  if (item.reprompt && !verified) return repromptView(item, () => openCatalogItem(item, true));
+  const route = { screen: 'catalog', accountId: item.a, itemId: item.id };
+  if (item.reprompt && !verified) return repromptView(item, () => openCatalogItem(item, true), undefined, route);
   const before = popup.viewVersion, key = popup.keys[item.a];
   if (!await keyIsCurrent(item.a, key) || before !== popup.viewVersion) return;
   const [detail, locations, shares] = await Promise.all([catalogDetail(local, item, key), readLoginOptions(local, item.a, key),
@@ -58,7 +60,7 @@ async function openCatalogItem(item, verified = false) {
       await editTypedItem(item, detail);
     } catch (error) { status(errorText(error)); }
   } }, t('edit'));
-  showView(title(item.name || t('noName')), catalogFields(h, item, detail, locations, current),
+  showRememberedView(route, title(item.name || t('noName')), catalogFields(h, item, detail, locations, current),
     h('div', { className: 'inline review-actions' }, edit, itemShareButton(item, shares?.get(item), true),
       h('button', { type: 'button', onclick: vaultView }, t('back'))));
   popup.editingItem = { ...item, raw: detail.raw };
@@ -85,8 +87,13 @@ export function catalogStorageChanged(changes) {
   if (redraw && document.getElementById('search')) vaultView();
 }
 
-function vaultView() {
+function vaultView(restored) {
   if (popup.passkeyRequest) return passkeyView();
+  if (restored?.screen === 'vault') {
+    if (typeof restored.query === 'string') popup.query = restored.query;
+    if (restored.searchModes) Object.assign(popup.searchModes, restored.searchModes);
+    if (['active', 'archive', 'trash'].includes(restored.group)) selectedVaultGroup = restored.group;
+  }
   popup.saveOffer = null;
   ++popup.reviewRead;
   const multi = popup.accounts.length > 1;
@@ -94,10 +101,13 @@ function vaultView() {
   const here = [...siteFor.keys()];
   const topSite = popup.pageUrl?.startsWith('https://') && popup.tabSites.find(site => site.frameId === 0 && site.href === popup.pageUrl);
   const fillHere = item => fill(item, (selected, code, guard) => fillTab(popup.tab.id, selected, popup.equiv.get(item.a), code, guard, siteFor.get(item)));
-  let top;
+  const readView = () => ({ screen: 'vault', query: popup.query, searchModes: { ...popup.searchModes }, group: selectedVaultGroup });
+  let top, viewId;
+  const remember = () => { viewId = cacheView(readView, viewId); };
   const search = vaultSearchField(popup.query, popup.searchModes, value => {
     popup.query = value;
     draw();
+    remember();
   }, () => top && fillHere(top));
   const q = search.input;
   const searchFeedback = h('p', { id: 'vault-search-feedback', className: 'search-feedback err', role: 'status' });
@@ -106,7 +116,7 @@ function vaultView() {
   let catalog = [];
   // Vault, cipher and access changes replace this view; searches can reuse the local permission reads.
   const shareAvailability = new WeakMap();
-  const group = h('select', { ariaLabel: t('vault'), onchange: () => { selectedVaultGroup = group.value; draw(); } },
+  const group = h('select', { ariaLabel: t('vault'), onchange: () => { selectedVaultGroup = group.value; draw(); remember(); } },
     ['active', 'archive', 'trash'].map((value, i) => h('option', { value, selected: value === selectedVaultGroup }, t(['allItems', 'archivedItems', 'trash'][i]))));
   let drawNumber = 0;
   const draw = () => {
@@ -192,7 +202,7 @@ function vaultView() {
   const stillLocked = locked().length;
   const addLogin = h('button', { className: 'quiet', title: t('addLogin'),
     onclick: () => editView(null).catch(e => status(errorText(e))) }, t('newButton'));
-  showMainTab('vault', [addLogin, vaultSyncButton(result, true)],
+  viewId = showMainTab('vault', [addLogin, vaultSyncButton(result, true)], restored?.submitting ? undefined : readView,
     h('section', { id: 'pending-logins', className: 'pending-logins', hidden: true }),
     h('header', { className: 'vault-filter' }, search.element, group), searchFeedback, result, sections,
     ...(stillLocked ? [h('footer', {}, h('button', { className: 'link', onclick: unlockView }, t('lockedCount', stillLocked)))] : []));

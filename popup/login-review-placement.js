@@ -19,7 +19,7 @@ export function loginReviewPlacement({ h, t, field, select, check, checkedField,
     if (selected.folderId && !folders.some(([id]) => id === selected.folderId)) folders.push([selected.folderId, t('rvCurrentFolder')]);
     folder = select('save-folder', folders, selected.folderId);
     const box = h('div', { className: 'review-collections', role: 'group', ariaLabel: t('rvCollections') });
-    function drawCollections(selectedIds) {
+    function drawCollections(selectedIds, useDefault = true) {
       transferLabel.hidden = !(item && !existingOwner && owner.value);
       confirmTransfer.required = !transferLabel.hidden;
       confirmTransfer.checked = false;
@@ -27,7 +27,7 @@ export function loginReviewPlacement({ h, t, field, select, check, checkedField,
       const sharedOnly = !!item?.collectionIds?.length && item.collectionIds.every(id => collections.some(c => c.id === id && c.type === 0));
       const visible = collections.filter(c => selectedIds.includes(c.id) || (!c.readOnly && !(sharedOnly && c.type === 1)))
         .sort((a, b) => Number(b.type === 1) - Number(a.type === 1));
-      if (!selectedIds.length && !existingOwner) {
+      if (useDefault && !selectedIds.length && !existingOwner) {
         const writable = visible.filter(c => !c.readOnly);
         const defaultCollection = writable.length === 1 ? writable[0] : !destinations.allowPersonal &&
           available.find(org => org.id === owner.value)?.requiresOwnership && writable.find(c => c.myItems);
@@ -48,7 +48,7 @@ export function loginReviewPlacement({ h, t, field, select, check, checkedField,
         ...selectedCollections.map(c => c.label), ...(!selectedCollections.length && owner.value ? [h('p', { className: 'muted' }, t('rvNoCollections'))] : []));
     }
     owner.addEventListener('change', () => { drawCollections([]); remember(); });
-    drawCollections(selected.collectionIds || []);
+    drawCollections(selected.collectionIds || [], !selected.restored);
     const showOwner = !hideSinglePersonalOwner || existingOwner || !destinations.allowPersonal || choices.length > 1;
     placement.hidden = !showOwner && filingOnly;
     placement.replaceChildren(...[showOwner && field(t('rvOwner'), owner), box, transferLabel,

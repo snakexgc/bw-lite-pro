@@ -49,6 +49,7 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
     const add = action(addLabel, () => { const row = make(makeEmpty()); rows.push(row); draw(row); remember(); });
     draw();
     return { node: h('div', { className: 'review-list', role: 'group', ariaLabel: label }, list, add),
+      restore: values => { rows.splice(0, rows.length, ...values.map(make)); draw(); },
       read: () => rows.map(row => row.read()) };
   }
 
@@ -85,7 +86,7 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   const links = linkedFields(cipherType).map(([id, label]) => [id, t(label)]);
   const fieldTypes = ['rvText', 'rvHidden', 'rvBoolean', ...(links.length ? ['rvLinked'] : [])].map((key, i) => [i, t(key)]);
   const freshField = () => ({ name: '', type: 0, value: '', linkedId: null });
-  const fields = repeat(t('rvCustom'), t('rvAddField'), saved('fields', []), data => {
+  const fields = repeat(t('rvCustom'), t('rvAddField'), manual ? item?.fields || [] : saved('fields', []), data => {
     const name = input('', data.name);
     if (hidden && data.type === 1) {
       name.readOnly = true;
@@ -120,12 +121,13 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
     h, t, field, select, check, checkedField, item, options, hidden, filingOnly, remember,
     hideSinglePersonalOwner: manual,
     selection: { organizationId: saved('organizationId', undefined), folderId: saved('folderId', null),
-      collectionIds: saved('collectionIds', []) },
+      collectionIds: saved('collectionIds', []), restored: manual && Object.hasOwn(values, 'collectionIds') },
   });
   const initialCustom = item?.fields || [];
   // A legacy boolean or empty field may have a different wire representation.
   // Only replace the custom fields if the user actually changes the controls.
   const initialControls = fields.read();
+  if (manual && values.fields) fields.restore(values.fields);
   const favoriteField = checkedField(t('rvFavorite'), favorite);
   notes.ariaLabel = t('notes');
   const notesField = cipherType !== 2 && wrapField(t('notes'), notes);
@@ -162,6 +164,7 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
       section(t('rvCustom'), fields.node),
     ],
     setOptions: placement.setOptions,
+    readPlacement: placement.read,
     read() {
       const result = {};
       function changed(key, value, original) {

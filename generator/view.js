@@ -23,7 +23,7 @@ function initialOptions(preferences, website) {
 }
 
 export function createGeneratorView({ h, state, website, policies, savePreferences, getHistory, addHistory, markCopied, clearHistory,
-  copyText = value => navigator.clipboard.writeText(value) }) {
+  historyOpen = false, onHistoryChange = () => {}, copyText = value => navigator.clipboard.writeText(value) }) {
   const options = state.options ??= initialOptions(state.preferences, website);
   let mode = Object.hasOwn(modes, state.preferences?.mode) ? state.preferences.mode : 'password';
   const forced = requiredPasswordType(policies);
@@ -145,6 +145,7 @@ export function createGeneratorView({ h, state, website, policies, savePreferenc
   }
 
   function showGenerator(focusHistory = false) {
+    onHistoryChange(false);
     historyIcons.clear();
     const historyButton = button(t('genHistory'), () => showHistory(true), 'link generator-history-link');
     const modePicker = h('div', { role: 'group', className: 'generator-modes', ariaLabel: t('genType') },
@@ -161,6 +162,7 @@ export function createGeneratorView({ h, state, website, policies, savePreferenc
   }
 
   async function showHistory(focusBack = false) {
+    onHistoryChange(true);
     historyIcons.clear();
     const back = button(t('genBack'), () => showGenerator(true), 'link');
     const list = h('ul', { className: 'generator-history-list' });
@@ -216,6 +218,7 @@ export function createGeneratorView({ h, state, website, policies, savePreferenc
     }
   }
 
-  showGenerator();
+  if (historyOpen) void showHistory();
+  else showGenerator();
   return root;
 }

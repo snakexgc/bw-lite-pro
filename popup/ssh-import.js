@@ -14,7 +14,7 @@ function importKey(pem, passphrase) {
   });
 }
 
-export function sshImportControls({ rows, live, ecdsaEnabled, save }) {
+export function sshImportControls({ rows, live, ecdsaEnabled, save, remember }) {
   const source = h('textarea', { id: 'ssh-import-private', rows: 3, spellcheck: false, autocomplete: 'off' });
   source.style.webkitTextSecurity = 'disc';
   const password = h('input', { id: 'ssh-import-password', type: 'password', autocomplete: 'off' });
@@ -61,6 +61,7 @@ export function sshImportControls({ rows, live, ecdsaEnabled, save }) {
       if (!panel.isConnected || !await live()) return;
       for (const row of rows) row.control.value = key[row.name];
       close();
+      remember();
     } catch (e) {
       if (!panel.isConnected) return;
       if (e.message === 'vaultSshPassphraseRequired' || e.message === 'vaultSshWrongPassphrase') {

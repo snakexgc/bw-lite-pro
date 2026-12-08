@@ -20,4 +20,6 @@ The extension checks the current page for login fields. On HTTPS pages it can au
 
 Submitting a login, registration or password change can create a pending login in the toolbar popup. Extension session memory holds the submitted username, password, page title, website and draft edits, including any authenticator key, notes or custom values you enter. The stored website omits URL credentials, query strings and fragments from the submitted page. Each pending bubble shows the name, username and site. Opening the toolbar acknowledges the reminder. Saving or discarding removes the review. It also clears when its eligible vaults are locked or removed, or the browser session ends.
 
+Extension session memory also remembers the current toolbar view and unfinished vault item edits so they can reopen in the toolbar or an independent window. The draft may contain credentials or other private fields you enter. Saving, cancelling, locking or removing its vault, or ending the browser session clears the draft.
+
 The fork’s [issue tracker for general questions](https://github.com/snakexgc/bw-lite-pro/issues) is currently disabled.

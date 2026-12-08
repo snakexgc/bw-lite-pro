@@ -1,9 +1,13 @@
+import { popoutQuery } from '../platform/extension.js';
+
 const app = document.getElementById('app');
 
 const local = chrome.storage.local, session = chrome.storage.session;
 
 const collator = new Intl.Collator();
 const [mode, modeKey] = location.hash.slice(1).split('=');
+const detached = !mode && location.search === popoutQuery;
+const toolbar = !mode && !location.search && !!chrome.extension?.getViews?.({ type: 'popup' })?.includes(window);
 
 const popup = {
   settings: undefined,
@@ -39,4 +43,4 @@ const signingOut = new Set();
 
 const visibleTotps = new Set();
 
-export { app, collator, local, mode, modeKey, popup, replacingSessionKeys, session, signingOut, visibleTotps };
+export { app, collator, detached, local, mode, modeKey, popup, replacingSessionKeys, session, signingOut, toolbar, visibleTotps };
