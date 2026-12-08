@@ -170,7 +170,7 @@ try {
     const raw = (await local.get(slot))[slot];
     assert.equal(updated.name, 'Saved in the worker');
     assert.equal(await vaultItemIsCurrent(local, updated), true);
-    assert.equal(await vaultItemIsCurrent(local, updated, true), false, 'the opt-out inside a blob applies to automatic fill');
+    assert.equal(Object.hasOwn(updated, 'autofillDisabled'), false, 'new summaries omit the obsolete per-entry preference');
     assert.equal((await bw.decryptLogin(raw, profile, modernKey)).password, 'worker-password');
     await local.set({ [slot]: { ...raw, data: modernCipher.data } });
     assert.equal(await vaultItemIsCurrent(local, updated), false, 'an old blob cannot reuse the current summary even at the same revision');

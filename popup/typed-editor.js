@@ -14,9 +14,16 @@ import { generateVaultSshKey } from '../vault/ssh-key.js';
 import { typeLabel } from '../vault/catalog-view.js';
 import { sshImportControls } from './ssh-import.js';
 import { serverFeature } from '../platform/server-features.js';
+import { editorActions, editorBody, editorSection } from './editor-layout.js';
 
 const bankTypes = ['checking', 'savings', 'certificateOfDeposit', 'lineOfCredit', 'investmentBrokerage', 'moneyMarket', 'other'];
 const cardBrands = ['Visa', 'Mastercard', 'Amex', 'Discover', 'Diners Club', 'JCB', 'Maestro', 'UnionPay', 'RuPay', 'Other'];
+const identitySections = [
+  ['editorPersonalDetails', ['title', 'firstName', 'middleName', 'lastName', 'username', 'company']],
+  ['editorIdentification', ['ssn', 'passportNumber', 'licenseNumber']],
+  ['editorContact', ['email', 'phone']],
+  ['editorAddress', ['address1', 'address2', 'address3', 'city', 'state', 'postalCode', 'country']],
+];
 
 export function itemTypePicker(type, accountId, metadata, showError) {
   const selectable = types.map((_, i) => i).filter(i => i > 0 && (allowedItemType(metadata, i) || (!metadata && i === 1)));
@@ -60,6 +67,20 @@ function typedField(type, name, value, required) {
   return { name, control, original, node };
 }
 
+function typeSections(tag, rows, sshImport) {
+  if (tag === 'secureNote') return [];
+  if (tag === 'identity' || tag === 'card') {
+    const nodes = Object.fromEntries(rows.map(row => [row.name, row.node]));
+    if (tag === 'card') return [editorSection(t('editorCardDetails'), null, nodes.cardholderName, nodes.number,
+      nodes.brand, h('div', { className: 'editor-field-pair' }, nodes.expMonth, nodes.expYear), nodes.code)];
+    return identitySections.flatMap(([label, names]) => {
+      const fields = names.map(name => nodes[name]).filter(Boolean);
+      return fields.length ? [editorSection(t(label), null, ...fields)] : [];
+    });
+  }
+  return [editorSection(t('editorTypeDetails'), null, ...rows.map(row => row.node), sshImport)];
+}
+
 export async function editTypedItem(summary, detail, type = summary?.type, accountId = summary?.a) {
   const before = popup.viewVersion, account = acct(accountId) ?? unlocked()[0], key = account && popup.keys[account.id];
   if (!key || !Number.isInteger(type) || type < 2 || !types[type]) throw new Error(t('loginUnavailable'));
@@ -78,7 +99,7 @@ export async function editTypedItem(summary, detail, type = summary?.type, accou
     folderId: raw.folderId, collectionIds: cipherCollectionIds(raw) ?? [], viewPassword: !hidden };
   const name = h('input', { id: 'save-name', required: true, value: data?.name ?? '', readOnly: filing });
   const error = h('p', { className: 'err', role: 'alert' });
-  const form = h('form', { autocomplete: 'off' });
+  const form = h('form', { className: 'vault-editor', autocomplete: 'off' });
   const extra = loginReviewFields({ h, field, t, item, values: {}, capturedUrl: '', options: { ...options,
     allowPersonal: options.allowPersonal && canChoose(null), organizations: options.organizations.filter(o => canChoose(o.id)) }, manual: true, cipherType: type });
   const rows = (secretFields[tag] ?? []).filter(name => !(hidden && concealedItemField(type, name)))
@@ -91,9 +112,12 @@ export async function editTypedItem(summary, detail, type = summary?.type, accou
   const target = !raw && unlocked().length > 1 && h('select', { id: 'save-account', onchange: () =>
     editTypedItem(null, null, type, target.value).catch(e => { target.value = account.id; error.textContent = errorText(e); }) },
     unlocked().map(a => h('option', { value: a.id, selected: a.id === account.id }, a.label)));
+  const { favorite, personalFiling, placement, sections } = extra.editor;
+  const itemDetails = editorSection(t('editorItemDetails'), favorite,
+    !raw && itemTypePicker(type, () => account.id, metadata, message => { error.textContent = message; }), field(t('nameLabel'), name),
+    target && field(t('vault'), target), placement);
   const controls = h('fieldset', { className: 'review-advanced', disabled: filing },
-    target && field(t('vault'), target), !raw && itemTypePicker(type, () => account.id, metadata, message => { error.textContent = message; }), field(t('nameLabel'), name),
-    ...rows.map(row => row.node), sshImport, ...extra.sections);
+    itemDetails, ...typeSections(tag, rows, sshImport), ...sections);
   const trash = raw && (raw.permissions?.delete ?? !raw.organizationId) && h('button', { type: 'button', className: 'danger',
     title: t('deleteHint'), onclick: () => {
       if (trash.textContent !== t('confirmAction')) { trash.textContent = t('confirmAction'); return; }
@@ -105,7 +129,7 @@ export async function editTypedItem(summary, detail, type = summary?.type, accou
         if (form.isConnected) await vaultView();
       });
     } }, t('deleteButton'));
-  form.append(controls, ...(extra.personalFiling ? [extra.personalFiling] : []), error, h('div', { className: 'inline review-actions' }, save, cancel, trash));
+  form.append(editorBody(title(typeLabel(type)), [personalFiling, controls]), editorActions(error, save, cancel, trash));
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (save.disabled) return;
@@ -134,7 +158,7 @@ export async function editTypedItem(summary, detail, type = summary?.type, accou
     if (!await live() || before !== popup.viewVersion) return;
     for (const row of rows) row.control.value = generated[row.name];
   }
-  showView(title(typeLabel(type)), form);
+  showView(form);
   popup.editingItem = item;
   name.focus();
 }

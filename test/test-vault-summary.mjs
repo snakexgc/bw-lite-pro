@@ -181,9 +181,10 @@ export async function vaultSummaryChecks() {
     passwordHistory: [{ lastUsedDate: '2025-12-01T00:00:00Z', password: await e('old value') }] };
   const detail = await bw.decryptLogin(details, profile, key, 'review');
   assert.deepEqual(detail.attachments, [{ name: 'Receipt.pdf', size: '1 KB' }]);
-  assert.equal(detail.historyCount, 1);
+  assert.deepEqual(detail.passwordHistoryDates, ['2025-12-01T00:00:00Z']);
   assert.equal(detail.history, undefined);
   assert.equal((await bw.decryptLogin(details, profile, key, 'history')).history[0].password, 'old value');
+  assert.deepEqual((await bw.decryptLogin({ ...details, viewPassword: false }, profile, key, 'review')).passwordHistoryDates, []);
   await assert.rejects(bw.decryptLogin({ ...details, viewPassword: false }, profile, key, 'history'), { messageId: 'readOnlyLogin' });
   assert.equal((await bw.listVault({ profile, ciphers: [details] }, key, cachedUrls))[0].favorite, true);
   assert.equal(bw.isVaultList([{ ...summary, passkeys: [{ ...summary.passkeys[0], keyValue: 'secret' }] }]), false);

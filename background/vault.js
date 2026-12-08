@@ -108,7 +108,7 @@ async function readSelected(item, purpose, vault, automatic = false) {
   const settings = automatic ? ['accounts', ...autoFillSettings] : 'accounts';
   const current = async () => {
     if (version !== stateVersion) return false;
-    const [stored, open, valid] = await Promise.all([local.get(settings), session.get(slot), vaultItemIsCurrent(local, item, automatic)]);
+    const [stored, open, valid] = await Promise.all([local.get(settings), session.get(slot), vaultItemIsCurrent(local, item)]);
     return valid && (!automatic || sameAutoFillPolicy(stored, vault)) && version === stateVersion && open[slot] === encoded &&
       stored.accounts?.some(a => a.id === item.a && a.server === account.server && a.protectedKey === account.protectedKey);
   };

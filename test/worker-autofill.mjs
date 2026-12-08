@@ -27,9 +27,13 @@ assert.deepEqual(await automatic(autoPage, 'username'), { username: 'b', passwor
 {
   const slot = 'b:c:b1', raw = localStore.data.get(slot);
   await localStore.set({ [slot]: { ...raw, login: { ...raw.login, autofillOnPageLoad: false } } });
+  assert.deepEqual(await automatic(autoPage), { username: 'b', password: 'p' });
+  assert.deepEqual(await automatic(autoPage, 'username'), { username: 'b', password: '' });
+  await localStore.set({ autoFill: false });
   assert.equal(await automatic(autoPage), null);
   assert.equal(await automatic(autoPage, 'username'), null);
   assert.ok((await sendRuntime({ bwliteMenu: true }, autoPage)).length, 'disabling page-load fill preserves manual login selection');
+  await localStore.remove('autoFill');
   await localStore.set({ [slot]: raw });
 }
 

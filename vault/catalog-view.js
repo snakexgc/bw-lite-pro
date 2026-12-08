@@ -1,6 +1,6 @@
 import { errorText, t } from '../i18n/messages.js';
 import { concealedFields, fieldLabel, linkedFields, types } from './item-types.js';
-import { loginHistoryView } from './login-details.js';
+import { loginHistoryView } from '../popup/login-history.js';
 
 export function typeLabel(type) {
   const name = types[type];
@@ -67,12 +67,13 @@ export function catalogFields(h, summary, detail, locations, current = async () 
       fields.push(field(label, t(linked.get(custom.linkedId) ?? 'rvLinked')));
     } else fields.push(field(label, custom.value, custom.type === 1));
   }
-  fields.push(...loginHistoryView({ h, t, errorText, loadHistory: async () => {
+  fields.push(...loginHistoryView({
+    raw, rev: raw.revisionDate, passwordRevisionDate: values.passwordRevisionDate, attachments: detail.attachments,
+    passwordHistoryDates: !summary.hidden && Array.isArray(data.passwordHistory) ? data.passwordHistory.map(row => row?.lastUsedDate) : [],
+  }, async () => {
     if (!await current()) throw new Error(t('loginChanged'));
     return data.passwordHistory ?? [];
-  },
-    item: { raw, rev: raw.revisionDate, passwordRevisionDate: values.passwordRevisionDate, attachments: detail.attachments,
-      historyCount: summary.hidden ? 0 : data.passwordHistory?.length } }));
+  }));
   return h('section', { className: 'review-fields' }, h('div', { className: 'muted' }, typeLabel(raw.type)),
     summary.restricted && h('div', { className: 'muted' }, t('vaultRestrictedItem')), ...fields, status);
 }

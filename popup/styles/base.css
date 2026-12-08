@@ -6,10 +6,10 @@ body { --popup-height: 600px; margin: 0; width: 380px; max-width: 100%; max-heig
 main { padding: 12px; }
 /* Keep the document's preferred size independent of the browser's viewport
    during measurement. The tab shell follows the viewport actually provided. */
-html.toolbar-popup, html:has(main[data-main-tab]) { overflow: hidden; scrollbar-width: none; }
+html.toolbar-popup, html:has(main[data-main-tab], main > .vault-editor) { overflow: hidden; scrollbar-width: none; }
 .toolbar-popup body, body:has(> main[data-main-tab]) { width: 480px; height: var(--popup-height); overflow: hidden; }
-.toolbar-popup main:not([data-main-tab]) { position: fixed; inset: 0; overflow: auto; scrollbar-width: thin; }
-main[data-main-tab] { position: fixed; inset: 0 auto 0 0; width: inherit; max-width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
+.toolbar-popup main:not([data-main-tab], :has(> .vault-editor)) { position: fixed; inset: 0; overflow: auto; scrollbar-width: thin; }
+main[data-main-tab], main:has(> .vault-editor) { position: fixed; inset: 0 auto 0 0; width: inherit; max-width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
 main[data-main-tab] > :not(.main-scroll) { flex: none; }
 .main-scroll, .pending-bubbles { min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; margin-inline: -12px; padding: 2px 12px 6px; }
 .main-scroll { flex: 1; min-height: 0; }

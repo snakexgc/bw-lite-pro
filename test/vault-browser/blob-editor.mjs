@@ -46,15 +46,23 @@ export async function checkBlobEditor(context, popupUrl) {
   assert.equal(written.login, undefined);
   await popup.getByTitle('Edit', { exact: true }).click();
   assert.equal(await popup.locator('#save-password').inputValue(), 'edited-blob-password');
-  await popup.getByText('Authenticator, notes and security', { exact: true }).click();
+  assert.ok(await popup.locator('#save-notes').isVisible());
   assert.equal(await popup.locator('#save-notes').inputValue(), 'Login notes');
   assert.ok(await popup.getByLabel('Passkey created', { exact: true }).inputValue());
-  await popup.getByText('Item history', { exact: true }).click();
-  const history = popup.getByRole('button', { name: /^Password history \(/ });
-  await history.click();
-  await popup.getByText('p@ssw0rd123', { exact: true }).waitFor();
-  await history.click();
+  assert.ok(await popup.getByRole('heading', { name: 'Item history', exact: true }).isVisible());
+  assert.ok(await popup.getByText('Last edited', { exact: true }).isVisible());
+  const history = popup.locator('#vault-password-history');
+  const historyDate = history.locator('dt').first();
+  assert.ok(await historyDate.isVisible());
+  const firstDate = await historyDate.textContent();
+  assert.ok(firstDate.trim());
+  assert.equal(await history.locator('dd').first().textContent(), '••••••••');
   assert.equal(await popup.getByText('p@ssw0rd123', { exact: true }).count(), 0);
+  await popup.getByRole('button', { name: 'Show passwords', exact: true }).click();
+  await popup.getByText('p@ssw0rd123', { exact: true }).waitFor();
+  await popup.getByRole('button', { name: 'Hide passwords', exact: true }).click();
+  assert.equal(await popup.getByText('p@ssw0rd123', { exact: true }).count(), 0);
+  assert.equal(await historyDate.textContent(), firstDate);
   assert.ok(!(await popup.evaluate(async () => (await chrome.storage.session.get('blob:summary8'))['blob:summary8']))
     .includes('edited-blob-password'));
   const restricted = await popup.evaluate(async id => {
@@ -65,7 +73,6 @@ export async function checkBlobEditor(context, popupUrl) {
   }, cipher.id);
   await popup.getByTitle('Edit', { exact: true }).click();
   assert.equal(await popup.locator('#save-password').isEditable(), false);
-  await popup.getByText('My folder and favorite', { exact: true }).click();
   assert.equal(await popup.locator('#save-favorite').isEnabled(), true);
   await popup.locator('#save-favorite').setChecked(!restricted.favorite);
   assert.equal(await popup.locator('.danger').count(), 0);

@@ -1,5 +1,5 @@
 export function loginReviewPlacement({ h, t, field, select, check, checkedField, item, options, selection,
-  hidden, filingOnly, remember }) {
+  hidden, filingOnly, remember, hideSinglePersonalOwner }) {
   let destinations = options;
   const placement = h('div', { className: 'review-fields' });
   let folder, owner, selectedCollections = [];
@@ -49,7 +49,10 @@ export function loginReviewPlacement({ h, t, field, select, check, checkedField,
     }
     owner.addEventListener('change', () => { drawCollections([]); remember(); });
     drawCollections(selected.collectionIds || []);
-    placement.replaceChildren(...[field(t('rvOwner'), owner), box, transferLabel, !filingOnly && field(t('rvFolder'), folder)].filter(Boolean));
+    const showOwner = !hideSinglePersonalOwner || existingOwner || !destinations.allowPersonal || choices.length > 1;
+    placement.hidden = !showOwner && filingOnly;
+    placement.replaceChildren(...[showOwner && field(t('rvOwner'), owner), box, transferLabel,
+      !filingOnly && field(t('rvFolder'), folder)].filter(Boolean));
   }
   drawPlacement(selection);
   return {

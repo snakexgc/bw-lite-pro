@@ -1,11 +1,12 @@
 import { linkedFields } from '../vault/item-types.js';
 import { savedSites } from '../vault/login-review-draft.js';
 import { loginReviewPlacement } from './login-review-placement.js';
+import { editorSection } from './editor-layout.js';
 
 // The captured form and the vault item have different lifetimes. Return only
 // changed vault fields so an unrelated edit never copies a saved secret to a draft.
 export function loginReviewFields({ h, field: wrapField, t, item, values, capturedUrl, options,
-  remember = () => {}, manual = false, showAutofill = false, cipherType = 1 }) {
+  remember = () => {}, manual = false, cipherType = 1 }) {
   const field = (label, control) => {
     control.ariaLabel = label;
     return wrapField(label, control);
@@ -62,12 +63,10 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   const blankUri = () => ({ uri: '', match: null, sourceIndex: null });
   const websites = repeat(t('loginWebsite'), t('rvAddWebsite'), startingUris.length ? startingUris : [blankUri()], data => {
     const uri = input('', data.uri);
-    const match = manual && select('', [['', t('matchDefault')], ...['matchDomain', 'matchHost', 'matchStartsWith',
-      'matchExact', 'matchRegex', 'matchNever'].map((label, i) => [i, t(label)])], data.match);
+    // Keep an existing Bitwarden rule with its row when the address moves or changes.
     return { first: uri, index: i => { uri.id = i === 0 ? 'save-url' : 'save-url-' + (i + 1); },
-      node: h('div', { className: 'review-fields' }, field(t('loginWebsite'), uri), match && field(t('uriMatchDetection'), match)),
-      read: () => ({ uri: uri.value, match: match ? (match.value === '' ? null : Number(match.value)) : data.match ?? null,
-        sourceIndex: data.sourceIndex ?? null }) };
+      node: field(t('loginWebsite'), uri),
+      read: () => ({ uri: uri.value, match: data.match ?? null, sourceIndex: data.sourceIndex ?? null }) };
   }, blankUri, 1);
 
   const hidden = item?.viewPassword === false;
@@ -83,8 +82,6 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   const favorite = check('save-favorite', saved('favorite', false));
   const reprompt = check('save-reprompt', saved('reprompt', false));
   const removePasskey = check('save-remove-passkey', values.removePasskey);
-  const autofill = manual && showAutofill && select('save-autofill', [['', t('matchDefault')],
-    ['true', t('autofillYes')], ['false', t('autofillNo')]], item?.autofillOnPageLoad);
   const links = linkedFields(cipherType).map(([id, label]) => [id, t(label)]);
   const fieldTypes = ['rvText', 'rvHidden', 'rvBoolean', ...(links.length ? ['rvLinked'] : [])].map((key, i) => [i, t(key)]);
   const freshField = () => ({ name: '', type: 0, value: '', linkedId: null });
@@ -121,6 +118,7 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
 
   const placement = loginReviewPlacement({
     h, t, field, select, check, checkedField, item, options, hidden, filingOnly, remember,
+    hideSinglePersonalOwner: manual,
     selection: { organizationId: saved('organizationId', undefined), folderId: saved('folderId', null),
       collectionIds: saved('collectionIds', []) },
   });
@@ -128,20 +126,38 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   // A legacy boolean or empty field may have a different wire representation.
   // Only replace the custom fields if the user actually changes the controls.
   const initialControls = fields.read();
+  const favoriteField = checkedField(t('rvFavorite'), favorite);
+  notes.ariaLabel = t('notes');
+  const notesField = cipherType !== 2 && wrapField(t('notes'), notes);
+  const repromptField = checkedField(t('rvReprompt'), reprompt);
+  const passkeyFields = [
+    ...(item?.passkeyDetails || []).flatMap(p => [
+      field(t('passkeyWebsite'), h('input', { readOnly: true, value: p.rpId })),
+      field(t('passkeyUsername'), h('input', { readOnly: true, value: p.userName })),
+    ]),
+    item?.passkeyCreatedAt && field(t('rvPasskeyCreated'), h('input', { readOnly: true,
+      value: new Date(item.passkeyCreatedAt).toLocaleString(document.documentElement.lang || undefined) })),
+    item?.hasPasskey && !hidden && checkedField(t('rvRemovePasskey'), removePasskey),
+  ];
   return {
     websites: websites.node,
-    personalFiling: filingOnly && section(t('vaultPersonalFiling'), placement.folderField(), checkedField(t('rvFavorite'), favorite)),
-    sections: [
-      section(t('rvDetails'), cipherType === 1 && h('div', { className: 'inline' }, field(t('totpLabel'), totp), !hidden && showTotp),
-        field(t('notes'), notes), !filingOnly && checkedField(t('rvFavorite'), favorite), checkedField(t('rvReprompt'), reprompt),
-        autofill && field(t('loginPageAutofill'), autofill),
-        ...(item?.passkeyDetails || []).flatMap(p => [
-          field(t('passkeyWebsite'), h('input', { readOnly: true, value: p.rpId })),
-          field(t('passkeyUsername'), h('input', { readOnly: true, value: p.userName })),
-        ]),
-        item?.passkeyCreatedAt && field(t('rvPasskeyCreated'), h('input', { readOnly: true,
-          value: new Date(item.passkeyCreatedAt).toLocaleString(document.documentElement.lang || undefined) })),
-        item?.hasPasskey && !hidden && checkedField(t('rvRemovePasskey'), removePasskey)),
+    editor: manual ? {
+      favorite: !filingOnly && favoriteField,
+      placement: placement.node,
+      personalFiling: filingOnly && editorSection(t('vaultPersonalFiling'), favoriteField, placement.folderField()),
+      credentials: cipherType === 1 && [h('div', { className: 'review-password' },
+        h('label', { htmlFor: totp.id }, t('editorAuthenticatorKey')), h('div', { className: 'inline' }, totp, !hidden && showTotp)),
+        ...passkeyFields],
+      sections: [
+        cipherType === 1 && editorSection(t('editorWebsites'), null, websites.node),
+        editorSection(t(cipherType === 2 ? 'notes' : 'editorAdditionalOptions'), null,
+          cipherType === 2 ? notes : notesField, repromptField),
+        editorSection(t('rvCustom'), null, fields.node),
+      ],
+    } : null,
+    sections: !manual && [
+      section(t('rvDetails'), h('div', { className: 'inline' }, field(t('totpLabel'), totp), !hidden && showTotp),
+        notesField, favoriteField, repromptField, ...passkeyFields),
       section(t('rvFiling'), placement.node),
       section(t('rvCustom'), fields.node),
     ],
@@ -159,7 +175,6 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
       changed('totp', totp.value, item?.totp || '');
       changed('notes', notes.value, item?.notes || '');
       changed('removePasskey', removePasskey.checked, false);
-      if (autofill) changed('autofillOnPageLoad', autofill.value === '' ? null : autofill.value === 'true', item?.autofillOnPageLoad ?? null);
       const { folderId, organizationId, collectionIds } = placement.read();
       changed('folderId', folderId, item?.folderId ?? null);
       changed('organizationId', organizationId, item?.organizationId ?? null);

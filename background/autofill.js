@@ -54,7 +54,7 @@ async function autoLogin(sender, request) {
     && typeof step.username === 'string' && step.username && step.at <= Date.now() && Date.now() - step.at < 60e3
     && (step.registration || step.username !== item.username)) return null;
   if (request.kind === 'username') {
-    if (!await vaultItemIsCurrent(local, item, true)) return null;
+    if (!await vaultItemIsCurrent(local, item)) return null;
     const [open, preferences] = await Promise.all([session.get(key), local.get(autoFillSettings)]);
     if (open[key] !== stored[key] || !sameAutoFillPolicy(preferences, v) || version !== stateVersion) return null;
     return { username: item.username, password: '' };

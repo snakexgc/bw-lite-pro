@@ -2,6 +2,7 @@ import { protocolError } from '../platform/crypto.js';
 
 const PUBLIC_PASSKEY_FIELDS = ['credentialId', 'rpId', 'userName', 'discoverable'];
 
+// Accept autofillDisabled from older cached summaries so they still work offline.
 const summaryFlags = ['note', 'hasPassword', 'hasTotp', 'hasFields', 'reprompt', 'viewPassword', 'autofillDisabled', 'favorite'];
 
 const summaryFields = new Set(['id', 'rev', 'a', 'name', 'username', 'uris', 'm', 'uriStamp', 'passkeys', ...summaryFlags]);
@@ -31,7 +32,6 @@ function toVaultSummary(item) {
     m: item.m, note: !!(item.notes || item.note) || undefined, hasPassword: !!(item.password || item.hasPassword) || undefined,
     hasTotp: !!(item.totp || item.hasTotp) || undefined, hasFields: !!(item.fields?.length || item.hasFields) || undefined,
     reprompt: item.reprompt || undefined, viewPassword: item.viewPassword === false ? false : undefined,
-    autofillDisabled: (item.autofillDisabled || item.autofillOnPageLoad === false) || undefined,
     passkeys: item.passkeys?.map(p => Object.fromEntries(PUBLIC_PASSKEY_FIELDS.filter(k => k !== 'discoverable' || p[k] !== undefined)
       .map(k => [k, p[k] ?? '']))),
   };

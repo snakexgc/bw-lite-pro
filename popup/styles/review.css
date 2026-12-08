@@ -17,4 +17,22 @@
 .review-label { font-weight: 600; }
 .review-actions { position: sticky; bottom: 0; padding-block: 7px; background: var(--bg); border-top: 1px solid var(--line); }
 
+.vault-editor { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; gap: 0; }
+.vault-editor > .main-scroll { padding-block: 0 12px; }
+.editor-fields { display: grid; gap: 16px; }
+.editor-fields > .review-advanced { gap: 16px; }
+.editor-section { min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.editor-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+.editor-section-heading h2 { margin: 0; font-size: 13px; font-weight: 700; }
+.editor-section-heading .check { color: var(--fg); }
+.editor-section .review-fields:empty { display: none; }
+.editor-section .fill-destination { margin: 0; }
+.editor-section .fill-destination dt:first-child { margin-top: 0; }
+.editor-section .review-password .inline { flex-wrap: wrap; }
+.editor-section .review-password .inline :is(input, textarea) { flex: 1 1 100px; min-width: 0; }
+.editor-section .review-password textarea { resize: vertical; }
+.editor-field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; }
+.editor-actions { display: grid; gap: 6px; margin-inline: -12px; padding: 8px 12px; background: var(--bg); border-top: 1px solid var(--line); }
+.editor-actions > .inline { flex-wrap: wrap; }
+
 #unlock-form .review-fields:empty { display: none; }

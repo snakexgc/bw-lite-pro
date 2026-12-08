@@ -19,6 +19,17 @@
   "shareEmailHint": { "message": "收件人需要验证邮箱才能打开此项目。多个邮箱请用英文逗号分隔。" },
   "shareItemTitle": { "message": "密码库项目分享：$ITEM$", "placeholders": { "item": { "content": "$1" } } },
   "vaultItemType": {"message": "项目类型"},
+  "editorItemDetails": { "message": "项目详情" },
+  "editorLoginCredentials": { "message": "登录凭据" },
+  "editorAuthenticatorKey": { "message": "验证器密钥（TOTP）" },
+  "editorWebsites": { "message": "网站地址" },
+  "editorAdditionalOptions": { "message": "其他选项" },
+  "editorTypeDetails": { "message": "详细信息" },
+  "editorCardDetails": { "message": "银行卡信息" },
+  "editorPersonalDetails": { "message": "个人信息" },
+  "editorIdentification": { "message": "证件信息" },
+  "editorContact": { "message": "联系方式" },
+  "editorAddress": { "message": "地址" },
   "vaultSshFieldsRequired": {"message": "请填写私钥、公钥和指纹。"},
   "vaultUnsupportedEdit": {"message": "目标格式无法保留此项目中的部分字段。"},
   "vaultTypeUnavailable": {"message": "保险库策略限制了此项目类型。"},
@@ -1333,6 +1344,9 @@
   "vaultPasswordHistory": {
     "message": "密码历史记录"
   },
+  "vaultShowOldPasswords": { "message": "显示旧密码" },
+  "vaultHideOldPasswords": { "message": "隐藏旧密码" },
+  "vaultHistoryDateUnavailable": { "message": "日期不可用" },
   "vaultAttachments": {
     "message": "附件"
   },
@@ -1393,38 +1407,11 @@
   "rvUnlockDetails": {
     "message": "解锁更多字段"
   },
-  "uriMatchDetection": {
-    "message": "网址匹配方式"
-  },
-  "matchDefault": {
-    "message": "默认"
-  },
   "matchDomain": {
     "message": "基础域名"
   },
   "matchHost": {
     "message": "主机"
-  },
-  "matchStartsWith": {
-    "message": "开头匹配"
-  },
-  "matchExact": {
-    "message": "完全匹配"
-  },
-  "matchRegex": {
-    "message": "正则表达式"
-  },
-  "matchNever": {
-    "message": "从不匹配"
-  },
-  "loginPageAutofill": {
-    "message": "页面加载时自动填充"
-  },
-  "autofillYes": {
-    "message": "启用"
-  },
-  "autofillNo": {
-    "message": "停用"
   },
   "unsupportedLoginFormat": {
     "message": "此登录条目使用了暂不支持的加密版本。"

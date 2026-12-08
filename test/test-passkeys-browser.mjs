@@ -139,7 +139,6 @@ export async function checkPasskeyEditor(context, origin, username) {
     await popup.locator('#search').fill(username);
     const row = popup.locator('.login-card').filter({ has: popup.getByText(username, { exact: true }) });
     await row.first().getByTitle('Edit', { exact: true }).click();
-    await popup.getByText('Authenticator, notes and security', { exact: true }).click();
   };
   const save = async () => {
     await popup.getByRole('button', { name: 'Save', exact: true }).click();

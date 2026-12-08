@@ -19,6 +19,17 @@
   "shareEmailHint": { "message": "Recipients verify their email address to open this item. Separate multiple addresses with commas." },
   "shareItemTitle": { "message": "Share for vault item $ITEM$", "placeholders": { "item": { "content": "$1" } } },
   "vaultItemType": {"message": "Item type"},
+  "editorItemDetails": { "message": "Item details" },
+  "editorLoginCredentials": { "message": "Login credentials" },
+  "editorAuthenticatorKey": { "message": "Authenticator key (TOTP)" },
+  "editorWebsites": { "message": "Websites" },
+  "editorAdditionalOptions": { "message": "Additional options" },
+  "editorTypeDetails": { "message": "Details" },
+  "editorCardDetails": { "message": "Card details" },
+  "editorPersonalDetails": { "message": "Personal details" },
+  "editorIdentification": { "message": "Identification" },
+  "editorContact": { "message": "Contact information" },
+  "editorAddress": { "message": "Address" },
   "vaultSshFieldsRequired": {"message": "Enter the private key, public key, and fingerprint."},
   "vaultUnsupportedEdit": {"message": "This item contains fields that cannot be preserved in the destination format."},
   "vaultTypeUnavailable": {"message": "Your vault policy restricts this item type."},
@@ -1336,6 +1347,9 @@
   "vaultPasswordHistory": {
     "message": "Password history"
   },
+  "vaultShowOldPasswords": { "message": "Show passwords" },
+  "vaultHideOldPasswords": { "message": "Hide passwords" },
+  "vaultHistoryDateUnavailable": { "message": "Date unavailable" },
   "vaultAttachments": {
     "message": "Attachments"
   },
@@ -1393,38 +1407,11 @@
   "rvUnlockDetails": {
     "message": "Unlock additional fields"
   },
-  "uriMatchDetection": {
-    "message": "URI match detection"
-  },
-  "matchDefault": {
-    "message": "Default"
-  },
   "matchDomain": {
     "message": "Base domain"
   },
   "matchHost": {
     "message": "Host"
-  },
-  "matchStartsWith": {
-    "message": "Starts with"
-  },
-  "matchExact": {
-    "message": "Exact"
-  },
-  "matchRegex": {
-    "message": "Regular expression"
-  },
-  "matchNever": {
-    "message": "Never"
-  },
-  "loginPageAutofill": {
-    "message": "Autofill on page load"
-  },
-  "autofillYes": {
-    "message": "Enabled"
-  },
-  "autofillNo": {
-    "message": "Disabled"
   },
   "unsupportedLoginFormat": {
     "message": "This login uses an unsupported encryption version."

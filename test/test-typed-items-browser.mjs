@@ -108,7 +108,6 @@ try {
   }, { account, encoded: b64(userKey) });
   await page.reload();
   const button = name => page.getByRole('button', { name, exact: true });
-  const expand = selector => page.locator('details:not([open])').filter({ has: page.locator(selector) }).locator('summary').click();
   const open = async name => {
     const card = page.locator('.login-card').filter({ has: page.getByRole('heading', { name, exact: true }) });
     await card.getByRole('button', { name: 'View', exact: true }).click();
@@ -132,7 +131,7 @@ try {
     const name = 'Browser ' + key, notes = 'Notes for ' + key;
     await newForm(type);
     await page.locator('#save-name').fill(name);
-    await expand('#save-notes');
+    assert.ok(await page.locator('#save-notes').isVisible(), 'notes are visible as soon as the editor opens');
     await page.locator('#save-notes').fill(notes);
     for (const [field, value] of Object.entries(values)) await page.locator('#typed-' + field).fill(value);
     if (type === 5) {
@@ -170,7 +169,6 @@ try {
     await open(name);
     await button('Edit').click();
     const changed = 'Updated ' + key;
-    if (editField === 'notes') await expand('#save-notes');
     await page.locator(editField === 'notes' ? '#save-notes' : '#typed-' + editField).fill(changed);
     const edited = await submit();
     assert.equal(edited.method + ' ' + edited.path, 'PUT /api/ciphers/' + created.id);
@@ -180,7 +178,6 @@ try {
   }
 
   const chooseOrganization = async () => {
-    await expand('#save-owner');
     await page.locator('#save-owner').selectOption(orgId);
     await page.getByRole('checkbox', { name: 'Team collection', exact: true }).check();
   };
@@ -205,7 +202,6 @@ try {
   await button('Edit').click();
   assert.equal(await page.locator('#save-name:enabled, #typed-firstName:enabled').count(), 0);
   assert.equal(await button('Delete').count(), 0);
-  await expand('#save-favorite');
   await page.locator('#save-favorite').check();
   await page.locator('#save-folder').selectOption(folderId);
   const partial = await submit();

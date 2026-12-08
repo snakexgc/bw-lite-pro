@@ -166,10 +166,10 @@ async function selectedCipher(local, summary) {
   return { raw, profile };
 }
 
-export async function vaultItemIsCurrent(local, summary, automatic = false) {
+export async function vaultItemIsCurrent(local, summary) {
   try {
-    const { raw } = await selectedCipher(local, summary);
-    return !automatic || (!summary.autofillDisabled && raw.login?.autofillOnPageLoad !== false);
+    await selectedCipher(local, summary);
+    return true;
   }
   catch { return false; }
 }

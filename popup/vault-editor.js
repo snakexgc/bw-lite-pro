@@ -12,8 +12,10 @@ import { readLoginOptions } from '../vault/login-options.js';
 import { allowedItemType, types } from '../vault/item-types.js';
 import { loginReviewFields } from './login-review-fields.js';
 import { generatorHistory, generatorPolicies } from './generator.js';
-import { canDeleteLogin, loginHistoryView } from '../vault/login-details.js';
+import { canDeleteLogin } from '../vault/login-details.js';
+import { loginHistoryView } from './login-history.js';
 import { itemShareButton, prepareItemShares } from './item-share.js';
+import { editorActions, editorBody, editorSection } from './editor-layout.js';
 
 const openEdit = async (i, confirmed) => (i.reprompt && !confirmed ? repromptView(i, () => openEdit(i, true).catch((e) => status(errorText(e)))) : editView(await loadItem(i, 'review')));
 
@@ -79,7 +81,8 @@ async function editView(item, accountId) {
   const readOnly = item?.raw.edit === false;
   const site = popup.host ? new URL(popup.tab.url).origin : '';
   const extra = loginReviewFields({ h, field, t, item, values: {}, capturedUrl: site, options,
-    manual: true, showAutofill: popup.settings.autoFill !== false });
+    manual: true });
+  const { credentials, favorite, personalFiling, placement, sections } = extra.editor;
   let generatedFor, unconfirmed = false;
   let selection = 0;
   if (target) target.addEventListener('change', async () => {
@@ -90,6 +93,7 @@ async function editView(item, accountId) {
     if (generatedFor && generatedFor !== target.value) {
       pass.value = '';
       pass.type = 'password';
+      show.textContent = t('show');
       generatedFor = undefined;
     }
     try {
@@ -114,7 +118,7 @@ async function editView(item, accountId) {
   }, t('deleteButton'));
   const controls = h('fieldset', { className: 'review-advanced' });
   const cancel = h('button', { type: 'button', onclick: vaultView }, t('cancel'));
-  const form = h('form', { id: 'edit-login', autocomplete: 'off',
+  const form = h('form', { id: 'edit-login', className: 'vault-editor', autocomplete: 'off',
     onsubmit: (e) => {
       e.preventDefault();
       if (btn.disabled) return;
@@ -153,9 +157,9 @@ async function editView(item, accountId) {
   } }, t('show'));
   const typePicker = !item && (await import('./typed-editor.js')).itemTypePicker(1, () => owner()?.id, metadata, message => { err.textContent = message; });
   if (popup.viewVersion !== before) return;
-  controls.append(...[
-    target && field(t('vault'), target), typePicker,
-    field(t('nameLabel'), name), field(t('username'), user),
+  const itemDetails = editorSection(t('editorItemDetails'), favorite, typePicker, field(t('nameLabel'), name),
+    target && field(t('vault'), target), placement);
+  const loginDetails = editorSection(t('editorLoginCredentials'), null, field(t('username'), user),
     h('div', { className: 'review-password' }, h('label', { htmlFor: pass.id }, t('password')), h('div', { className: 'inline' }, pass, !hidden && show,
       !hidden && !readOnly && h('button', { type: 'button', onclick: e => run(e.currentTarget, err, async () => {
         const account = owner();
@@ -176,19 +180,21 @@ async function editView(item, accountId) {
         generatedFor = account.id;
         pass.value = value;
         pass.type = 'text';
+        show.textContent = t('hidePassword');
       }) }, t('generate')))),
-    extra.websites, ...extra.sections,
-  ].filter(Boolean));
+    ...credentials);
+  controls.append(itemDetails, loginDetails, ...sections.filter(Boolean));
   if (readOnly) {
     for (const el of controls.querySelectorAll('input, textarea, select, button')) {
       if (el.matches('textarea, input:not([type=checkbox])')) el.readOnly = true;
       else if (!el.classList.contains('reveal')) el.disabled = true;
     }
   }
-  form.append(controls, ...(extra.personalFiling ? [extra.personalFiling] : []), ...(item ? loginHistoryView({ item, h, t, errorText,
-    loadHistory: async () => (await loadItem(item, 'history')).history }) : []),
-    err, h('div', { className: 'inline review-actions' }, btn, cancel, item && canDeleteLogin(item.raw) && del, item && itemShareButton(item, shares?.get(item), true)));
-  showView(title(item ? t('editLogin') : t('addLogin')), item && popup.accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a)), form);
+  const history = item ? loginHistoryView(item, async () => (await loadItem(item, 'history')).history) : [];
+  const accountTag = item && popup.accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a));
+  form.append(editorBody(title(item ? t('editLogin') : t('addLogin')), [personalFiling, controls, ...history], accountTag),
+    editorActions(err, btn, cancel, item && itemShareButton(item, shares?.get(item), true), item && canDeleteLogin(item.raw) && del));
+  showView(form);
   popup.editingItem = item;
   name.focus();
 }

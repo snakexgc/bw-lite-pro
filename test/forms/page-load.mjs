@@ -28,8 +28,9 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
       server: 'https://vault.example.test', lastSync: Date.now() }], autoFill: true,
       'test:c:one': { id: item.id, type: 1, name: await bw.encrypt(item.name, key),
         login: { username: await bw.encrypt(item.username, key), password: await bw.encrypt(item.password, key),
-          totp: await bw.encrypt(item.totp, key), uris: [{ uri: await bw.encrypt(uri, key) }] } } });
-    await chrome.storage.session.set({ 'test:key': bw.b64(key), 'test:summary8': JSON.stringify([bw.toVaultSummary(item)]) });
+          totp: await bw.encrypt(item.totp, key), uris: [{ uri: await bw.encrypt(uri, key) }], autofillOnPageLoad: false } } });
+    const legacySummary = { ...bw.toVaultSummary(item), autofillDisabled: true };
+    await chrome.storage.session.set({ 'test:key': bw.b64(key), 'test:summary8': JSON.stringify([legacySummary]) });
   }, savedUri);
   await setup.close();
   await context.route(url => url.protocol === 'https:' && ['registration.example.test', 'accounts.example.test'].includes(url.hostname),
@@ -88,13 +89,22 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
     assert.equal(await site.locator('[autocomplete="username"]').inputValue(), 'Alice@example.test');
   }
 
+  const automatic = settings.getByRole('checkbox', { name: 'Automatically fill a single matching login on HTTPS pages', exact: true });
+  await automatic.uncheck();
+  await automatic.and(settings.locator(':enabled')).waitFor();
+  assert.equal(await settings.evaluate(async () => (await chrome.storage.local.get('autoFill')).autoFill), false);
+  await site.bringToFront();
+  await site.goto(origin + '/sign-in/');
+  await site.waitForTimeout(200); // This same form filled before the setting was turned off.
+  assert.equal(await site.locator('#password').inputValue(), '');
+
   await settings.evaluate(async savedUri => {
     const bw = await import('/platform/bitwarden.js');
     const stored = await chrome.storage.session.get(['test:key', 'test:summary8']);
     const key = bw.unb64(stored['test:key']);
     const recent = { id: 'recent', a: 'test', name: 'Recent account', username: 'recent@example.test',
       password: 'recent-password', uris: [savedUri] };
-    await chrome.storage.local.set({ autoFill: false, used: { 'test:recent': Date.now() },
+    await chrome.storage.local.set({ used: { 'test:recent': Date.now() },
       'test:c:recent': { id: recent.id, type: 1, name: await bw.encrypt(recent.name, key),
         login: { username: await bw.encrypt(recent.username, key), password: await bw.encrypt(recent.password, key),
           uris: [{ uri: await bw.encrypt(savedUri, key) }] } } });

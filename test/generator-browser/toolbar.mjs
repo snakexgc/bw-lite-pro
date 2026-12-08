@@ -174,7 +174,32 @@ export async function checkToolbarLayout(driver) {
   await select(popup, '.bar [title="Add login"]');
   await ready(popup, '#save-name');
   assert.deepEqual(await popup.evaluate(w => [w.innerWidth, w.innerHeight]), [480, 600]);
-  await select(popup, '.review-actions button[type="button"]');
+  const editorTextNodes = await popup.evaluate(w => [...w.document.querySelectorAll('main, .vault-editor > .main-scroll')]
+    .flatMap(node => [...node.childNodes]).filter(node => node.nodeType === w.Node.TEXT_NODE).map(node => node.textContent));
+  assert.deepEqual(editorTextNodes, [], 'the editor has no stray text around its heading or form');
+  const checkEditorFooter = async view => {
+    const layout = await view.evaluate(w => {
+      const form = w.document.querySelector('.vault-editor');
+      const bar = form.querySelector('.editor-actions');
+      const last = form.querySelector('.editor-section:last-child button');
+      const scroll = last.closest('.main-scroll') || form.closest('main');
+      const max = scroll.scrollHeight - scroll.clientHeight;
+      const stops = [0, max / 2, max].map(top => {
+        scroll.scrollTop = top;
+        const bounds = bar.getBoundingClientRect();
+        return { bottomGap: w.innerHeight - bounds.bottom, scrollTop: scroll.scrollTop,
+          coversBottom: [1, w.innerWidth / 2, w.innerWidth - 2].every(x => bar.contains(w.document.elementFromPoint(x, w.innerHeight - 1))) };
+      });
+      const lastBounds = last.getBoundingClientRect();
+      return { stops, lastVisible: lastBounds.top >= scroll.getBoundingClientRect().top && lastBounds.bottom <= bar.getBoundingClientRect().top };
+    });
+    assert.ok(layout.stops.at(-1).scrollTop > 0, 'the test scrolls a long form');
+    assert.ok(layout.stops.every(stop => Math.abs(stop.bottomGap) < 1), 'the action bar reaches the viewport bottom: ' + JSON.stringify(layout.stops));
+    assert.ok(layout.stops.every(stop => stop.coversBottom), 'the action bar covers the bottom from edge to edge');
+    assert.ok(layout.lastVisible, 'the last field can be scrolled fully above the action bar');
+  };
+  await checkEditorFooter(popup);
+  await select(popup, '.editor-actions button[type="button"]');
   await ready(popup, '#search');
   for (const [target, content] of [['.nav-generator', '.generator-result'], ['.generator-history-link', '.generator-history-list li'], ['.nav-vault', '#search']]) {
     await select(popup, target);
@@ -203,4 +228,8 @@ export async function checkToolbarLayout(driver) {
   await driver.locator('#appearance-settings').scrollIntoViewIfNeeded();
   assert.ok(await driver.locator('.main-scroll').evaluate(area => area.scrollTop > 0));
   assert.deepEqual(await measure(window), compact, 'settings scrolls within the same compact viewport');
+  await button(nav(driver), 'Vault').click();
+  await driver.getByTitle('Add login', { exact: true }).click();
+  await driver.locator('#save-name').waitFor();
+  await checkEditorFooter(window);
 }

@@ -13,11 +13,11 @@ Choose **Default URI match detection** under **Settings → Autofill**.
 | Host (default) | The full hostname and port |
 | Host and path | The full hostname, port, and exact path, ignoring query parameters and fragments |
 
-The setting applies to autofill on page load. It matches a saved HTTPS address and respects any stricter URI rule on that address. The popup, field menu and keyboard shortcut use the saved login’s URI rules and equivalent domains.
+The setting applies to autofill on page load. It matches a saved HTTPS address and respects any stricter Bitwarden URI rule already stored with that address. The popup, field menu and keyboard shortcut use the saved login’s URI rules and equivalent domains. New websites added in bw lite+ use the default rule.
 
-Base-domain matching follows the Public Suffix List, which keeps sites such as `alice.github.io` and `bob.github.io` separate. It also follows Bitwarden’s exclusion for `script.google.com`. To use a login specifically on that host, save its address with the **Host** or **Exact** URI rule.
+Base-domain matching follows the Public Suffix List, which keeps sites such as `alice.github.io` and `bob.github.io` separate. It also follows Bitwarden’s exclusion for `script.google.com`. To use a login specifically on that host, set the **Host** or **Exact** URI rule in Bitwarden and sync bw lite+.
 
-Automatic filling requires a same-origin form destination. It preserves existing input and leaves submission to you. To turn it off, open **Settings** and clear **Automatically fill a single matching login on HTTPS pages** under **Autofill**.
+Automatic filling requires a same-origin form destination. It preserves existing input and leaves submission to you. Use **Automatically fill a single matching login on HTTPS pages** under **Settings → Autofill** to turn page-load filling on or off for bw lite+. Any per-entry page-load preference stored in the vault is preserved for other clients.
 
 ## Choose a login
 

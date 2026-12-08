@@ -82,8 +82,7 @@ async function readLogin(c, key, purpose, profile, stamp) {
   const display = { ...base, name, username, ...uris, passkeys, uriStamp: stamp ?? await uriSourceStamp(c, profile) };
   if (purpose === 'summary') {
     const summary = { ...display, favorite: !!c.favorite, note: !!source.notes || undefined, hasPassword: !!l.password || undefined,
-      hasTotp: !!l.totp || undefined, hasFields: source.fields?.some(fillable) || undefined,
-      autofillDisabled: l.autofillOnPageLoad === false || undefined };
+      hasTotp: !!l.totp || undefined, hasFields: source.fields?.some(fillable) || undefined };
     if (!isSummary(summary)) throw protocolError('invalidVaultCache', 'Invalid vault cache');
     return summary;
   }
@@ -106,7 +105,8 @@ async function readLogin(c, key, purpose, profile, stamp) {
     organizationId: c.organizationId ?? null, collectionIds: cipherCollectionIds(c) || [], folderId: c.folderId ?? null,
     favorite: !!c.favorite, autofillOnPageLoad: l.autofillOnPageLoad ?? null,
     httpAuthenticationEnabled: l.httpAuthenticationEnabled === true, hasPasskey: !!l.fido2Credentials?.length,
-    passkeyCreatedAt, passkeyDetails, historyCount: hidden ? 0 : source.passwordHistory?.length ?? 0,
+    passkeyCreatedAt, passkeyDetails,
+    passwordHistoryDates: !hidden && Array.isArray(source.passwordHistory) ? source.passwordHistory.map(row => row?.lastUsedDate) : [],
     passwordRevisionDate: l.password ? l.passwordRevisionDate : undefined,
     attachments: await attachmentDetails(c.attachments, field => decStr(field, key)) };
 }

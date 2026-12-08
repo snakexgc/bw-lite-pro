@@ -201,9 +201,10 @@ assert.deepEqual(argonLogin.userKey, reg2.userKey);
 console.log('argon2id login ok');
 
 if (process.argv.includes('--browser')) {
-  // Official clients also store Steam authenticator URIs. A client that cannot
-  // generate these codes must still allow edits to the rest of the login.
-  await bw.saveCipher(s, r.userKey, synced, { ...synced, totp: 'steam://JBSWY3DPEHPK3PXP' });
+  // Seed settings from other clients before editing the entry in the extension.
+  const uris = synced.uris.map((uri, index) => ({ uri, match: index === 1 ? 3 : null }));
+  await bw.saveCipher(s, r.userKey, synced, { ...synced, totp: 'steam://JBSWY3DPEHPK3PXP',
+    review: { uris, autofillOnPageLoad: false } });
   const { browserChecks } = await import('./test-browser.mjs');
   await browserChecks({ server: SERVER, email, secondEmail: email2, masterPassword: PASSWORD,
     requireReprompt: item => bw.api(s, `/ciphers/${item.id}`, 'PUT', { ...item.raw, reprompt: 1, encryptedFor: me }),
