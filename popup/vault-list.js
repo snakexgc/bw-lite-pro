@@ -4,7 +4,7 @@ import { byName, keyIsCurrent, locked, rank, unlocked } from './accounts.js';
 import { syncAll } from './vault-sync.js';
 import { catalogFields } from '../vault/catalog-view.js';
 import { editView, repromptView } from './vault-editor.js';
-import { local, popup } from './state.js';
+import { detached, local, popup } from './state.js';
 import { catalogDetail, catalogItems, invalidateCatalog } from '../vault/item-catalog.js';
 import { readLoginOptions } from '../vault/login-options.js';
 import { clearListWork, showMainTab, showRememberedView } from './navigation.js';
@@ -19,7 +19,7 @@ import { itemShareButton, prepareItemShares } from './item-share.js';
 import { matchVaultSearch, parseVaultQuery, vaultSearchValues } from '../vault/search.js';
 import { runVaultRegex, vaultSearchField } from './search-field.js';
 
-let selectedVaultGroup = 'active';
+let selectedVaultGroup = 'active', filterTabId;
 
 function vaultSyncTitle() {
   const last = Math.min(...unlocked().map(a => a.lastSync || 0));
@@ -89,7 +89,16 @@ export function catalogStorageChanged(changes) {
 
 function vaultView(restored) {
   if (popup.passkeyRequest) return passkeyView();
-  if (restored?.screen === 'vault') {
+  const tab = popup.tab;
+  // Keep a search when reopening the same tab, without hiding another tab's suggestions.
+  // A detached window inherits the filter, but never a fill target.
+  const tabId = detached ? restored?.tabId ?? filterTabId : tab?.id;
+  if (filterTabId !== tabId) {
+    filterTabId = tabId;
+    popup.query = '';
+    selectedVaultGroup = 'active';
+  }
+  if (restored?.screen === 'vault' && restored.tabId === tabId) {
     if (typeof restored.query === 'string') popup.query = restored.query;
     if (restored.searchModes) Object.assign(popup.searchModes, restored.searchModes);
     if (['active', 'archive', 'trash'].includes(restored.group)) selectedVaultGroup = restored.group;
@@ -97,11 +106,12 @@ function vaultView(restored) {
   popup.saveOffer = null;
   ++popup.reviewRead;
   const multi = popup.accounts.length > 1;
-  const siteFor = loginsBySite(popup.vault, popup.tabSites, i => popup.equiv.get(i.a), rank, popup.settings.used);
+  const siteFor = loginsBySite(popup.vault, popup.tabSites, i => popup.equiv.get(i.a), rank, popup.settings.used, popup.settings.autoFillMatch);
   const here = [...siteFor.keys()];
   const topSite = popup.pageUrl?.startsWith('https://') && popup.tabSites.find(site => site.frameId === 0 && site.href === popup.pageUrl);
-  const fillHere = item => fill(item, (selected, code, guard) => fillTab(popup.tab.id, selected, popup.equiv.get(item.a), code, guard, siteFor.get(item)));
-  const readView = () => ({ screen: 'vault', query: popup.query, searchModes: { ...popup.searchModes }, group: selectedVaultGroup });
+  const fillHere = item => fill(item, (selected, code, guard) =>
+    fillTab(tab, selected, popup.equiv.get(item.a), code, guard, siteFor.get(item), popup.settings.autoFillMatch));
+  const readView = () => ({ screen: 'vault', tabId, query: popup.query, searchModes: { ...popup.searchModes }, group: selectedVaultGroup });
   let top, viewId;
   const remember = () => { viewId = cacheView(readView, viewId); };
   const search = vaultSearchField(popup.query, popup.searchModes, value => {
@@ -129,7 +139,7 @@ function vaultView(restored) {
     const pending = [];
     const section = (label, items, enterTarget, empty) => {
       const list = h('div', { className: 'list' });
-      pending.push(loginRows(list, items, { enterTarget, siteFor, topSite, fillHere,
+      pending.push(loginRows(list, items, { enterTarget, tab, siteFor, topSite, fillHere,
         openCatalogItem: item => openCatalogItem(item).catch(e => status(errorText(e))) }));
       return h('section', { className: 'vault-section', ariaLabel: label },
         h('h2', { className: 'section-heading' }, label, h('span', { className: 'section-count' }, String(items.length))),

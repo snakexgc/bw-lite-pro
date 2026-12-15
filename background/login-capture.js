@@ -60,7 +60,8 @@ async function submitted(sender, credentials, submittedHref) {
   if (!password) return storeOfferState(v, page.hostname, () => session.set({ [slot]: { at: now, username, origin, frameId: sender.frameId, registration } }));
   if (registration && previousPassword) return;
 
-  const logins = forSite(v, page.href);
+  // Save/update detection is independent of the autofill suggestion preference.
+  const logins = forSite(v, page.href, 'domain');
   // Filter by site and username before comparing passwords. Without an old
   // password, multiple matches cannot yield a safe update target.
   const candidates = registration ? logins.filter(i => (i.username || '') === username && hasSavedOrigin(i, page.href))

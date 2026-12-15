@@ -6,13 +6,35 @@ import { readSource } from './environment.mjs';
 
 const item = (uris, m) => ({ uris, m });
 
-assert.ok(bw.matches(item(['https://accounts.google.com/login']), 'https://mail.google.com/'));
+const sameDomain = (login, url, equivalents) => bw.matches(login, url, equivalents, 'domain');
+assert.ok(sameDomain(item(['https://accounts.google.com/login']), 'https://mail.google.com/'));
+
+{
+  const page = new URL('https://key.example.test/#/login');
+  const addresses = ['key.example.test/', 'key.example.test/home', 'key.example.test:8443/', 'cert.example.test/'];
+  for (const [mode, expected] of [
+    [undefined, [true, true, false, false]], ['invalid', [true, true, false, false]],
+    ['domain', [true, true, true, true]], ['hostname', [true, true, true, false]],
+    ['host', [true, true, false, false]], ['hostPath', [true, false, false, false]],
+  ]) {
+    const entries = addresses.map(address => item(['https://' + address], [null]));
+    assert.deepEqual(entries.map(entry => bw.matches(entry, page.href, null, mode)), expected);
+    assert.deepEqual(entries.map(entry => bw.matchesAutoFill(entry, page, mode)), expected);
+  }
+  const mixed = item(['https://unrelated.test', 'https://cert.example.test'], [0, null]);
+  assert.equal(bw.matches(mixed, page.href), false, 'a missing URI rule inherits host even in a mixed entry');
+  const explicit = item(['https://cert.example.test'], [0]);
+  assert.equal(bw.matches(explicit, page.href, null, 'host'), true, 'an explicit base-domain rule overrides the suggestion default');
+  assert.equal(bw.matchesAutoFill(explicit, page, 'host'), false, 'an explicit rule cannot broaden unattended fill');
+  assert.equal(bw.matches(item(['https://cert.example.test'], [1]), page.href, null, 'domain'), false);
+  assert.equal(bw.matches(item([page.href], [5]), page.href, null, 'domain'), false);
+}
 
 const scriptPage = new URL('https://script.google.com/');
 
 const googleLogin = item(['https://accounts.google.com/login']);
 
-assert.equal(bw.matches(googleLogin, scriptPage.href), false);
+assert.equal(sameDomain(googleLogin, scriptPage.href), false);
 
 assert.equal(bw.matchesAutoFill(googleLogin, scriptPage, 'domain'), false);
 
@@ -20,7 +42,7 @@ assert.equal(bw.matches(item([scriptPage.href], [1]), scriptPage.href), true);
 
 assert.ok(bw.matches(item(['github.com']), 'https://github.com/login'));
 
-assert.ok(!bw.matches(item(['https://a.co.uk']), 'https://b.co.uk/'));
+assert.ok(!sameDomain(item(['https://a.co.uk']), 'https://b.co.uk/'));
 
 assert.ok(!bw.matches(item(['http://192.168.1.10']), 'http://10.0.1.10/'));
 
@@ -36,9 +58,9 @@ assert.ok(bw.isPublicSuffix('github.io'));
 
 assert.ok(!bw.isPublicSuffix('login.github.io'));
 
-assert.ok(!bw.matches(item(['https://alice.github.io']), 'https://bob.github.io/'));
+assert.ok(!sameDomain(item(['https://alice.github.io']), 'https://bob.github.io/'));
 
-assert.ok(!bw.matches(item(['https://alice.pages.dev']), 'https://bob.pages.dev/'));
+assert.ok(!sameDomain(item(['https://alice.pages.dev']), 'https://bob.pages.dev/'));
 
 assert.equal(bw.baseDomain('city.kawasaki.jp'), 'city.kawasaki.jp');
 
@@ -55,7 +77,7 @@ assert.ok(bw.isPublicSuffix('公司.cn'), 'Unicode PSL rules are normalized to I
 
 assert.equal(bw.baseDomain('alice.公司.cn'), 'alice.xn--55qx5d.cn');
 
-assert.ok(!bw.matches(item(['https://alice.公司.cn']), 'https://bob.公司.cn/'));
+assert.ok(!sameDomain(item(['https://alice.公司.cn']), 'https://bob.公司.cn/'));
 
 const ror = { origins: ['https://facebook.com', 'https://www.facebook.com', 'not a url', 'https://github.io', 'https://a.messenger.com', 'https://instagram.com', 'https://meta.com', 'https://muse.ai', 'https://sixth.example', 'https://www.instagram.com'] };
 
@@ -101,15 +123,16 @@ assert.ok(bw.matches(item(['https://example.com', 'https://x.org'], [5, null]), 
 // equivalent domains
 const eq = bw.equivalents([['youtube.com', 'google.com', 'google.co.uk']]);
 
-assert.ok(bw.matches(item(['https://accounts.google.com']), 'https://www.youtube.com/', eq));
+assert.ok(sameDomain(item(['https://accounts.google.com']), 'https://www.youtube.com/', eq));
+assert.ok(!bw.matches(item(['https://accounts.google.com']), 'https://www.youtube.com/', eq, 'host'));
 
-assert.ok(bw.matches(item(['https://google.co.uk']), 'https://accounts.google.com/', eq));
+assert.ok(sameDomain(item(['https://google.co.uk']), 'https://accounts.google.com/', eq));
 
-assert.ok(!bw.matches(item(['https://accounts.google.com']), 'https://www.youtube.com/'));
+assert.ok(!sameDomain(item(['https://accounts.google.com']), 'https://www.youtube.com/'));
 
 const transitive = bw.equivalents([['one.example', 'two.example'], ['two.example', 'three.example']]);
 
-assert.ok(bw.matches(item(['https://one.example']), 'https://three.example/', transitive));
+assert.ok(sameDomain(item(['https://one.example']), 'https://three.example/', transitive));
 
 assert.ok(!bw.matches({ bad: true }, 'https://example.com/'));
 
@@ -129,7 +152,7 @@ const perVaultEq = new Map([
 
 const grouped = [{ a: 'v1', id: 'one', uris: ['https://one.example'] }, { a: 'v2', id: 'two', uris: ['https://two.example'] }];
 
-assert.deepEqual(bw.forSite(grouped, 'https://shared.example/', (i) => perVaultEq.get(i.a), rank).map((i) => i.id), ['one']);
+assert.deepEqual(bw.forSite(grouped, 'https://shared.example/', i => perVaultEq.get(i.a), rank, {}, 'domain').map(i => i.id), ['one']);
 
 { // an edited URL keeps the match type of the URL in its place
   const k = crypto.getRandomValues(new Uint8Array(64)), realFetch = globalThis.fetch;
@@ -184,7 +207,10 @@ const fillTargets = [];
 
 const requestedFiles = [];
 
-globalThis.chrome = { scripting: { executeScript: async ({ target, files, func }) => {
+const targetTab = { id: 1, windowId: 2, active: true, url: 'https://example.com/login' };
+let foreground = targetTab;
+const tabs = { query: async ({ active, lastFocusedWindow }) => active && lastFocusedWindow ? [foreground] : [] };
+globalThis.chrome = { tabs, scripting: { executeScript: async ({ target, files, func }) => {
   fillCalls++;
   fillTargets.push(target);
   if (files) { requestedFiles.push(...files); return []; }
@@ -198,13 +224,13 @@ globalThis.chrome = { scripting: { executeScript: async ({ target, files, func }
 
 let authorized = false;
 
-assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => authorized), false);
+assert.equal(await fillTab(targetTab, { uris: ['https://example.com'] }, null, null, async () => authorized), false);
 
 assert.equal(fillCalls, 0, 'fill does not inject before the authorization guard');
 
 authorized = true;
 
-assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => authorized), 'login');
+assert.equal(await fillTab(targetTab, { uris: ['https://example.com'] }, null, null, async () => authorized), 'login');
 
 assert.deepEqual(fillTargets, [{ tabId: 1, allFrames: true }, { tabId: 1, allFrames: true }, { tabId: 1, documentIds: ['winner'] }],
   'fill checks every frame and gives the selected matching document the credentials');
@@ -213,11 +239,23 @@ const manifest = JSON.parse(await readSource('manifest.json'));
 
 assert.deepEqual(requestedFiles, manifest.content_scripts.find(s => s.all_frames && s.js.includes('autofill/content/inpage.js')).js);
 
-assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => true,
+assert.equal(await fillTab(targetTab, { uris: ['https://example.com'] }, null, null, async () => true,
   { frameId: 0, href: 'https://example.com/login' }), 'login');
 
 assert.deepEqual(fillTargets.at(-1), { tabId: 1, frameIds: [0] },
   'manual fill stays in the chosen document even if another matching frame now has focus');
+
+for (const change of [{ id: 2 }, { windowId: 3 }, { active: false }, { url: 'https://example.com/other' }, { pendingUrl: 'https://other.test/' }]) {
+  foreground = targetTab;
+  const before = fillCalls;
+  const result = await fillTab(targetTab, { uris: ['https://example.com'] }, null, null, async () => {
+    if (fillCalls === before + 2) foreground = { ...targetTab, ...change };
+    return true;
+  });
+  assert.equal(result, false, 'a switch or navigation after probing cancels the fill');
+  assert.equal(fillCalls, before + 2, 'only the scripts and form probe may reach the previous tab');
+}
+foreground = targetTab;
 
 globalThis.chrome.scripting.executeScript = async ({ files, target }) => {
   if (files) return [];
@@ -225,7 +263,7 @@ globalThis.chrome.scripting.executeScript = async ({ files, target }) => {
   return [{ frameId: 0, result: { href: 'http://example.com/login', score: 10, focused: true, token: 'form' } }];
 };
 
-assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null), false);
+assert.equal(await fillTab(targetTab, { uris: ['https://example.com'] }, null), false);
 
 globalThis.chrome.scripting.executeScript = async ({ files }) => files ? [] : [{ frameId: 0, documentId: 'top-document', result: null }];
 

@@ -13,7 +13,9 @@ Choose **Default URI match detection** under **Settings → Autofill**.
 | Host (default) | The full hostname and port |
 | Host and path | The full hostname, port, and exact path, ignoring query parameters and fragments |
 
-The setting applies to autofill on page load. It matches a saved HTTPS address and respects any stricter Bitwarden URI rule already stored with that address. The popup, field menu and keyboard shortcut use the saved login’s URI rules and equivalent domains. New websites added in bw lite+ use the default rule.
+The popup, toolbar count, field menu and keyboard shortcut use this setting for each saved address without its own URI rule. For example, with **Host** selected, a login saved for `https://mail.example.com` stays out of the suggestions on `https://admin.example.com` and `https://mail.example.com:8443`. A rule set on an individual address takes precedence for suggestions. Equivalent domains apply only to base-domain matches.
+
+On page load, automatic filling requires a saved HTTPS address that matches both the selected setting and any rule stored with that address. Equivalent domains cannot expand the scope of automatic filling. New websites added in bw lite+ use the default rule.
 
 Base-domain matching follows the Public Suffix List, which keeps sites such as `alice.github.io` and `bob.github.io` separate. It also follows Bitwarden’s exclusion for `script.google.com`. To use a login specifically on that host, set the **Host** or **Exact** URI rule in Bitwarden and sync bw lite+.
 
@@ -21,7 +23,7 @@ Automatic filling requires a same-origin form destination. It preserves existing
 
 ## Choose a login
 
-- Click a username or password field and choose an account, or open the popup and click **Fill** under **Autofill suggestions**. Suggestions use the entry’s Bitwarden URI match settings and equivalent domains. Each card below a field shows the username and the saved address that best matched the current page. The menu ranks matches by the username shown on the form, then by how closely the saved address matches the page. Recent use breaks ties. For an entry that requires your master password again, use the popup.
+- Click a username or password field and choose an account, or open the popup and click **Fill** under **Autofill suggestions**. Each card below a field shows the username and the saved address that best matched the current page. The menu ranks matches by the username shown on the form, then by how closely the saved address matches the page. Recent use breaks ties. For an entry that requires your master password again, use the popup.
 - Press **Ctrl+Shift+L** (**Cmd+Shift+L** on macOS) to fill the top matching login. For an embedded sign-in form, click the intended field first. The extension matches the embedded page’s own URL and shows its host in the popup when it differs from the main page. If the shortcut cannot choose between providers, it opens the picker.
 - On a recognized sign-up form, choose an account to fill its username, password and password confirmation. If you use the site’s **Show password** control, you can still fill a recognized password field manually. The site’s visibility setting stays in effect.
 

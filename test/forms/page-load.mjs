@@ -141,6 +141,14 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
   await menu.click({ position: { x: 12, y: 10 } });
   await site.waitForFunction(() => document.querySelector('#password').value !== '');
   assert.equal(await site.locator('#password').inputValue(), 'saved-password', 'typing the username moves that account to the first row');
+
+  await worker.evaluate(() => chrome.storage.local.set({ autoFillMatch: 'domain' }));
+  await site.goto('https://accounts.example.test/sign-in/');
+  await username.click();
+  await menu.waitFor();
+  await worker.evaluate(() => chrome.storage.local.set({ autoFillMatch: 'host' }));
+  await menu.waitFor({ state: 'detached' });
+  assert.equal(await site.locator('#password').inputValue(), '', 'narrowing to Host dismisses the sibling-domain menu without filling');
 });
 
 test('field suggestions wrap full URLs and preserve website Enter handling until a passkey or OTP is selected', async t => {

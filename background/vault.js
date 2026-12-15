@@ -118,7 +118,7 @@ async function readSelected(item, purpose, vault, automatic = false) {
   } finally { key.fill(0); }
 }
 
-const forSite = (v, url) => bw.forSite(v.items, url, (i) => v.equiv.get(i.a), v.rank, v.used);
+const forSite = (v, url, mode = v.autoFillMatch) => bw.forSite(v.items, url, i => v.equiv.get(i.a), v.rank, v.used, mode);
 
 const markUsed = (i, version = null) => {
   const job = usedWrite.catch(() => {}).then(async () => {

@@ -85,11 +85,11 @@ function totpButton(item) {
   return b;
 }
 
-async function reviewManualFill(item, site, button) {
+async function reviewManualFill(item, tab, site, button) {
   button.disabled = true;
   let selection;
   try {
-    selection = await prepareManualFill(popup.tab, site, item);
+    selection = await prepareManualFill(tab, site, item);
   } finally {
     button.disabled = false;
   }

@@ -9,7 +9,7 @@ function hasSavedOrigin(item, url) {
   return item.uris.some((uri, n) => {
     try {
       const saved = new URL(/^[a-z][\w+.-]*:\/\//i.test(uri) ? uri : `https://${uri}`);
-      return saved.origin === origin && bw.matches({ uris: [uri], m: [item.m?.[n]] }, url);
+      return saved.origin === origin && bw.matches({ uris: [uri], m: [item.m?.[n]] }, url, null, 'domain');
     } catch { return false; }
   });
 }
@@ -89,7 +89,7 @@ async function menu(sender, username, otp) {
     return saved === typed ? 3 : normalized === query ? 2 : normalized.startsWith(query) ? 1 : 0;
   };
   const matches = forSite(v, sender.url).filter(i => !i.reprompt && (!otp || i.hasTotp) && bw.allowsFillTransport(i, sender.url, v.equiv.get(i.a)))
-    .map(item => ({ item, user: usernameStrength(item.username), match: bw.bestMatchingUri(item, page, v.equiv.get(item.a)) }))
+    .map(item => ({ item, user: usernameStrength(item.username), match: bw.bestMatchingUri(item, page, v.equiv.get(item.a), v.autoFillMatch) }))
     .sort((a, b) => b.user - a.user || (b.match?.strength ?? 0) - (a.match?.strength ?? 0));
   const display = ({ item: i, match }) => ({
       k: `${i.a}:${i.id}`, username: i.username, uri: match?.uri, name: multi ? `${i.name} · ${v.accounts.find(a => a.id === i.a)?.label}` : i.name,
@@ -112,7 +112,7 @@ async function fillFromMenu(k, sender, otp) {
   const v = await vault();
   const version = v.version;
   const item = v.items.find((i) => `${i.a}:${i.id}` === k);
-  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, sender.url, v.equiv.get(item.a))
+  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, sender.url, v.equiv.get(item.a), v.autoFillMatch)
     || !bw.allowsFillTransport(item, sender.url, v.equiv.get(item.a))) return null;
   if (otp) {
     if (!item.hasTotp) return null;
@@ -129,11 +129,11 @@ async function fillFromMenu(k, sender, otp) {
 }
 
 async function handleAutofillCommand(command, tab) {
-  if (command !== 'autofill' || !http(tab?.url)) return;
+  if (command !== 'autofill' || !http(tab?.url) || tab.pendingUrl) return;
   const v = await vault();
   const version = v.version;
   const sites = await findFillSites(tab);
-  const found = loginsBySite(v.items.filter(i => !i.reprompt), sites, i => v.equiv.get(i.a), v.rank, v.used);
+  const found = loginsBySite(v.items.filter(i => !i.reprompt), sites, i => v.equiv.get(i.a), v.rank, v.used, v.autoFillMatch);
   const first = found.entries().next().value;
   if (!first) return chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
   const [item, site] = first;
@@ -144,7 +144,8 @@ async function handleAutofillCommand(command, tab) {
   const selected = await readSelected(item, 'fill', v).catch(() => null);
   if (!selected) return;
   const code = selected.data.totp ? (await bw.totp(selected.data.totp).catch(() => null))?.code || null : null;
-  if (await fillTab(tab.id, selected.data, v.equiv.get(item.a), code, selected.current, site) && version === stateVersion) await markUsed(item, version);
+  if (await fillTab(tab, selected.data, v.equiv.get(item.a), code, selected.current, site, v.autoFillMatch)
+    && version === stateVersion) await markUsed(item, version);
 }
 
 export { autoLogin, handleAutofillCommand, fillFromMenu, fillLocation, hasSavedOrigin, menu };

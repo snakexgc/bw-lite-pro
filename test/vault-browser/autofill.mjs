@@ -1,7 +1,85 @@
 import assert from 'node:assert/strict';
 import { loginFormHtml, items, login, openSitePopup, portal, region } from './fixtures.mjs';
 
+async function checkHostSuggestions(context, worker) {
+  const site = await context.newPage();
+  await site.route('**/*', route => route.fulfill({ contentType: 'text/html', body: loginFormHtml }));
+  await site.goto('https://accounts.example.test/login');
+  const popup = await openSitePopup(context, worker);
+  const suggestions = region(popup, 'Autofill suggestions');
+  const count = suggestions.locator('.section-count');
+  const tabId = await popup.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id);
+  const expectCount = async expected => {
+    await count.filter({ hasText: new RegExp('^' + expected + '$') }).waitFor();
+    await popup.waitForFunction(async ({ tabId, text }) => await chrome.action.getBadgeText({ tabId }) === text,
+      { tabId, text: expected ? String(expected) : '' }, { polling: 100 });
+  };
+  assert.equal(await count.innerText(), '3', 'the default host rule excludes sibling subdomains');
+  await expectCount(3);
+  assert.deepEqual((await suggestions.locator('.login-username').allTextContents()).sort(),
+    [items[0].username, items[1].username, 'teammate'].sort());
+  await worker.evaluate(() => chrome.storage.local.set({ autoFillMatch: 'domain' }));
+  await expectCount(8);
+  await worker.evaluate(() => chrome.storage.local.set({ autoFillMatch: 'host' }));
+  await expectCount(3);
+  await site.goto('https://accounts.example.test:8443/login');
+  await expectCount(0);
+  await worker.evaluate(() => chrome.storage.local.set({ autoFillMatch: 'hostname' }));
+  await expectCount(3);
+  await site.goto(portal);
+  await expectCount(0);
+  await popup.close();
+  await site.close();
+}
+
+async function checkActiveTab(context, worker) {
+  const studio = items.find(item => item.id === 'studio');
+  const used = await worker.evaluate(async () => (await chrome.storage.local.get('used')).used);
+  await worker.evaluate(() => chrome.storage.local.set({ autoFill: false }));
+  const studioTab = await context.newPage(), portalTab = await context.newPage();
+  for (const page of [studioTab, portalTab]) {
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: loginFormHtml }));
+  }
+  await studioTab.goto(studio.uris[0]);
+  await portalTab.goto(portal);
+  const popup = await openSitePopup(context, worker);
+  const suggestions = region(popup, 'Autofill suggestions');
+  const studioUser = suggestions.getByText(studio.username, { exact: true });
+  await suggestions.getByText(items[1].username, { exact: true }).waitFor();
+
+  await studioTab.bringToFront();
+  await studioUser.waitFor();
+  assert.equal(await suggestions.locator('.section-count').innerText(), '1');
+  await studioTab.goto('https://unrelated.other.test/login');
+  await suggestions.locator('.section-count').filter({ hasText: /^0$/ }).waitFor();
+  await studioTab.goto(studio.uris[0]);
+  await studioUser.waitFor();
+
+  await portalTab.goto(portal + '?background');
+  assert.deepEqual(await suggestions.locator('.login-username').allTextContents(), [studio.username]);
+  const fill = suggestions.getByRole('button', { name: 'Fill', exact: true });
+  await Promise.all([popup.waitForEvent('close'), fill.click()]);
+  assert.equal(await studioTab.locator('[autocomplete="username"]').inputValue(), studio.username);
+  assert.equal(await studioTab.locator('[type="password"]').inputValue(), studio.password);
+  assert.equal(await portalTab.locator('[autocomplete="username"]').inputValue(), '');
+  assert.equal(await portalTab.locator('[type="password"]').inputValue(), '');
+  await Promise.all([studioTab.close(), portalTab.close()]);
+  await worker.evaluate(used => used ? chrome.storage.local.set({ used }) : chrome.storage.local.remove('used'), used);
+}
+
 export async function checkSiteAutofill(context, worker) {
+  try {
+    await checkHostSuggestions(context, worker);
+    // These scenarios intentionally use a portal and logins on sibling hosts.
+    await worker.evaluate(() => chrome.storage.local.set({ autoFillMatch: 'domain' }));
+    await checkActiveTab(context, worker);
+    await checkPortalAutofill(context, worker);
+  } finally {
+    await worker.evaluate(() => chrome.storage.local.remove('autoFillMatch'));
+  }
+}
+
+async function checkPortalAutofill(context, worker) {
   const embedded = 'https://widget.partner.test/form';
   await context.route(portal, route => route.fulfill({ contentType: 'text/html', body: loginFormHtml + `<iframe src="${embedded}"></iframe>` }));
   await context.route(embedded, route => route.fulfill({ contentType: 'text/html', body: loginFormHtml }));

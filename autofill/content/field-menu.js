@@ -216,7 +216,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) closeMenu(); });
   chrome.runtime.onMessage?.addListener(m => {
     if (!m?.bwliteRecheck) return;
-    if (menu?.getAttribute('data-bwlite-menu') !== 'otp' && !globalThis.bwliteHasPendingPasskey?.()) return;
+    if (!menu && !globalThis.bwliteHasPendingPasskey?.()) return;
     closeMenu();
     globalThis.bwliteRefreshPasskeys();
   });

@@ -41,23 +41,35 @@ function equivalents(groups) {
   return out;
 }
 
-// Per saved URI, its match type as in Bitwarden: null/0 base domain (or an equivalent one), 1 host (with port),
-// 2 starts with, 3 exact, 4 regular expression, 5 never.
-function matches(item, url, equiv) {
+const autoFillMatchModes = ['domain', 'hostname', 'host', 'hostPath'];
+const normalizeAutoFillMatch = value => autoFillMatchModes.includes(value) ? value : 'host';
+
+function matchesHost(saved, page, mode) {
+  return saved.hostname === page.hostname && (mode === 'hostname' || saved.port === page.port)
+    && (mode !== 'hostPath' || saved.pathname === page.pathname);
+}
+
+// Only an unset URI rule inherits the preference. In particular, 0 explicitly
+// requests base-domain matching, including the account's equivalent domains.
+function matches(item, url, equiv, mode) {
   if (!item || !Array.isArray(item.uris)) return false;
   let page;
   try { page = new URL(url); } catch { return false; }
-  const site = baseDomain(page.hostname);
   return item.uris.some((u, n) => {
     try {
-      switch (item.m?.[n] ?? 0) {
+      const rule = item.m?.[n] ?? normalizeAutoFillMatch(mode);
+      switch (rule) {
+        case 'domain':
         case 0: {
           // The official browser client excludes Google Apps Script from domain matches.
           if (normalizeHost(page.hostname) === 'script.google.com') return false;
-          const d = domainOf(u);
+          const site = baseDomain(page.hostname), d = domainOf(u);
           return !!d && (d === site || !!equiv?.get(site)?.has(d));
         }
-        case 1: return toURL(u).host === page.host;
+        case 'hostname':
+        case 'hostPath':
+        case 'host':
+        case 1: return matchesHost(toURL(u), page, rule);
         case 2: return url.startsWith(u);
         case 3: return url === u;
         case 4: return new RegExp(u, 'i').test(url);
@@ -70,12 +82,12 @@ function matches(item, url, equiv) {
 }
 
 // Return the saved address that best explains why the field menu matched.
-function bestMatchingUri(item, page, equiv) {
+function bestMatchingUri(item, page, equiv, mode) {
   const domain = baseDomain(page.hostname);
   let best;
   for (const [index, uri] of item.uris.entries()) {
     const strategy = item.m?.[index];
-    if (!matches({ uris: [uri], m: [strategy] }, page.href, equiv)) continue;
+    if (!matches({ uris: [uri], m: [strategy] }, page.href, equiv, mode)) continue;
     best ??= { uri, strength: 0 };
     if (strategy === 4) continue;
     let saved;
@@ -97,10 +109,6 @@ function bestMatchingUri(item, page, equiv) {
   return best;
 }
 
-const autoFillMatchModes = ['domain', 'hostname', 'host', 'hostPath'];
-
-const normalizeAutoFillMatch = value => autoFillMatchModes.includes(value) ? value : 'host';
-
 // Page-load autofill requires a concrete saved HTTPS address. The global
 // setting defines its scope, and an explicit per-URI rule can narrow it further.
 function matchesAutoFill(item, page, mode) {
@@ -112,11 +120,9 @@ function matchesAutoFill(item, page, mode) {
     let saved;
     try { saved = toURL(uri); } catch { return false; }
     if (saved.protocol !== 'https:') return false;
-    if (domain ? baseDomain(saved.hostname) !== domain : saved.hostname !== page.hostname) return false;
-    if (!domain && mode !== 'hostname' && saved.port !== page.port) return false;
-    if (mode === 'hostPath' && saved.pathname !== page.pathname) return false;
+    if (domain ? baseDomain(saved.hostname) !== domain : !matchesHost(saved, page, mode)) return false;
     if (strategy == null && mode !== 'domain') return true;
-    return matches({ uris: [uri], m: [strategy] }, page.href);
+    return matches({ uris: [uri], m: [strategy] }, page.href, null, mode);
   });
 }
 
@@ -131,13 +137,15 @@ function allowsFillTransport(item, href, equiv) {
     if (strategy === 5) return false;
     try {
       const saved = toURL(uri);
-      return saved.protocol === 'https:' && (saved.hostname === page.hostname || matches({ uris: [uri], m: [strategy] }, page.href, equiv));
+      // A narrower suggestion preference must never relax the HTTPS downgrade check.
+      return saved.protocol === 'https:' && (saved.hostname === page.hostname || matches({ uris: [uri], m: [strategy] }, page.href, equiv, 'domain'));
     } catch { return false; }
   });
 }
 
 // The logins for a page, best first: last used (used: {'account:cipher': time}), then vault order (rank).
-const forSite = (items, url, equiv, rank, used = {}) => (Array.isArray(items) ? items : []).filter((i) => matches(i, url, typeof equiv === 'function' ? equiv(i) : equiv))
+const forSite = (items, url, equiv, rank, used = {}, mode) => (Array.isArray(items) ? items : [])
+  .filter(i => matches(i, url, typeof equiv === 'function' ? equiv(i) : equiv, mode))
   .sort((x, y) => (used[`${y.a}:${y.id}`] || 0) - (used[`${x.a}:${x.id}`] || 0) || rank(x.a) - rank(y.a));
 
 export { allowsFillTransport, bestMatchingUri, domainOf, equivalents, forSite, matches, matchesAutoFill, normalizeAutoFillMatch };

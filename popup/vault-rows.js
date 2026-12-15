@@ -3,7 +3,6 @@ import { catalogRow } from '../vault/catalog-view.js';
 import { acct, rank } from './accounts.js';
 import { reviewManualFill, totpButton } from './autofill.js';
 import { copy, h, status } from './dom.js';
-import { popup } from './state.js';
 import { openEdit, repromptView } from './vault-editor.js';
 import { loadItem } from './vault-actions.js';
 
@@ -13,7 +12,7 @@ const vaultTag = (id) => h('span', { className: 'vault', title: t('vault') }, h(
 
 const quiet = (text, title, onclick) => h('button', { className: 'quiet', title, onclick }, text);
 
-function loginRow(i, share, { enterTarget, siteFor, topSite, fillHere }) {
+function loginRow(i, share, { enterTarget, tab, siteFor, topSite, fillHere }) {
   return h('div', { className: 'row login-account' },
     h('div', { className: 'info login-identity' },
       h('span', { className: 'login-username', title: i.username }, i.username || t('noUsername')),
@@ -21,7 +20,7 @@ function loginRow(i, share, { enterTarget, siteFor, topSite, fillHere }) {
     h('div', { className: 'actions' },
       (siteFor.has(i) || (topSite && i.viewPassword !== false)) && h('button', {
         className: 'login-fill', title: i === enterTarget ? t('fillEnter') : t('fill'),
-        onclick: e => siteFor.has(i) ? fillHere(i) : reviewManualFill(i, topSite, e.currentTarget).catch(e => status(errorText(e))),
+        onclick: e => siteFor.has(i) ? fillHere(i) : reviewManualFill(i, tab, topSite, e.currentTarget).catch(e => status(errorText(e))),
       }, t('fill')),
       i.username && quiet(t('userButton'), t('copyUsername'), (e) => copy(e.target, i.username)),
       i.hasPassword && i.viewPassword !== false && quiet(t('passwordButton'), t('copyPassword'), e => {
@@ -31,7 +30,7 @@ function loginRow(i, share, { enterTarget, siteFor, topSite, fillHere }) {
           : copyPassword().catch(error => status(errorText(error)));
       }),
       quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e)))), share),
-    siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(popup.pageUrl).origin
+    siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(tab.url).origin
       && h('small', { className: 'login-frame-host' }, new URL(siteFor.get(i).href).host),
     (i.hasTotp || i.passkeys?.length || i.note) && h('small', { className: 'login-meta' },
       i.hasTotp && totpButton(i), i.passkeys?.length && h('span', {}, t('passkey')),

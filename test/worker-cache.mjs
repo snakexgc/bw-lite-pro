@@ -58,6 +58,13 @@ assert.equal(menu[0].username, 'u', 'one corrupt account must not hide another a
     ];
     await seedBackgroundItems('b', [...addresses.map(a => ({ ...entry, ...a, username: a.id })), exact]);
     await localStore.set({ autoFillMatch: 'hostPath', used: { 'b:sibling': 10, 'b:origin': 9 } });
+    assert.deepEqual(await choices(), ['wanted-user', 'path', 'regex']);
+    await localStore.set({ autoFillMatch: 'host' });
+    assert.deepEqual(await choices(), ['wanted-user', 'path', 'prefix', 'origin', 'regex']);
+    assert.equal(await sendRuntime({ bwliteFillKey: 'b:sibling' }, target), null, 'a sibling cannot be filled from a stale menu');
+    await localStore.set({ autoFillMatch: 'hostname' });
+    assert.deepEqual(await choices(), ['wanted-user', 'path', 'prefix', 'origin', 'hostname', 'regex']);
+    await localStore.set({ autoFillMatch: 'domain' });
     assert.deepEqual(await choices(), ['wanted-user', 'path', 'prefix', 'origin', 'hostname', 'sibling', 'never', 'regex']);
     const byUsername = new Map((await suggestions()).map(({ username, uri }) => [username, uri]));
     assert.equal(byUsername.get('wanted-user'), savedUri);
@@ -101,13 +108,18 @@ await seedBackgroundItems('a', [{ id: 'a1', name: 'A', username: 'a', password: 
 
 await seedBackgroundItems('b', [{ id: 'b1', name: 'B', username: 'b', password: 'p', uris: ['https://two.example'] }]);
 
-const perAccountMenu = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://shared.example/login' });
-
-assert.deepEqual(perAccountMenu.map((i) => i.username), ['a'], 'equivalent domains stay scoped to their account');
+const perAccountMenu = () => sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://shared.example/login' });
+assert.deepEqual(await perAccountMenu(), [], 'equivalent domains do not broaden the default Host rule');
+await localStore.set({ autoFillMatch: 'domain' });
+assert.deepEqual((await perAccountMenu()).map(i => i.username), ['a'], 'equivalent domains stay scoped to their account');
+await localStore.remove('autoFillMatch');
 
 {
-  const frameUrl = 'https://one.example/signin';
+  let frameUrl = 'https://one.example/signin';
   const scripted = chrome.scripting.executeScript;
+  const query = chrome.tabs.query;
+  const tab = { id: 7, windowId: 1, active: true, url: 'https://portal.example/' };
+  chrome.tabs.query = async () => [tab];
   const targetFrames = [];
   chrome.scripting.executeScript = async ({ target, files, args }) => {
     if (files) return [];
@@ -120,12 +132,19 @@ assert.deepEqual(perAccountMenu.map((i) => i.username), ['a'], 'equivalent domai
     return [{ result: true }];
   };
   try {
-    await commandListeners[0]('autofill', { id: 7, url: 'https://portal.example/' });
+    await commandListeners[0]('autofill', tab);
     assert.deepEqual(targetFrames, [{ documentId: 'embedded', username: 'a' }],
       'the keyboard command discovers a login that matches only the identity-provider frame');
+    frameUrl = 'https://another.one.example/signin';
+    await commandListeners[0]('autofill', tab);
+    assert.equal(targetFrames.length, 1, 'the shortcut refuses sibling hosts by default');
+    await localStore.set({ autoFillMatch: 'domain' });
+    await commandListeners[0]('autofill', tab);
+    assert.equal(targetFrames.length, 2, 'the shortcut uses the selected mode for both discovery and writing');
   } finally {
+    chrome.tabs.query = query;
     chrome.scripting.executeScript = scripted;
-    await localStore.remove('used');
+    await localStore.remove(['used', 'autoFillMatch']);
   }
 }
 

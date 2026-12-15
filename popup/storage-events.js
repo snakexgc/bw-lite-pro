@@ -55,6 +55,7 @@ export function handleStorageChange(changes, area) {
       popup.settings.autoFillMatch = changes.autoFillMatch.newValue;
       const select = document.getElementById('setting-autoFillMatch');
       if (select && !select.disabled) updateAutoFillMatchSetting(select, document.getElementById(`${select.id}-hint`));
+      if (app.dataset.mainTab === 'vault') vaultView();
     }
   }
   if (area === 'local' && (popup.saveOffer || document.getElementById('search'))) {

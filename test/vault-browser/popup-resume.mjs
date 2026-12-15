@@ -33,7 +33,28 @@ export async function checkPopupResume(context, worker, url) {
     return selectors.map(s => doc.querySelector(s)?.value);
   }, selectors);
   try {
+    const other = await context.newPage();
+    await other.route('https://other.test/', route => route.fulfill({ contentType: 'text/html', body: 'Other site' }));
+    await other.goto('https://other.test/');
     await open('#search');
+    await fill({ '#search': 'fixture-member' });
+    await close();
+    await open('#search');
+    assert.deepEqual(await values(['#search']), ['fixture-member'], 'reopening the toolbar in the same tab keeps the search');
+    const [searchWindow] = await Promise.all([context.waitForEvent('page'), click('.open-in-window')]);
+    await searchWindow.locator('#search').waitFor();
+    assert.equal(await searchWindow.locator('#search').inputValue(), 'fixture-member');
+    await searchWindow.locator('.login-account').waitFor();
+    assert.equal(await searchWindow.locator('.login-fill').count(), 0);
+    await searchWindow.close();
+    await other.bringToFront();
+    await open('#search');
+    assert.deepEqual(await values(['#search']), ['fixture-member'], 'the detached search retains the original tab association');
+    await close();
+    await other.close();
+    await control.bringToFront();
+    await open('#search');
+    assert.deepEqual(await values(['#search']), [''], 'a previous tab’s search cannot hide the new tab’s suggestions');
     await click('.nav-settings');
     await click('#appearance-settings');
     await close();

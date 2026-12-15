@@ -1,7 +1,7 @@
 import { errorText, t } from '../i18n/messages.js';
 import { popupUrl } from '../platform/extension.js';
 import * as bw from '../platform/bitwarden.js';
-import { findFillSites } from '../autofill/inject.js';
+import { setTab, watchActiveTab } from './active-tab.js';
 import { readAccountsWithoutLegacyTrust, withStateLock } from '../auth/account-state.js';
 import { receiveLoginDraft } from '../auth/login-verification.js';
 import { clearLegacyLists } from '../vault/cache.js';
@@ -26,10 +26,10 @@ async function start() {
     void chrome.runtime.sendMessage({ bwliteReviewOpened: true }).catch(() => {});
   }
   let s;
-  [popup.settings, s, [popup.tab]] = await Promise.all([
+  [popup.settings, s] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'autoFillMatch', 'enablePasskeys', 'generatorPreferences',
       'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
-    mode === 'pk' ? session.get(`pk:${modeKey}`) : {}, detached ? [] : chrome.tabs.query({ active: true, currentWindow: true })]);
+    mode === 'pk' ? session.get(`pk:${modeKey}`) : {}, !mode && !detached && watchActiveTab()]);
   await clearLegacyLists(session, normalizedAccounts(popup.settings.accounts).map(a => a.id), local);
   if (mode === 'pk') {
     if (!(popup.passkeyRequest = s[`pk:${modeKey}`])) return window.close();
@@ -38,13 +38,10 @@ async function start() {
       session.remove(`pk:${modeKey}`);
       return window.close();
     }
-    popup.tab = { id: popup.passkeyRequest.tabId, url: popup.passkeyRequest.origin };
+    setTab({ id: popup.passkeyRequest.tabId, url: popup.passkeyRequest.origin });
     addEventListener('pagehide', () => answer(CANCEL)); // closing the window cancels
     popup.passkeyTimeout = setTimeout(() => answer(TIMEOUT), Math.max(0, popup.passkeyRequest.expires - Date.now())); // a missing expires times out at once
   }
-  popup.pageUrl = /^https?:\/\//i.test(popup.tab?.url) ? popup.tab.url : null;
-  popup.host = popup.pageUrl && new URL(popup.pageUrl).hostname;
-  if (!mode && popup.pageUrl) popup.tabSites = await findFillSites(popup.tab);
   if (!popup.settings.accounts && popup.settings.protectedKey) await migrate();
   const rawAccounts = popup.settings.accounts;
   popup.accounts = normalizedAccounts(rawAccounts);

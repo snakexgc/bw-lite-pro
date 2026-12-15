@@ -23,7 +23,9 @@ Open **Send** to share encrypted text or a file, copy its link, and manage acces
 
 ## Install
 
-Download the package for your browser from this fork’s [Releases](https://github.com/snakexgc/bw-lite-pro/releases).
+[Install bw lite+ from the Chrome Web Store](https://chromewebstore.google.com/detail/bw-lite+/akifnpgnbmfnngelhaafammlncemhdeg).
+
+For manual installation, download the package for your browser from [GitHub Releases](https://github.com/snakexgc/bw-lite-pro/releases).
 
 - **Chrome, Edge or Brave.** Extract `bw-lite-pro-<version>.zip` somewhere permanent. On the browser’s extensions page, turn on **Developer mode**, click **Load unpacked** and select the folder containing `manifest.json`. To try the current source, select this repository’s root folder.
 - **Firefox 140 or later.** Download `bw-lite-pro-<version>-firefox.zip`. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and select the ZIP. Firefox unloads this temporary installation when you restart the browser.

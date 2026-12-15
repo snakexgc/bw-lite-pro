@@ -124,7 +124,7 @@ async function makePopup(hash, initial = {}, options = {}) {
     i18n: mockI18n(options.catalog || english),
     storage: { local, session, onChanged: { addListener: (fn) => listeners.push(fn) } },
     tabs: {
-      query: async () => options.tabs || [{ id: 9, url: 'https://example.com/login' }],
+      query: async () => (options.tabs || [{ id: 9, url: 'https://example.com/login' }]).map(tab => ({ active: true, windowId: 1, ...tab })),
       sendMessage: async (...args) => { if (args[1].bwlitePasskeyActive) return true; sent.push(args); },
       get: async (id) => ({ id, windowId: 1 }),
     },
@@ -150,7 +150,7 @@ async function makePopup(hash, initial = {}, options = {}) {
     'platform/bitwarden.js': bwHarness, 'auth/account-state.js': coordination,
     'vault/cache.js': { ...cache, readVaultItem: options.readVaultItem ?? cache.readVaultItem },
     'autofill/inject.js': { ...autofill, fillTab: options.fillTab ?? (async () => false), prepareManualFill: async () => null,
-      fillManualSelection: async () => false, findFillSites: async tab => [{ href: tab.url, focused: false }] },
+      fillManualSelection: async () => false, findFillSites: options.findFillSites ?? (async tab => [{ href: tab.url, focused: false }]) },
   });
   return { local, session, sent, runtimeMessages, parentMessages, app, context, api,
     get closed() { return state.closed; } };
