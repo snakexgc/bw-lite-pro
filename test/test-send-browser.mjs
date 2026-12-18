@@ -4,6 +4,16 @@ import assert from 'node:assert/strict';
 const button = (root, name) => root.getByRole('button', { name, exact: true });
 const heading = (root, name) => root.getByRole('heading', { name, exact: true });
 
+async function checkControlRow(popup, row) {
+  const boxes = await popup.locator(row + ' :is(input, select, button):visible').evaluateAll(controls =>
+    controls.map(control => {
+      const { y, height } = control.getBoundingClientRect();
+      return [y, height];
+    }));
+  assert.ok(boxes.length > 1);
+  for (const box of boxes.slice(1)) assert.deepEqual(box, boxes[0], row + ' controls align');
+}
+
 export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) {
   const textName = 'Browser text fixture', fileName = 'Browser file fixture.txt';
   const sendRequests = [];
@@ -31,12 +41,14 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await button(popup, 'Back').click();
   const textCard = popup.locator('.send-card').filter({ has: heading(popup, textName) });
   await textCard.waitFor();
+  await checkControlRow(popup, '.send-search');
   assert.deepEqual(await textCard.locator('button').evaluateAll(buttons => buttons.map(b =>
     [b.textContent, b.classList.contains('quiet')])), [['Copy link', true], ['View Send', true], ['Delete', true]]);
   await button(textCard, 'Delete').click();
   await button(textCard, 'Cancel').click();
   await button(textCard, 'View Send').click();
   assert.equal(await popup.locator('[name=text]').isDisabled(), true);
+  await checkControlRow(popup, '.send-control-action');
   assert.deepEqual(sendRequests, createdRequests, 'returning to the list and viewing a Send both reuse synced state');
   await button(popup, 'Create with a new link').click();
   const newName = textName + ' copy';
@@ -75,6 +87,7 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   await button(textCard, 'View Send').click();
   await button(popup, 'Edit').click();
   await popup.locator('[name=authType]').selectOption('1');
+  await checkControlRow(popup, '.send-control-action');
   await popup.locator('[name=password]').fill('disposable-protection');
   await button(popup, 'Save').click();
   await popup.getByRole('status').filter({ hasText: 'Send updated.' }).waitFor();

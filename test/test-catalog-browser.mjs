@@ -66,6 +66,10 @@ try {
       records['vault:c:' + raw.id] = { ...await mapContent(item, value => bw.encrypt(value, key), 'encrypt'),
         ...raw, type: item.type, revisionDate: '2026-02-01' };
     }
+    records['vault:c:card'].attachments = [
+      { id: 'short', fileName: await bw.encrypt('receipt.pdf', key), sizeName: '1 KB' },
+      { id: 'long', fileName: await bw.encrypt('statement'.repeat(12) + '.pdf', key), sizeName: '123.4 MB' },
+    ];
     const kdf = { kdf: 0, kdfIterations: 5000 }, email = 'catalog@example.test';
     const wrapping = await bw.stretch(await bw.makeMasterKey('fixture password', email, kdf));
     await chrome.storage.local.set({ ...records, 'vault:catalogIds': ids, 'vault:ids': ids,
@@ -101,7 +105,24 @@ try {
       } else await detail.getByText(value, { exact: true }).waitFor();
     }
     if (type === 3) {
-      assert.ok(await detail.getByRole('checkbox', { name: 'Approved' }).isChecked());
+      const approved = detail.getByRole('checkbox', { name: 'Approved' });
+      assert.ok(await approved.isChecked());
+      assert.ok(await approved.evaluate(box => {
+        const label = box.closest('label').getBoundingClientRect(), check = box.getBoundingClientRect();
+        return Math.abs(label.y + label.height / 2 - check.y - check.height / 2) < 1;
+      }), 'the custom field label sits beside its checkbox');
+      await detail.locator('summary').filter({ hasText: en.vaultAttachments.message }).click();
+      const files = await detail.locator('.review-attachments').evaluate(list => {
+        const right = list.getBoundingClientRect().right;
+        return [...list.querySelectorAll('dt')].map(name => {
+          const a = name.getBoundingClientRect(), b = name.nextElementSibling.getBoundingClientRect();
+          return { height: a.height, aligned: a.right < b.left && b.right === right &&
+            Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 1 };
+        });
+      });
+      assert.equal(files.length, 2);
+      assert.ok(files[1].height > files[0].height && files.every(file => file.aligned),
+        'long file names wrap with sizes centered in a separate right-aligned column');
       await detail.getByText('Linked card', { exact: true }).waitFor();
       assert.equal(await detail.getByText('Number', { exact: true }).count(), 2);
       const number = detail.getByLabel('Number', { exact: true });

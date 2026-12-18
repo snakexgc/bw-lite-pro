@@ -1110,6 +1110,9 @@
   "invalidVaultApiPath": {
     "message": "The requested address is outside the vault API."
   },
+  "verifyPasskey": {
+    "message": "Verify passkey"
+  },
   "verifyPasskeyVault": {
     "message": "Enter the master password for $VAULT$ to use a passkey on $SITE$",
     "placeholders": {

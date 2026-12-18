@@ -1,4 +1,4 @@
-import { local, modeKey, popup, session } from './state.js';
+import { app, local, modeKey, popup, session } from './state.js';
 import { h, run, title } from './dom.js';
 import { acct, keyIsCurrent, locked, markUsed, unlocked } from './accounts.js';
 import { itemIsCurrent, loadItem, saveItem } from './vault-actions.js';
@@ -35,11 +35,18 @@ async function answer(res) {
   window.close();
 }
 
-// Chrome sizes the window before the page renders; shrink or grow it to what the passkey view shows.
-async function fitWindow() {
+// The picker can be skipped, and unlocking or a verification error changes the content height.
+async function watchPasskeyWindow() {
   try {
     const w = await chrome.windows.getCurrent();
-    await chrome.windows.update(w.id, { height: Math.min(outerHeight - innerHeight + document.body.offsetHeight, 620) });
+    if (w.type !== 'popup' || !popup.passkeyRequest) return;
+    const observer = new ResizeObserver(() => {
+      if (!popup.passkeyRequest || !app.childElementCount) return;
+      const height = Math.min(620, Math.ceil(outerHeight - innerHeight + app.getBoundingClientRect().height));
+      if (height !== outerHeight) void chrome.windows.update(w.id, { height }).catch(() => {});
+    });
+    observer.observe(app);
+    addEventListener('pagehide', () => observer.disconnect(), { once: true });
   } catch {}
 }
 
@@ -50,7 +57,7 @@ function passkeyView() {
   const err = h('p', { className: 'err' });
   const multi = unlocked().length > 1;
   const pkRow = (text, sub, btn) => h('div', { className: 'row' },
-    h('div', { className: 'info' }, h('b', { title: text }, text), sub && h('small', {}, sub)), h('div', { className: 'actions' }, btn));
+    h('div', { className: 'info' }, h('b', { title: text }, text), sub && h('small', {}, sub)), btn);
   const action = (text, primary, fn) => {
     const b = h('button', { type: 'button', className: primary ? 'primary' : '', onclick: () => run(b, err, fn) }, text);
     return b;
@@ -86,13 +93,13 @@ function passkeyView() {
   const mine = popup.vault.flatMap((i) => (i.passkeys || []).filter((p) => typeof p.rpId === 'string' && p.rpId.toLowerCase() === rpId).map((p) => {
     try { return { i, p, id: bw.b64u(bw.credIdBytes(p.credentialId)) }; } catch { return null; }
   }).filter(Boolean));
-  const others = h('div', { className: 'inline' },
+  const others = h('div', { className: 'passkey-alternatives' },
     h('button', { type: 'button', onclick: () => answer({ fallback: true }) }, t('deviceOrKey')),
     h('button', { type: 'button', onclick: () => answer(CANCEL) }, t('cancel')));
   const show = (heading, text, rows, extra = '') =>
-    (showView(title(heading), h('p', { className: 'muted' }, text, ' ',
+    showView(title(heading), h('p', { className: 'muted passkey-message' }, text,
       locked().length && h('button', { className: 'link', onclick: unlockView }, t('lockedCount', locked().length))),
-    h('div', { className: 'list' }, rows), extra, others, err), fitWindow());
+    h('div', { className: 'passkey-list' }, rows, extra, others), err);
 
   if (kind === 'get') {
     const choice = request.selection;
@@ -152,10 +159,10 @@ function passkeyView() {
         show(t('replacePasskey'), t('confirmReplacePasskey', i.name),
           [action(t('replacePasskey'), true, () => save(acct(i.a), i))]);
       })));
-  const target = multi && h('select', {}, unlocked().map((a) => h('option', { value: a.id }, a.label)));
-  const create = h('div', { className: 'inline' }, target,
+  const target = multi && h('select', { ariaLabel: t('vault') }, unlocked().map((a) => h('option', { value: a.id }, a.label)));
+  const create = h('div', { className: 'row' }, target,
     action(t('saveAsNew'), true, () => save(target ? acct(target.value) : unlocked()[0])));
   show(t('savePasskey'), t(rows.length ? 'choosePasskeyLogin' : 'askSavePasskey', o.user.name || t('thisAccount'), rpId), rows, create);
 }
 
-export { CANCEL, TIMEOUT, answer, passkeyView };
+export { CANCEL, TIMEOUT, answer, passkeyView, watchPasskeyWindow };

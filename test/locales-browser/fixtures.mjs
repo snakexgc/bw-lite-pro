@@ -27,6 +27,8 @@ export const cases = [
   { browser: 'fr', ...english },
 ];
 
+export const popupSize = { width: 380, height: 580 };
+
 export async function checkWidth(page) {
   const dimensions = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,

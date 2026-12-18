@@ -44,7 +44,7 @@ export function loginHistoryView(item, loadHistory) {
   const files = item.attachments || [];
   return [
     files.length && h('details', { className: 'review-section' }, h('summary', {}, t('vaultAttachments')),
-      h('div', { className: 'review-fields' }, list(files.map(file => [file.name || t('vaultAttachmentUnavailable'), file.size])))),
+      h('dl', { className: 'review-attachments' }, rows(files.map(file => [file.name || t('vaultAttachmentUnavailable'), file.size])))),
     changes.length && editorSection(t('vaultItemHistory'), null, list(changes)),
     item.passwordHistoryDates?.length && passwordHistory(item.passwordHistoryDates, loadHistory),
   ].filter(Boolean);

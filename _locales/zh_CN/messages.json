@@ -1110,8 +1110,11 @@
   "invalidVaultApiPath": {
     "message": "请求地址超出了此密码库的 API 路径。"
   },
+  "verifyPasskey": {
+    "message": "验证通行密钥"
+  },
   "verifyPasskeyVault": {
-    "message": "请输入密码库“$VAULT$”的主密码，以在 $SITE$ 使用通行密钥",
+    "message": "输入密码库“$VAULT$”的主密码，在 $SITE$ 使用通行密钥",
     "placeholders": {
       "vault": {
         "content": "$1"

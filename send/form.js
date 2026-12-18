@@ -71,7 +71,7 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
     const controls = h('fieldset', { className: 'send-fields', disabled: readOnly },
       !isItem && row(t('nameLabel'), name),
       isItem ? null :
-        isFile ? (item ? h('div', {}, h('p', { className: 'send-filename' }, item.fileName),
+        isFile ? (item ? h('div', { className: 'send-file-info' }, h('p', { className: 'send-filename' }, item.fileName),
           h('small', {}, item.fileSizeName || t('sendBytes', item.fileSize))) : row(t('sendFile'), file)) :
         [row(t('sendText'), text), hidden],
       row(t('sendDeletion'), deletion), auth.element, options);
@@ -131,14 +131,16 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
           (item.maxAccessCount == null || item.accessCount < item.maxAccessCount)) {
         actions.append(btn(t('sendNewLink'), () => showForm(type, item, 'copy')));
       }
-      actions.append(btn(t('sendWebVault'), async () => {
+      const secondary = h('div', { className: 'send-secondary' });
+      secondary.append(btn(t('sendWebVault'), async () => {
         try { await operations.openWebVault(); }
         catch (error) { if (form.isConnected) alert.textContent = errorText(error); }
       }, 'link'));
-      actions.append(btn(t('deleteButton'), () => confirmAction(actions, t('sendConfirmDelete', item.name), 'deleteButton', () => run(async () => {
+      secondary.append(btn(t('deleteButton'), () => confirmAction(actions, t('sendConfirmDelete', item.name), 'deleteButton', () => run(async () => {
         await operations.remove(item);
         if (form.isConnected) await showList(t('sendDeleted'));
       })), 'danger'));
+      actions.append(secondary);
     }
     display(heading(title, back), ...(account ? [h('p', { className: 'send-account' }, account.label)] : []),
       ...(readOnly && item.disabled ? [h('p', { className: 'send-account' },

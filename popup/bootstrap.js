@@ -7,7 +7,7 @@ import { receiveLoginDraft } from '../auth/login-verification.js';
 import { clearLegacyLists } from '../vault/cache.js';
 import { detached, local, mode, modeKey, popup, session, toolbar, visibleTotps } from './state.js';
 import { adoptAccounts, keyBytes, migrate, normalizedAccounts, unlocked } from './accounts.js';
-import { CANCEL, TIMEOUT, answer } from './passkeys.js';
+import { CANCEL, TIMEOUT, answer, watchPasskeyWindow } from './passkeys.js';
 import { loginView } from './login.js';
 import { unlockView } from './account-views.js';
 import { loadEquiv, loadVaults, refreshStale } from './vault-sync.js';
@@ -39,6 +39,7 @@ async function start() {
       return window.close();
     }
     setTab({ id: popup.passkeyRequest.tabId, url: popup.passkeyRequest.origin });
+    void watchPasskeyWindow();
     addEventListener('pagehide', () => answer(CANCEL)); // closing the window cancels
     popup.passkeyTimeout = setTimeout(() => answer(TIMEOUT), Math.max(0, popup.passkeyRequest.expires - Date.now())); // a missing expires times out at once
   }

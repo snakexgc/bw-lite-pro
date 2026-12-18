@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { checkWidth } from './fixtures.mjs';
+import { checkWidth, popupSize } from './fixtures.mjs';
 import { checkSettings } from './settings.mjs';
 
 export async function checkLocalizedVault(page, locale, manifest) {
   await page.evaluate(async () => {
     const accounts = ['one', 'two'].map(id => ({
       id, server: id === 'one' ? 'https://example.invalid' : 'https://example.invalid:8443/team', email: `${id}@example.invalid`,
-      label: `Example long vault label ${id}`, lastSync: Date.now(),
+      label: `Example long vault label ${id}`, lastSync: Date.now(), generatorPolicies: [],
     }));
     const key = btoa(String.fromCharCode(...new Uint8Array(64)));
     const session = {};
@@ -32,6 +32,14 @@ export async function checkLocalizedVault(page, locale, manifest) {
   assert.equal(await page.getByRole('region', { name: locale.results, exact: true }).locator('.section-count').innerText(), '2');
   await checkWidth(page);
   await checkSettings(page, locale);
+  await page.locator('.nav-generator').click();
+  const actions = page.locator('.generator-actions');
+  await actions.waitFor();
+  const sizes = await actions.locator('button').evaluateAll(buttons =>
+    buttons.map(b => [b.offsetWidth, b.offsetHeight, b.scrollWidth <= b.clientWidth]));
+  assert.deepEqual(sizes, [[86, 34, true], [86, 34, true]], `Generator buttons in ${locale.browser}`);
+  await page.locator('.nav-vault').click();
+  await page.locator('#search').waitFor();
 }
 
 export async function checkManualFill(context, worker, locale) {
@@ -43,6 +51,7 @@ export async function checkManualFill(context, worker, locale) {
   const opened = context.waitForEvent('page');
   await worker.evaluate(() => chrome.tabs.create({ active: false, url: chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup) }));
   const sitePopup = await opened;
+  await sitePopup.setViewportSize(popupSize);
   const suggestions = sitePopup.getByRole('region', { name: locale.suggestions, exact: true });
   assert.equal(await suggestions.locator('.section-count').innerText(), '0');
   assert.equal(await sitePopup.getByRole('region', { name: locale.all, exact: true }).locator('.section-count').innerText(), '2');
@@ -117,6 +126,7 @@ export async function checkPendingSave(context, worker, url, locale) {
       password: 'second fixture', origin: 'https://another.invalid', url: 'https://another.invalid/login' },
   }));
   const save = await context.newPage();
+  await save.setViewportSize(popupSize);
   await save.goto(url);
   await save.locator('#search').waitFor();
   const bubbles = save.locator('.pending-login-bubble');
@@ -136,10 +146,19 @@ export async function checkPendingSave(context, worker, url, locale) {
   });
   const savedStyle = await appearance(savedCard);
   assert.deepEqual(await appearance(other), savedStyle);
+  const filter = await save.locator('.vault-filter').boundingBox();
+  for (const row of [other, savedCard, save.locator('.section-heading').last()]) {
+    const box = await row.boundingBox();
+    assert.ok(Math.abs(box.x - filter.x) < 1 && Math.abs(box.width - filter.width) < 1,
+      'pending, filter and saved rows share both edges across separate scroll areas');
+  }
   await other.hover();
   assert.deepEqual(await appearance(other), savedStyle, 'hover keeps the saved-card appearance');
   await other.click();
   assert.equal(await save.locator('#save-password').inputValue(), 'second fixture');
+  const [password, reveal] = await save.locator('.review-password :is(input, button)').evaluateAll(controls =>
+    controls.map(control => { const { y, height } = control.getBoundingClientRect(); return [y, height]; }));
+  assert.deepEqual(reveal, password, 'the reveal button shares the input borders');
   const actions = save.locator('#pending-login .review-actions button');
   assert.deepEqual((await actions.allTextContents()).sort(), [locale.back, locale.save, locale.discard].sort());
   const sameRow = await actions.evaluateAll(buttons => {

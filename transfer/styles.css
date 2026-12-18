@@ -1,17 +1,17 @@
-.settings-panel:has(.vault-transfer-form) .settings-heading { margin-bottom: 8px; }
 .vault-transfer-form { gap: 8px; }
 .transfer-fields { display: grid; gap: 8px; padding: 0; border: 0; margin: 0; min-width: 0; }
 .transfer-input { display: grid; gap: 4px; min-width: 0; }
 .transfer-fields label { min-width: 0; color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
-.transfer-fields input[type=file] { min-width: 0; }
-.transfer-fields ::file-selector-button { background: var(--bg); color: var(--fg); border: 1px solid var(--line); font: inherit; }
-.transfer-paste summary { padding-block: 4px; cursor: pointer; }
+.transfer-paste summary { padding-block: 8px; cursor: pointer; }
 .transfer-paste summary:focus-visible { outline: 1px solid var(--fg); }
 .transfer-paste .transfer-input { margin-top: 4px; }
 .transfer-paste textarea { resize: vertical; }
-.transfer-review { margin: 0; padding-block: 10px; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+.transfer-review {
+  margin: 0; padding-block: 10px; border-block: 1px solid var(--line); overflow-wrap: anywhere;
+  /* Keep both import actions visible when focus moves to a long file name. */
+  scroll-margin-block-end: calc(2 * var(--control-height) + 20px);
+}
 .transfer-actions { flex-wrap: wrap; }
-.transfer-actions button { min-height: 36px; }
 .transfer-result { margin: 0; }
 .transfer-result:empty { display: none; }
 .vault-transfer-form .err { overflow-wrap: anywhere; }

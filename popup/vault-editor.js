@@ -28,8 +28,9 @@ async function openEdit(i, confirmed, resume) {
 function passwordPrompt(label, verify, cancel, route) {
   const pw = h('input', { type: 'password', required: true });
   const btn = h('button', { className: 'primary' }, t('continueButton'));
-  const err = h('p', { className: 'err' });
+  const err = h('p', { className: 'err', role: 'alert' });
   const form = h('form', {
+    className: 'password-prompt',
     onsubmit: (e) => {
       e.preventDefault();
       if (btn.disabled) return;
@@ -43,7 +44,7 @@ function passwordPrompt(label, verify, cancel, route) {
   }, field(label, pw), h('div', { className: 'inline' }, btn, h('button', {
     type: 'button', onclick: cancel,
   }, t('cancel'))), err);
-  showRememberedView(route, title(brand()), form);
+  showRememberedView(route, title(mode === 'pk' ? t('verifyPasskey') : brand()), form);
   pw.focus();
 }
 

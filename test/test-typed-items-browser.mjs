@@ -131,6 +131,13 @@ try {
     const name = 'Browser ' + key, notes = 'Notes for ' + key;
     await newForm(type);
     await page.locator('#save-name').fill(name);
+    if (type === 7 || type === 8) {
+      const dates = await page.locator('.editor-section input[type=date]').evaluateAll(inputs => {
+        const height = document.querySelector('#save-name').getBoundingClientRect().height;
+        return inputs.length > 0 && inputs.every(input => input.getBoundingClientRect().height === height);
+      });
+      assert.ok(dates, key + ' date pickers match the height of text fields');
+    }
     assert.ok(await page.locator('#save-notes').isVisible(), 'notes are visible as soon as the editor opens');
     await page.locator('#save-notes').fill(notes);
     for (const [field, value] of Object.entries(values)) await page.locator('#typed-' + field).fill(value);

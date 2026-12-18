@@ -67,10 +67,11 @@ try {
   await page.locator('#import-vault').click();
   try {
     const file = page.locator('#transfer-file');
+    const name = 'long-backup-name-'.repeat(6) + 'fixture.json';
     await file.waitFor({ timeout: 2000 });
-    await file.setInputFiles({ name: 'fixture.json', mimeType: 'application/json', buffer: Buffer.from(fixture) });
+    await file.setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(fixture) });
     await page.getByRole('button', { name: 'Review import', exact: true }).click();
-    await page.getByText('fixture.json contains 1 item(s) and 0 folder(s).', { exact: true }).waitFor();
+    await page.getByText(name + ' contains 1 item(s) and 0 folder(s).', { exact: true }).waitFor();
   } catch {
     const window = context.pages().find(candidate => candidate !== page && candidate.url().includes('vaultTransfer=import'));
     const blank = window && !await window.locator('#app > *').count();
@@ -78,6 +79,12 @@ try {
   }
   assert.equal(context.pages().length, initial, failures.join('. ') || 'Import and export should stay in the existing popup');
   assert.deepEqual(failures, []);
+  const [account, file] = await Promise.all(['#transfer-account', '#transfer-file'].map(id => page.locator(id).boundingBox()));
+  assert.deepEqual([file.x, file.width, file.height], [account.x, account.width, account.height], 'File picker aligns with account selector');
+  const [submit, change] = await page.locator('.transfer-actions button').evaluateAll(buttons =>
+    buttons.map(button => button.getBoundingClientRect().toJSON()));
+  assert.deepEqual([submit.top, submit.height], [change.top, change.height], 'Import and change file buttons share one row and height');
+  assert.ok(submit.bottom <= (await page.locator('.main-nav').boundingBox()).y, 'Review actions stay above the navigation');
   await page.getByRole('button', { name: 'Change file or account', exact: true }).click();
   await page.getByText('Paste file contents instead', { exact: true }).click();
   await page.getByLabel('File contents', { exact: true }).fill(fixture);

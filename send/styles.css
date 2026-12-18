@@ -1,25 +1,27 @@
-.send-view { min-width: 0; padding-top: 2px; }
-.send-heading, .send-actions { display: flex; align-items: center; gap: 6px; }
-.send-heading { justify-content: space-between; margin-bottom: 10px; }
+.send-view { min-width: 0; }
+.send-heading, .send-actions, .send-secondary { display: flex; align-items: center; gap: 6px; }
+.send-heading { min-height: var(--control-height); justify-content: space-between; margin-bottom: 10px; }
 .send-heading h2 { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; }
-.send-heading .link { padding: 2px 0; }
+.send-heading .link, .send-actions .link { min-height: var(--control-height); padding: 0; }
 .send-actions { flex-wrap: wrap; }
-.send-search, .send-control-action { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 6px; }
+.send-secondary { flex: 1 1 auto; flex-wrap: wrap; }
+.send-search, .send-control-action { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; }
 .send-search select { width: auto; }
-.send-search .quiet { align-self: center; }
-.send-control-action { grid-template-columns: minmax(0, 1fr) auto; }
+.send-search .quiet { padding-inline: 0; }
+.send-control-action { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .send-view label, .item-share-form label { font-size: 12px; text-transform: none; letter-spacing: normal; }
 .send-view > label { margin-bottom: 10px; }
-.send-view input, .send-view textarea, .send-view select { min-width: 0; }
+.send-view input[type=datetime-local] { padding-block: 6px; }
 .send-view textarea { resize: vertical; }
 .send-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
 .send-card { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
-.send-card h3 { margin: 0; font-size: 13px; }
+.send-card h3, .send-form > h3 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .send-card p { margin: 3px 0; font-size: 11px; color: var(--muted); }
+.send-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; column-gap: 8px; }
 .send-card .send-actions, .send-card > button { margin-top: 6px; }
 .send-card button { padding: 2px 8px; }
-.send-card .send-actions { column-gap: 10px; }
-.send-card .quiet { padding: 2px 0; min-height: 24px; }
+.send-card .send-actions, .send-card .send-secondary { column-gap: 8px; }
+.send-card .quiet { padding: 2px 0; }
 .send-card .send-delete { margin-inline-start: auto; }
 .send-empty, .send-account, .send-status { margin: 6px 0; color: var(--muted); }
 .send-status:empty, .send-actions:empty { display: none; }
@@ -27,13 +29,14 @@
 .send-fields { display: grid; gap: 10px; }
 .send-view [hidden], .send-account:empty { display: none; }
 .send-fields .check { justify-self: start; }
-.send-form .send-actions { align-items: baseline; }
-.send-form .send-filename, .send-account, .send-confirm { overflow-wrap: anywhere; }
+.send-file-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.send-file-info small { font-size: 11px; color: var(--muted); }
+.send-account, .send-confirm { overflow-wrap: anywhere; }
+.send-filename { word-break: break-all; }
 .send-form .send-filename { margin: 0; }
 .send-options { border-block: 1px solid var(--line); }
 .send-options summary { padding: 8px 0; cursor: pointer; }
 .send-options[open] > div { padding: 2px 0 10px; }
-.send-actions .link { padding: 0; }
 .item-share-form h2 { margin: 0; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
 .item-share-form .check { justify-self: start; }
 .item-share-recipient { display: grid; gap: 4px; }
@@ -42,5 +45,3 @@
 .item-share-form .send-list > h3 { margin: 0; font-size: 12px; }
 .send-confirm { flex-basis: 100%; }
 .send-confirm ~ .danger { margin-inline-start: 0; }
-.send-view input[type=file] { padding: 5px; }
-.send-view input::file-selector-button { margin-inline-end: 6px; border: 1px solid var(--line); padding: 3px 6px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }

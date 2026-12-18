@@ -63,8 +63,9 @@ function unlockView() {
 function vaultAccountRow(a, showServer, err) {
   const alias = a.label !== a.email && a.label;
   const lockedLabel = !popup.keys[a.id] && t('locked');
-  const details = [a.email, showServer ? a.server : alias, lockedLabel].filter(Boolean).join(' · ');
+  const details = [showServer ? a.server : alias, lockedLabel].filter(Boolean).join(' · ');
   const title = [a.email, a.server, alias, lockedLabel].filter(Boolean).join(' · ');
+  const at = a.email.lastIndexOf('@') + 1;
   const remove = h('button', {
     type: 'button', className: 'quiet', title: t('removeVaultHint'),
     onclick: () => {
@@ -88,7 +89,9 @@ function vaultAccountRow(a, showServer, err) {
     },
   }, t('forgetDeviceButton'));
   return h('div', { className: 'row vault-account' },
-    h('div', { className: 'info' }, h('span', { className: 'login-username', title }, details)),
+    h('div', { className: 'info', title },
+      h('span', { className: 'login-username' }, a.email.slice(0, at), h('wbr'), a.email.slice(at)),
+      details && h('span', { className: 'account-details' }, details)),
     h('div', { className: 'actions' }, forget, remove));
 }
 
@@ -119,7 +122,11 @@ function logoutView(candidates, back) {
   const select = candidates.length > 1 && h('select', { id: 'logout-account', required: true },
     h('option', { value: '', disabled: true }, t('transferSelectAccount')),
     candidates.map(a => h('option', { value: a.id }, identity(a))));
-  if (select) select.value = '';
+  const selection = h('span', { className: 'logout-selection', ariaHidden: 'true' });
+  if (select) {
+    select.value = '';
+    select.addEventListener('input', () => { selection.textContent = select.selectedOptions[0].textContent; });
+  }
   const submit = h('button', { className: 'primary', type: 'submit' }, t('logOut'));
   const err = h('p', { className: 'err', role: 'alert' });
   const form = h('form', { className: 'logout-form', onsubmit: e => {
@@ -132,7 +139,8 @@ function logoutView(candidates, back) {
       try { await removeAccount(account); }
       finally { if (select) select.disabled = false; }
     });
-  } }, select ? h('div', { className: 'transfer-input' }, h('label', { htmlFor: select.id }, t('transferSelectAccount')), select)
+  } }, select ? h('div', { className: 'transfer-input' }, h('label', { htmlFor: select.id }, t('transferSelectAccount')),
+    h('div', { className: 'logout-choice' }, select, selection))
     : h('p', { className: 'logout-account' }, identity(candidates[0])),
   h('p', { className: 'settings-description' }, t('logOutHint')),
   h('div', { className: 'inline' }, submit), err);

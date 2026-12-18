@@ -124,6 +124,7 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
       list.replaceChildren(...rows.map(item => {
         const label = item.unreadable ? item.id : item.name;
         const actions = h('div', { className: 'send-actions' });
+        const secondary = h('div', { className: 'send-secondary' });
         if (!item.unreadable) {
           const open = btn(t('sendView'), async () => {
             open.disabled = true;
@@ -137,7 +138,7 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
           actions.append(copyLink(item, 'quiet'), open);
           if (canRemoveSendAuth(policy(), item)) {
             const label = item.hasPassword ? 'sendRemovePassword' : 'sendRemoveEmails';
-            actions.append(btn(t(label), () => confirmAction(actions, t('sendRemoveAuthConfirm'), label, async () => {
+            secondary.append(btn(t(label), () => confirmAction(actions, t('sendRemoveAuthConfirm'), label, async () => {
               try {
                 await operations.removeAuth(item);
                 if (content.isConnected) await showList(t('sendAuthRemoved'));
@@ -145,7 +146,7 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
             }), 'quiet'));
           }
         }
-        actions.append(btn(t('deleteButton'), () => confirmAction(actions, t('sendConfirmDelete', label), 'deleteButton', async () => {
+        secondary.append(btn(t('deleteButton'), () => confirmAction(actions, t('sendConfirmDelete', label), 'deleteButton', async () => {
           try {
             await operations.remove(item);
             if (content.isConnected) await showList(t('sendDeleted'));
@@ -153,15 +154,19 @@ export function createSendView({ h, accounts, accountId, onSelectAccount, operat
             if (content.isConnected) alert.textContent = errorText(error);
           }
         }), 'quiet send-delete'));
+        actions.append(secondary);
         if (item.unreadable) return h('li', { className: 'send-card' }, h('h3', {}, t('sendUnreadableItem')), h('p', {}, label), actions);
         const note = availability(item);
         const type = t({ file: 'sendFile', item: 'sendItem', text: 'sendText' }[item.type]);
-        const details = [type, item.fileName, item.hasPassword ? t('sendPasswordProtected') : item.authType === 0 ? t('sendEmailProtected') : '', note].filter(Boolean);
+        const details = [type, item.hasPassword ? t('sendPasswordProtected') : item.authType === 0 ? t('sendEmailProtected') : '', note].filter(Boolean);
         const accesses = item.maxAccessCount == null ? t('sendAccessCount', item.accessCount) :
           t('sendAccessLimitCount', item.accessCount, item.maxAccessCount);
         return h('li', { className: 'send-card' }, h('h3', {}, item.name),
           h('p', {}, details.join(' · ')),
-          h('p', {}, [item.deletionDate && t('sendDeletesOn', fmtDate.format(new Date(item.deletionDate))), accesses].filter(Boolean).join(' · ')),
+          item.fileName && h('p', { className: 'send-filename' }, item.fileName),
+          h('p', { className: 'send-meta' },
+            item.deletionDate && h('span', {}, t('sendDeletesOn', fmtDate.format(new Date(item.deletionDate)))),
+            h('span', {}, accesses)),
           actions);
       }));
       if (!rows.length) list.append(h('li', { className: 'send-empty' }, t('sendNoResults')));

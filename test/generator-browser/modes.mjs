@@ -29,7 +29,12 @@ export async function checkGeneratorModes(popup) {
   await button(popup, 'Back').click();
   const returnedPassword = await record(popup);
   assert.notEqual(returnedPassword.value, initial.value, 'returning from history generates a fresh password');
+  const actionBounds = () => popup.locator('.generator-actions button').evaluateAll(buttons =>
+    buttons.map(button => button.getBoundingClientRect().toJSON()));
+  const [copy, regenerateButton] = await actionBounds();
+  assert.deepEqual([copy.width, copy.height, copy.top], [regenerateButton.width, regenerateButton.height, regenerateButton.top]);
   assert.equal(await copyPreview(popup), returnedPassword.value);
+  assert.deepEqual(await actionBounds(), [copy, regenerateButton], 'copy feedback keeps both preview buttons in place');
   returnedPassword.status = 'Copied';
   await rejectCopy(popup, popup);
   returnedPassword.status = unknown;
@@ -65,6 +70,11 @@ export async function checkGeneratorModes(popup) {
   await record(popup);
   await popup.getByRole('combobox', { name: 'Username type', exact: true }).selectOption('catchall');
   await popup.getByRole('combobox', { name: 'Alias format', exact: true }).selectOption('website');
+  const columns = await popup.locator('.generator-field :is(input, select)').evaluateAll(fields => fields.map(field => {
+    const { left, right } = field.getBoundingClientRect();
+    return [left, right];
+  }));
+  assert.deepEqual(columns, Array(4).fill(columns[0]), 'username fields share both column edges');
   await field('Website').fill('shop.example.test');
   assert.ok(await button(popup, 'Copy').isDisabled(), 'incomplete alias options cannot generate a value');
   await field('Domain').fill('inbox.example.test');

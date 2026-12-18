@@ -33,6 +33,12 @@ export async function checkVerification(page, locale) {
     const label = await page.locator('label[for="login-code"]').boundingBox();
     const button = await switchMethod.boundingBox();
     assert.ok(button.x >= label.x + label.width && button.x - label.x - label.width <= 12);
+    const center = box => box.y + box.height / 2;
+    assert.ok(Math.abs(center(label) - center(button)) <= 1, 'verification actions stay centered on the label');
+    if (await resend.isVisible()) {
+      const next = await resend.boundingBox();
+      assert.ok(next.x >= button.x + button.width && Math.abs(center(next) - center(button)) <= 1);
+    }
     return button.x;
   };
   await authenticator.fill('012345');
@@ -47,8 +53,11 @@ export async function checkVerification(page, locale) {
   assert.ok(await checkButtonPosition() < authenticatorPosition, 'the button follows the width of the current label');
   await checkWidth(page);
   const originalSize = page.viewportSize();
-  await page.setViewportSize({ ...originalSize, width: 320 });
-  await checkWidth(page);
+  for (const width of [320, 260]) {
+    await page.setViewportSize({ ...originalSize, width });
+    await checkButtonPosition();
+    await checkWidth(page);
+  }
   await page.setViewportSize(originalSize);
   assert.equal(emails, 1);
   await switchMethod.click();

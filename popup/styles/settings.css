@@ -1,11 +1,8 @@
-.settings-heading { justify-content: space-between; align-items: center; min-height: 36px; margin-bottom: 12px; }
-.settings-heading .link { padding-inline: 6px; }
+.settings-heading { justify-content: space-between; align-items: center; min-height: var(--control-height); margin-bottom: 10px; }
 .settings-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; text-transform: none; letter-spacing: normal; }
 .settings-title:focus { outline: none; }
 .settings-menu { border-block-start: 1px solid var(--line); }
-main:not([data-main-tab]) > .settings-panel { margin-inline: 0; padding-inline: 0; }
-.settings-panel label.settings-check { display: flex; width: 100%; min-height: 36px; gap: 8px; color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
-.settings-check input { flex: none; }
+.settings-panel label.settings-check { display: flex; width: 100%; min-height: 36px; padding-block: 6px; gap: 8px; color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
 .settings-check input:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
 .settings-hint { margin: 0 0 2px 20px; color: var(--muted); font-size: 11px; }
 .settings-browser-autofill { margin-bottom: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
@@ -25,11 +22,32 @@ button.settings-link:focus-visible { outline-offset: -2px; }
 .settings-match { display: grid; gap: 4px; margin-top: 4px; }
 .settings-match label { color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
 .settings-match .settings-hint { margin: 0; }
-.settings-panel select { appearance: auto; }
 .settings-description { margin: 0; color: var(--muted); }
 .settings-menu + .settings-description { margin-top: 12px; }
+
+#unlock-form > .muted { margin: 0; }
+#login-form > .inline { flex-wrap: nowrap; align-items: stretch; }
+.login-code .inline { flex-wrap: nowrap; }
+#login-form > .inline > button.primary { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
+.login-code label, #unlock-form > label { text-wrap: pretty; }
+.login-code button.link { text-underline-offset: 2px; }
+
+.vault-account { flex-wrap: wrap; row-gap: 2px; }
+.vault-server-card .vault-account + .vault-account { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.vault-account .info { flex-basis: min-content; overflow-wrap: break-word; }
+.vault-account .login-username { white-space: normal; color: var(--fg); }
+.vault-account .account-details { display: block; color: var(--muted); font-size: 11px; }
+.vault-account .actions { margin-inline-start: auto; }
+.vault-account .actions button:last-child { min-width: calc(6ch + 12px); }
 
 .settings-panel:has(#logout-settings) .settings-menu { margin-top: 14px; }
 .logout-form { max-width: 100%; }
 .logout-form .logout-account { margin: 0; overflow-wrap: anywhere; }
-.logout-form .inline button { min-height: 36px; }
+/* Keep the native picker and allow the selected email and server to wrap. */
+.logout-choice { display: grid; grid-template-columns: minmax(0, 1fr); }
+.logout-choice > * { grid-area: 1 / 1; }
+.logout-selection { position: relative; pointer-events: none; margin: 1px 22px 1px 1px; padding: 7px 0 7px 8px; background: var(--bg); overflow-wrap: anywhere; }
+.logout-selection:empty { display: none; }
+@media (forced-colors: active) {
+  .logout-selection { grid-row: 2; margin: 0; padding: 0; }
+}

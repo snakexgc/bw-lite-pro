@@ -32,6 +32,8 @@
     host.lang = t('interfaceLanguage');
     host.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${left}px; ${position};`;
     const hasPasskeys = logins.some(row => row.credential);
+    // Reserve the same countdown width in every row, including across digit changes.
+    const clockDigits = otp ? Math.max(...logins.map(row => String(row.period).length)) : 0;
     // The page can inspect the host. Give all menus for its conditional request the same presentation.
     const conditional = !otp && globalThis.bwliteHasPendingPasskey?.();
     if (conditional) host.popover = 'manual';
@@ -41,10 +43,11 @@
         inset: auto !important; left: ${left}px !important; ${position} !important; direction: ltr !important;
         animation: none !important; transition: none !important; }
         :host::backdrop { display: none !important; }` : ''}
-      div { display: grid; box-sizing: border-box; width: ${width}px; max-height: ${height}px;
+      div { display: grid; direction: ltr; box-sizing: border-box; width: ${width}px; max-height: ${height}px;
         overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; color-scheme: dark;
         --bg: #000; --fg: #fff; --muted: #8c8c8c; --line: #333;
-        color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas,
+          "Liberation Mono", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", monospace; }
       @media (prefers-color-scheme: light) {
         div { color-scheme: light; --bg: #fff; --fg: #000; --muted: #6b6b6b; --line: #d0d0d0; }
       }
@@ -53,12 +56,13 @@
       button:hover { border-color: var(--muted); }
       button:focus-visible, button[aria-selected="true"] { outline: 1px solid var(--fg); outline-offset: -2px; }
       b, small { display: block; overflow-wrap: anywhere; }
-      .otp { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 3px; }
-      [data-code]::before { content: attr(data-code); font-size: 16px; font-weight: 600; }
-      time { display: inline-grid; place-items: center; box-sizing: border-box; min-width: 28px; height: 28px;
-        padding: 0 3px; border: 2px solid transparent; border-radius: 20px; font-variant-numeric: tabular-nums;
+      .otp { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 4px; }
+      [data-code]::before { content: attr(data-code); font-size: clamp(12px, 9vw, 16px); font-weight: 600; }
+      time { display: inline-grid; place-items: center; box-sizing: border-box; height: 28px;
+        flex: none; width: max(28px, calc(${clockDigits}ch + 8px)); padding: 0 2px;
+        border: 2px solid transparent; border-radius: 20px; font-variant-numeric: tabular-nums;
         background: linear-gradient(var(--bg),var(--bg)) padding-box, conic-gradient(var(--fg) var(--left),var(--line) 0) border-box; }
-      small { color: var(--muted); font-size: 11px; }
+      small { color: var(--muted); font-size: 11px; line-height: 16px; }
       [role="status"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       @media (forced-colors: active) {
         button[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -3px; }

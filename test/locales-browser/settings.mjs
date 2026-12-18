@@ -94,10 +94,22 @@ export async function checkSettings(page, locale) {
   await page.evaluate(async () => {
     const { accounts: [first, second] } = await chrome.storage.local.get('accounts');
     await chrome.storage.local.set({ accounts: [first, { id: 'separate', server: 'https://separate.example.test',
-      email: 'account@example.test', label: 'Separate vault', rememberedTwoFactorToken: 'fixture-token' }, second] });
+      email: 'account.with.a.long.name@regional.department.example.test', label: 'Separate vault', rememberedTwoFactorToken: 'fixture-token' }, second] });
   });
   await page.reload();
   await settings.click();
+  await security.click();
+  await page.locator('#logout-settings').click();
+  const picker = page.locator('#logout-account');
+  for (const id of ['separate', 'one']) {
+    await picker.selectOption(id);
+    const selected = page.locator('.logout-selection');
+    assert.equal(await selected.textContent(), await picker.locator('option:checked').textContent());
+    assert.ok(await selected.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+      'the selected account and server are visible in full');
+  }
+  await back.click();
+  await back.click();
   await vaultOptions.click();
   await manage.click();
   assert.equal(await settings.getAttribute('aria-current'), 'page');
@@ -111,12 +123,23 @@ export async function checkSettings(page, locale) {
   const separate = page.getByRole('region', { name: 'separate.example.test', exact: true });
   assert.deepEqual(await separate.getByRole('button').allTextContents(), [locale.forgetDevice, locale.remove]);
   const forget = separate.getByRole('button', { name: locale.forgetDevice, exact: true });
+  const remove = separate.getByRole('button', { name: locale.remove, exact: true });
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({ ...originalSize, width: 320 });
+  await checkWidth(page);
+  assert.ok(await separate.locator('.login-username').evaluate(el => el.scrollWidth <= el.clientWidth),
+    'long account emails remain readable beside or above the actions');
+  const left = await forget.boundingBox(), right = await remove.boundingBox();
+  assert.ok(left.x + left.width <= right.x && left.y === right.y && left.height === right.height);
+  assert.equal(right.x, (await groupedRows.first().locator('button').boundingBox()).x, 'remove buttons share a column');
+  await page.setViewportSize(originalSize);
   await forget.click();
   await forget.waitFor({ state: 'detached' });
   const separateAccount = await page.evaluate(async () => (await chrome.storage.local.get('accounts')).accounts.find(a => a.id === 'separate'));
   assert.equal(separateAccount.rememberedTwoFactorToken, null);
-  const remove = separate.getByRole('button', { name: locale.remove, exact: true });
+  const previous = await remove.boundingBox();
   await remove.click();
+  assert.deepEqual(await separate.locator('button').last().boundingBox(), previous, 'the confirmation stays in place');
   await separate.locator('button').last().click();
   await separate.waitFor({ state: 'detached' });
   const add = page.getByRole('button', { name: locale.addVault, exact: true });

@@ -1,5 +1,5 @@
 .pending-logins { margin: 0 0 10px; }
-.pending-logins h2 { margin: 0 0 4px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.pending-logins h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; }
 .pending-bubbles { max-height: min(170px, 30vh); padding-bottom: 2px; }
 .pending-login-bubble { display: block; width: 100%; background: transparent; text-align: start; white-space: normal; }
 
@@ -10,16 +10,14 @@
 .totp { font-variant-numeric: tabular-nums; }
 
 .vault-section + .vault-section { margin-top: 16px; }
-.vault-sections { padding-inline: 6px 4px; }
-.vault-sections .section-heading, .vault-sections .section-empty { margin-inline: 6px; }
-.section-heading { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 5px; font-size: 12px; font-weight: 600; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 6px; font-size: 12px; font-weight: 600; }
 
 .section-count, .section-empty, .fill-destination dt { color: var(--muted); font-size: 11px; font-weight: 400; }
 .section-empty { margin: 0; }
 
 .login-card { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; content-visibility: auto; contain-intrinsic-block-size: auto 54px; }
 .login-card + .login-card { margin-top: 6px; }
-.login-card > .vault { float: inline-end; max-width: 35%; margin-inline-start: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.login-card > .vault { float: inline-end; max-width: 35%; margin-inline-start: 8px; font-size: 11px; line-height: 18px; color: var(--muted); white-space: nowrap; }
 .login-name { display: flow-root; margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .login-name + .login-site { margin-top: 2px; }
 .login-site { display: flex; align-items: center; gap: 2px; }
@@ -33,21 +31,40 @@
 .open-website:hover, .open-website:focus-visible { color: var(--fg); }
 .open-website:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
 .login-card .row { padding: 0; }
-.login-card .actions button { display: inline-grid; place-items: center; min-height: 24px; padding-block: 2px; line-height: 1; }
+.login-card .actions button { line-height: 16px; }
+.login-account .actions { gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+/* Reserve space for the localized copy confirmation without moving adjacent actions. */
+.login-account .actions .quiet { min-width: max(6ch, 3.5em); padding-inline: 0; }
 .login-account { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 6px; }
 .login-identity { display: flex; align-items: center; gap: 4px; }
 .login-frame-host, .login-meta { grid-column: 1 / -1; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .login-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 11px; }
-.login-meta :is(.tag, .totp) { padding: 0; font-size: inherit; }
+.login-meta :is(.tag, .totp) { min-height: 0; padding: 0; font-size: inherit; }
 @media (max-width: 260px) {
   .login-account { grid-template-columns: minmax(0, 1fr); }
-  .login-account .actions { flex-wrap: wrap; }
+  .login-account .actions { justify-content: flex-start; }
 }
 .login-name + .row, .login-site + .row, .login-card .row + .row { margin-top: 3px; }
 .login-group > .login-account + .login-account { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 .login-username { color: var(--muted); }
 .vault-account .actions { flex: none; }
 
-.vault { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: normal; }
+.vault { display: inline-flex; align-items: center; vertical-align: middle; gap: 5px; min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: normal; }
 .vault i { flex: none; width: 7px; height: 7px; }
 .vault span { overflow: hidden; text-overflow: ellipsis; }
+
+.passkey-message { text-wrap: pretty; }
+.passkey-message .link { display: flex; padding: 0; margin-top: 4px; }
+/* Share one action column across accounts, including the new login destination. */
+.passkey-list { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.passkey-list .row, .passkey-alternatives { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; padding: 0; }
+.passkey-list button { min-width: 60px; }
+.passkey-list > button, .passkey-list .row button:only-child { grid-column: 1 / -1; }
+.passkey-list .info :is(b, small) { white-space: normal; overflow-wrap: anywhere; }
+.passkey-list .info small { font-size: 11px; line-height: 16px; }
+.passkey-alternatives button { white-space: normal; text-wrap: balance; }
+@media (max-width: 290px) {
+  .passkey-list { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .passkey-list .row { gap: 4px; }
+  .passkey-alternatives { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+}

@@ -168,8 +168,10 @@ test('field suggestions wrap full URLs and preserve website Enter handling until
     window.bwliteChoosePasskey = entry => { window.chosenPasskey = entry.credential; };
     const rows = [{ k: 'first', username: 'same@example.test', uri }, { k: 'last', username: 'last@example.test', uri }];
     chrome.runtime.sendMessage = async message => {
-      if (message.bwliteMenu) return message.otp
-        ? rows.map(row => ({ ...row, code: '123456', expires: Math.floor(Date.now() / 1000) + 30, period: 30 })) : rows;
+      if (message.bwliteMenu) return message.otp ? rows.map((row, i) => {
+        const period = i ? 30 : 86400;
+        return { ...row, code: '123456', expires: Math.floor(Date.now() / 1000) + period, period };
+      }) : rows;
       if (message.bwliteFillKey) { window.filled = message.bwliteFillKey; return { code: '123456' }; }
     };
     window.submits = 0;
@@ -203,11 +205,23 @@ test('field suggestions wrap full URLs and preserve website Enter handling until
     await menu.waitFor({ state: 'detached' });
     assert.equal(await input.evaluate(node => node === document.activeElement), true);
   }
-  await page.locator('form').evaluate(form => { form.innerHTML = '<label>Verification code<input autocomplete="one-time-code" maxlength="6"></label>'; });
+  await page.locator('form').evaluate(form => {
+    document.documentElement.dir = 'rtl';
+    form.innerHTML = '<label>Verification code<input autocomplete="one-time-code" maxlength="6"></label>';
+  });
   await page.setViewportSize({ width: 246, height: 178 });
   const otp = page.locator('[autocomplete=one-time-code]');
   await otp.click();
   await menu.waitFor();
+  const layout = await page.evaluate(() => [...observedMenu.querySelectorAll('.otp')].map(line => {
+    const digits = line.querySelector('[data-code]'), code = digits.getBoundingClientRect();
+    const clock = line.querySelector('time').getBoundingClientRect();
+    return { direction: getComputedStyle(digits).direction, left: clock.left,
+      centered: Math.abs(code.top + code.height / 2 - clock.top - clock.height / 2) < 0.5 };
+  }));
+  assert.equal(layout.length, 2);
+  assert.ok(layout.every(row => row.direction === 'ltr' && row.centered), 'an RTL page must not reverse the code groups or shift their centers');
+  assert.ok(Math.abs(layout[0].left - layout[1].left) < 0.5, 'short and long countdowns share one column');
   await otp.press('ArrowUp');
   const selected = await page.evaluate(() => {
     const row = observedMenu.querySelector('[aria-selected=true]');

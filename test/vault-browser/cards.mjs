@@ -135,13 +135,23 @@ export async function checkVaultCards(context, popupUrl) {
   await popup.locator('#search').fill(items[0].username);
   // Capture clipboard writes inside the test popup, preserving the host clipboard.
   await popup.evaluate(() => { navigator.clipboard.writeText = async text => { window.copiedValue = text; }; });
+  const actionPositions = () => workspace.locator('.actions button').evaluateAll(buttons =>
+    buttons.map(button => button.getBoundingClientRect().x));
+  const idle = await actionPositions();
   for (const [action, expected] of [['Copy username', items[0].username], ['Copy password', login.password]]) {
     await workspace.getByTitle(action, { exact: true }).click();
     await popup.waitForFunction(value => window.copiedValue === value, expected);
+    assert.ok((await actionPositions()).every((x, i) => Math.abs(x - idle[i]) < 1), 'copy feedback keeps other actions in place');
   }
   await workspace.getByTitle('Edit', { exact: true }).click();
   assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), items[0].username);
   assert.equal(await popup.locator('#save-url').inputValue(), longUrl);
   assert.equal(await popup.locator('#save-url-2').inputValue(), otherUrl);
+  const bounds = await popup.locator('.review-password .inline, .editor-actions .inline').evaluateAll(rows =>
+    rows.map(row => [...row.children].map(control => control.getBoundingClientRect().toJSON())));
+  for (const row of bounds) {
+    assert.ok(row.every(box => box.top === row[0].top && box.height === row[0].height), 'editor controls align along both borders');
+    assert.equal(row.at(-1).right, bounds[0].at(-1).right, 'editor fields and footer share a right edge');
+  }
   await popup.close();
 }

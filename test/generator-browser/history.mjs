@@ -56,7 +56,11 @@ export async function checkHistoryAfterReopen(context, popupUrl, { expected, rec
   await record(reopened);
   assert.equal(await reopened.getByLabel('Minimum special characters', { exact: true }).inputValue(), '2');
   await checkHistory(reopened, expected);
+  await reopened.setViewportSize({ width: 320, height: 600 });
   await button(reopened, 'Clear history').click();
+  const cancel = await button(reopened, 'Cancel').boundingBox();
+  const clear = await button(reopened, 'Clear').boundingBox();
+  assert.deepEqual([clear.y, clear.height], [cancel.y, cancel.height], 'clear and cancel stay on one line in a narrow popup');
   await button(reopened, 'Cancel').click();
   await checkRows(reopened, expected);
   const locker = await context.newPage();

@@ -62,7 +62,7 @@ export function catalogFields(h, summary, detail, locations, current = async () 
   for (const custom of data.fields ?? []) {
     const label = custom.name || t('rvCustomFields');
     if (custom.type === 2) {
-      fields.push(h('label', {}, h('input', { type: 'checkbox', disabled: true, checked: custom.value === 'true' }), label));
+      fields.push(h('label', { className: 'check' }, h('input', { type: 'checkbox', disabled: true, checked: custom.value === 'true' }), label));
     } else if (custom.type === 3) {
       fields.push(field(label, t(linked.get(custom.linkedId) ?? 'rvLinked')));
     } else fields.push(field(label, custom.value, custom.type === 1));

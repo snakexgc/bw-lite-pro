@@ -11,6 +11,9 @@
 .vault-search-entry { position: relative; flex: 1; min-width: 0; }
 .vault-search-entry input { position: relative; display: block; border: 0; caret-color: var(--fg); }
 .vault-search-entry input::placeholder { color: var(--muted); opacity: 1; }
+@media (max-width: 340px) {
+  .vault-search-entry input::placeholder { font-size: 11px; }
+}
 .vault-search-entry input::-webkit-search-cancel-button { display: none; }
 .vault-search-entry input::selection { color: var(--bg); background-color: var(--fg); }
 .vault-search-mirror {
@@ -34,6 +37,7 @@
   place-items: center;
   width: 24px;
   height: 26px;
+  min-height: 0;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 3px;
