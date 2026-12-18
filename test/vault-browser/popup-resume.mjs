@@ -7,6 +7,8 @@ export async function checkPopupResume(context, worker, url) {
   await seedVault(control);
   await control.evaluate(async () => {
     const { accounts } = await chrome.storage.local.get('accounts');
+    // This fixture is already synced. A migration sync can redraw the vault while the editor opens.
+    accounts[0].syncSchema = 1;
     accounts[0].tokens = { access: 'fixture.' + btoa('{"sub":"fixture"}') + '.fixture' };
     await chrome.storage.local.set({ accounts, 'fixture:transfer': { policies: [] } });
   });
