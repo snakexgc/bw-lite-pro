@@ -90,7 +90,7 @@ assert.deepEqual(sessionStore.data.get('seenSaveIds'), [offerKey]);
 
 assert.deepEqual(queue(), [offerKey], 'opening the toolbar acknowledges the alert while preserving the review');
 
-assert.equal(iconFrames.at(-1)[16], 'icons/16.png');
+assert.equal(iconFrames.at(-1)[16], '/icons/16.png');
 
 const acknowledgedFrames = iconFrames.length;
 
@@ -116,9 +116,9 @@ assert.deepEqual(queue(), [offerKey, subKey], 'unrelated submissions queue indep
 assert.equal(await captureNew({ username: 'carol', password: 'pw2' }, { tab: { id: 7 }, url: splitOffer.url }), null,
   'repeating an identical submission leaves the pending review intact');
 
-assert.ok(iconFrames.some(frame => frame[16] === 'icons/save-16.png'), 'a captured login highlights the toolbar icon');
+assert.ok(iconFrames.some(frame => frame[16] === '/icons/save-16.png'), 'a captured login highlights the toolbar icon');
 
-assert.equal(iconFrames.at(-1)[16], 'icons/save-16.png', 'a later submission re-arms a previously acknowledged alert');
+assert.equal(iconFrames.at(-1)[16], '/icons/save-16.png', 'a later submission re-arms a previously acknowledged alert');
 
 await removePendingSave(sessionStore, offerKey);
 
@@ -217,6 +217,6 @@ assert.ok(queue().includes(registrationKey), 'later captures cannot discard an u
 
 for (const key of [...queue()]) await removePendingSave(sessionStore, key);
 
-assert.equal(iconFrames.at(-1)[16], 'icons/16.png', 'the last dismissal restores the regular toolbar icon');
+assert.equal(iconFrames.at(-1)[16], '/icons/16.png', 'the last dismissal restores the regular toolbar icon');
 
 console.log('background cache, write, RP, and save-scope checks ok');

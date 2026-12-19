@@ -12,7 +12,7 @@ async function expectReminderMotion(context) {
   const deadline = Date.now() + 3500;
   const pulsed = () => {
     const frames = iconFrames.slice(start).map(frame => frame[16]);
-    return frames.includes('icons/save-small-16.png') && frames.includes('icons/save-16.png');
+    return frames.includes('/icons/save-small-16.png') && frames.includes('/icons/save-16.png');
   };
   while (!pulsed() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
   assert.ok(pulsed(), context);
