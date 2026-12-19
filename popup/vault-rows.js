@@ -13,6 +13,7 @@ const vaultTag = (id) => h('span', { className: 'vault', title: t('vault') }, h(
 const quiet = (text, title, onclick) => h('button', { className: 'quiet', title, onclick }, text);
 
 function loginRow(i, share, { enterTarget, tab, siteFor, topSite, fillHere }) {
+  const destination = siteFor.has(i) && new URL(siteFor.get(i).href);
   return h('div', { className: 'row login-account' },
     h('div', { className: 'info login-identity' },
       h('span', { className: 'login-username', title: i.username }, i.username || t('noUsername')),
@@ -30,8 +31,8 @@ function loginRow(i, share, { enterTarget, tab, siteFor, topSite, fillHere }) {
           : copyPassword().catch(error => status(errorText(error)));
       }),
       quiet(t('editButton'), t('edit'), () => openEdit(i).catch((e) => status(errorText(e)))), share),
-    siteFor.has(i) && new URL(siteFor.get(i).href).origin !== new URL(tab.url).origin
-      && h('small', { className: 'login-frame-host' }, new URL(siteFor.get(i).href).host),
+    destination && (destination.protocol === 'http:' || destination.origin !== new URL(tab.url).origin)
+      && h('small', { className: 'login-frame-host' }, destination.protocol === 'http:' ? destination.origin : destination.host),
     (i.hasTotp || i.passkeys?.length || i.note) && h('small', { className: 'login-meta' },
       i.hasTotp && totpButton(i), i.passkeys?.length && h('span', {}, t('passkey')),
       i.note && h('button', { className: 'quiet tag', title: t('openNote'), onclick: () => openEdit(i).catch((e) => status(errorText(e))) }, t('note'))));

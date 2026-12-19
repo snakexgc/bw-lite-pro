@@ -9,6 +9,6 @@ export { isVaultList, toVaultSummary } from '../vault/login-summary.js';
 export { uriSourceStamp, decryptLogin, listVault, decryptVault } from '../vault/login-reader.js';
 export { saveCipher, deleteCipher } from '../vault/login-writer.js';
 export { isPublicSuffix, relatedOrigin, baseDomain } from './domains.js';
-export { domainOf, equivalents, matches, bestMatchingUri, normalizeAutoFillMatch, matchesAutoFill, allowsFillTransport, forSite } from '../autofill/matching.js';
+export { domainOf, equivalents, matches, matchesForSave, bestMatchingUri, normalizeAutoFillMatch, matchesAutoFill, allowsFillTransport, forSite } from '../autofill/matching.js';
 export { credIdBytes, passkeyMatches, passkeyCreate, passkeyGet } from './passkey.js';
 export { totp } from './totp.js';

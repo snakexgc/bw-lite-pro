@@ -14,7 +14,7 @@ test('page-load URI settings drive the form filler, while a no-form signup requi
   t.after(() => context.close());
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const origin = 'https://registration.example.test';
-  const savedUri = origin + '/sign-in/?source=vault';
+  const savedUri = 'http://registration.example.test/sign-in/?source=vault';
   const setup = await context.newPage();
   await setup.goto(await worker.evaluate(extensionPopupUrl));
   // Let the first-run popup finish initializing storage before installing the fixture.

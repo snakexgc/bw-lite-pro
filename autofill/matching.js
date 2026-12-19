@@ -44,6 +44,9 @@ function equivalents(groups) {
 const autoFillMatchModes = ['domain', 'hostname', 'host', 'hostPath'];
 const normalizeAutoFillMatch = value => autoFillMatchModes.includes(value) ? value : 'host';
 
+// Keep the rest of a literal URI intact, including schemes inside query parameters.
+const fillAddress = uri => uri.replace(/^https?:\/\//i, 'https://');
+
 function matchesHost(saved, page, mode) {
   return saved.hostname === page.hostname && (mode === 'hostname' || saved.port === page.port)
     && (mode !== 'hostPath' || saved.pathname === page.pathname);
@@ -51,7 +54,7 @@ function matchesHost(saved, page, mode) {
 
 // Only an unset URI rule inherits the preference. In particular, 0 explicitly
 // requests base-domain matching, including the account's equivalent domains.
-function matches(item, url, equiv, mode) {
+function matches(item, url, equiv, mode, address = fillAddress) {
   if (!item || !Array.isArray(item.uris)) return false;
   let page;
   try { page = new URL(url); } catch { return false; }
@@ -70,8 +73,8 @@ function matches(item, url, equiv, mode) {
         case 'hostPath':
         case 'host':
         case 1: return matchesHost(toURL(u), page, rule);
-        case 2: return url.startsWith(u);
-        case 3: return url === u;
+        case 2: return address(url).startsWith(address(u));
+        case 3: return address(url) === address(u);
         case 4: return new RegExp(u, 'i').test(url);
         default: return false;
       }
@@ -80,6 +83,9 @@ function matches(item, url, equiv, mode) {
     }
   });
 }
+
+// Login updates and passkey creation still use the vault's literal URI rules.
+const matchesForSave = (item, url, equiv) => matches(item, url, equiv, 'domain', uri => uri);
 
 // Return the saved address that best explains why the field menu matched.
 function bestMatchingUri(item, page, equiv, mode) {
@@ -93,9 +99,9 @@ function bestMatchingUri(item, page, equiv, mode) {
     let saved;
     try { saved = toURL(uri); } catch { continue; }
     if (!/^https?:$/.test(saved.protocol)) continue;
-    if (saved.href === page.href) return { uri, strength: 6 };
+    if (fillAddress(saved.href) === fillAddress(page.href)) return { uri, strength: 6 };
     let strength = 0;
-    if (saved.origin === page.origin) {
+    if (saved.host === page.host) {
       const path = saved.pathname;
       const prefix = path !== '/' && page.pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
       strength = path === page.pathname ? 5 : prefix ? 4 : 3;
@@ -109,8 +115,8 @@ function bestMatchingUri(item, page, equiv, mode) {
   return best;
 }
 
-// Page-load autofill requires a concrete saved HTTPS address. The global
-// setting defines its scope, and an explicit per-URI rule can narrow it further.
+// Only the receiving page must use HTTPS for unattended fill. A saved URI
+// rule can narrow the global setting's scope further.
 function matchesAutoFill(item, page, mode) {
   if (page.protocol !== 'https:' || !Array.isArray(item?.uris)) return false;
   const domain = mode === 'domain' && baseDomain(page.hostname);
@@ -119,14 +125,14 @@ function matchesAutoFill(item, page, mode) {
     if (strategy === 5) return false;
     let saved;
     try { saved = toURL(uri); } catch { return false; }
-    if (saved.protocol !== 'https:') return false;
+    if (!/^https?:$/.test(saved.protocol)) return false;
     if (domain ? baseDomain(saved.hostname) !== domain : !matchesHost(saved, page, mode)) return false;
     if (strategy == null && mode !== 'domain') return true;
     return matches({ uris: [uri], m: [strategy] }, page.href, null, mode);
   });
 }
 
-// A domain or host match may cover HTTP even when the entry was saved for HTTPS.
+// Shortcuts and OTP previews must wait for a user selection before sending HTTPS credentials to HTTP.
 function allowsFillTransport(item, href, equiv) {
   let page;
   try { page = new URL(href); } catch { return false; }
@@ -148,4 +154,4 @@ const forSite = (items, url, equiv, rank, used = {}, mode) => (Array.isArray(ite
   .filter(i => matches(i, url, typeof equiv === 'function' ? equiv(i) : equiv, mode))
   .sort((x, y) => (used[`${y.a}:${y.id}`] || 0) - (used[`${x.a}:${x.id}`] || 0) || rank(x.a) - rank(y.a));
 
-export { allowsFillTransport, bestMatchingUri, domainOf, equivalents, forSite, matches, matchesAutoFill, normalizeAutoFillMatch };
+export { allowsFillTransport, bestMatchingUri, domainOf, equivalents, forSite, matches, matchesAutoFill, matchesForSave, normalizeAutoFillMatch };

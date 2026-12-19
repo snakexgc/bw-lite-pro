@@ -152,7 +152,7 @@ function passkeyView() {
     if (!await saveItem(a, item, v, canSave) || !await authorized(a.id, key)) return answer(CANCEL);
     await answer({ result });
   });
-  const rows = popup.vault.filter(i => bw.matches(i, popup.pageUrl, popup.equiv.get(i.a), 'domain') && i.viewPassword !== false).map((i) =>
+  const rows = popup.vault.filter(i => bw.matchesForSave(i, popup.pageUrl, popup.equiv.get(i.a)) && i.viewPassword !== false).map((i) =>
     pkRow(i.username || t('noUsername'), `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
       action(t(i.passkeys?.length ? 'replacePasskey' : 'saveHere'), false, () => {
         if (!i.passkeys?.length) return save(acct(i.a), i);

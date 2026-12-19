@@ -186,8 +186,13 @@ for (const entries of [[{ ...autoEntry, reprompt: true }], [autoEntry, { ...auto
     assert.equal(await attempt(saved.replace('example.co.uk', 'unrelated.co.uk')), null);
     assert.equal(await attempt(saved.replace('example.co.uk', 'example.com')), null, 'equivalent domains only apply to manual fill');
     assert.equal(await attempt(saved.replace('https:', 'http:')), null);
-    await seedBackgroundItems('b', [{ ...entry, uris: [saved.replace('https:', 'http:')] }]);
-    assert.equal(await attempt(saved), null, 'a saved HTTP URL does not authorize page-load autofill');
+    const httpEntry = { ...entry, uris: [saved.replace('https:', 'http:')], m: [3] };
+    await seedBackgroundItems('b', [httpEntry]);
+    assert.equal(await attempt(httpEntry.uris[0]), null, 'even an exact HTTP match requires user selection on page load');
+    assert.equal((await attempt(saved))?.password, 'p', 'an HTTP address also matches the HTTPS login page');
+    assert.equal(await attempt(samePath), null, 'Exact keeps the query and fragment significant');
+    await seedBackgroundItems('b', [httpEntry, { ...entry, id: 'two' }]);
+    assert.equal(await attempt(saved), null, 'matching HTTP and HTTPS accounts require a choice');
     await seedBackgroundItems('b', [{ ...entry, uris: [saved, otherSubdomain], m: [5, 3] }]);
     assert.equal(await attempt(saved), null, 'a different allowed URI does not override Never on the matched address');
     assert.equal(await attempt(otherSubdomain + '?q=1'), null, 'explicit Exact still checks the full URI');

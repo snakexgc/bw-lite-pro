@@ -120,6 +120,34 @@ assert.ok(!bw.matches(item(['https://example.com'], [5]), 'https://example.com/'
 
 assert.ok(bw.matches(item(['https://example.com', 'https://x.org'], [5, null]), 'https://x.org/'));
 
+{
+  const address = 'login.example.com:8443/account?next=http://example.com/#login';
+  for (const [saved, current] of [['http', 'https'], ['https', 'http']]) {
+    const uri = `${saved}://${address}`, page = new URL(`${current}://${address}`);
+    for (const rule of [null, 0, 1, 2, 3]) {
+      assert.ok(bw.matches(item([uri], [rule]), page.href, null, 'hostPath'));
+      assert.equal(bw.matchesAutoFill(item([uri], [rule]), page, 'hostPath'), current === 'https');
+    }
+    assert.ok(!bw.matchesForSave(item([uri], [2]), page.href));
+    assert.ok(!bw.matchesForSave(item([uri], [3]), page.href));
+    assert.ok(bw.matches(item([uri], [2]), page.href + '/step'));
+    assert.ok(!bw.matches(item([uri], [3]), page.href + '/step'));
+    assert.ok(!bw.matches(item([uri], [3]), page.href.replace('next=http:', 'next=https:')));
+    assert.ok(!bw.matches(item([uri], [2]), page.href.replace(':8443', ':8444')));
+    assert.ok(!bw.matches(item([uri], [5]), page.href));
+    assert.ok(!bw.matches(item([`^${saved}://`], [4]), page.href), 'explicit regexes see the original URL');
+    const otherPath = `${current}://login.example.com:8443/other`;
+    assert.deepEqual(bw.bestMatchingUri(item([otherPath, uri]), page), { uri, strength: 6 });
+    assert.equal(bw.bestMatchingUri(item([uri]), new URL(page.origin + '/account'))?.strength, 5);
+  }
+  const page = new URL(`https://${address}`);
+  for (const mode of ['domain', 'hostname', 'host', 'hostPath']) {
+    assert.ok(bw.matchesAutoFill(item([`http://${address}`]), page, mode));
+  }
+  assert.ok(!bw.matchesAutoFill(item([`ftp://${address}`]), page, 'host'));
+  assert.ok(!bw.matches(item([`ftp://${address}`], [3]), page.href));
+}
+
 // equivalent domains
 const eq = bw.equivalents([['youtube.com', 'google.com', 'google.co.uk']]);
 
@@ -284,6 +312,10 @@ const eligibleFrames = [
 
 assert.equal(loginsBySite([passwordEntry], eligibleFrames, null, () => 0).get(passwordEntry)?.frameId, 1,
   'a top-page OTP form must not mask a matching password form in another frame at the same URL');
+
+const httpPage = { frameId: 0, href: 'http://example.com/login' };
+const suggestions = loginsBySite([passwordEntry], [httpPage], null, () => 0);
+assert.equal(suggestions.get(passwordEntry), httpPage, 'the popup can select an HTTPS login on an HTTP page');
 
 if (oldChrome) globalThis.chrome = oldChrome;
 else delete globalThis.chrome;

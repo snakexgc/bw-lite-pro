@@ -9,7 +9,7 @@ function hasSavedOrigin(item, url) {
   return item.uris.some((uri, n) => {
     try {
       const saved = new URL(/^[a-z][\w+.-]*:\/\//i.test(uri) ? uri : `https://${uri}`);
-      return saved.origin === origin && bw.matches({ uris: [uri], m: [item.m?.[n]] }, url, null, 'domain');
+      return saved.origin === origin && bw.matchesForSave({ uris: [uri], m: [item.m?.[n]] }, url);
     } catch { return false; }
   });
 }
@@ -88,7 +88,7 @@ async function menu(sender, username, otp) {
     const normalized = saved.toLowerCase();
     return saved === typed ? 3 : normalized === query ? 2 : normalized.startsWith(query) ? 1 : 0;
   };
-  const matches = forSite(v, sender.url).filter(i => !i.reprompt && (!otp || i.hasTotp) && bw.allowsFillTransport(i, sender.url, v.equiv.get(i.a)))
+  const matches = forSite(v, sender.url).filter(i => !i.reprompt && (!otp || i.hasTotp))
     .map(item => ({ item, user: usernameStrength(item.username), match: bw.bestMatchingUri(item, page, v.equiv.get(item.a), v.autoFillMatch) }))
     .sort((a, b) => b.user - a.user || (b.match?.strength ?? 0) - (a.match?.strength ?? 0));
   const display = ({ item: i, match }) => ({
@@ -100,7 +100,8 @@ async function menu(sender, username, otp) {
     const previews = await Promise.all(matches.slice(i, i + 8).map(async match => {
       const value = await selectedOtp(match.item, v, otp).catch(() => null);
       if (!value || !await value.current()) return null;
-      return { ...display(match), code: match.item.viewPassword === false ? null : value.code, period: value.period, expires: value.expires };
+      const preview = match.item.viewPassword !== false && bw.allowsFillTransport(match.item, sender.url, v.equiv.get(match.item.a));
+      return { ...display(match), code: preview ? value.code : null, period: value.period, expires: value.expires };
     }));
     if (v.version !== stateVersion) return [];
     rows.push(...previews.filter(Boolean));
@@ -112,8 +113,8 @@ async function fillFromMenu(k, sender, otp) {
   const v = await vault();
   const version = v.version;
   const item = v.items.find((i) => `${i.a}:${i.id}` === k);
-  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, sender.url, v.equiv.get(item.a), v.autoFillMatch)
-    || !bw.allowsFillTransport(item, sender.url, v.equiv.get(item.a))) return null;
+  if (!item || item.reprompt || version !== stateVersion || !http(sender.url)
+    || !bw.matches(item, sender.url, v.equiv.get(item.a), v.autoFillMatch)) return null;
   if (otp) {
     if (!item.hasTotp) return null;
     const value = await selectedOtp(item, v, otp);
@@ -138,8 +139,9 @@ async function handleAutofillCommand(command, tab) {
   if (!first) return chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
   const [item, site] = first;
   const origin = new URL(site.href).origin;
-  if (!site.focused && origin !== new URL(tab.url).origin && [...found.values()].some(s => new URL(s.href).origin !== origin)) {
-    return chrome.action.openPopup().catch(() => {}); // let the user choose between different providers
+  if (!bw.allowsFillTransport(item, site.href, v.equiv.get(item.a)) ||
+    (!site.focused && origin !== new URL(tab.url).origin && [...found.values()].some(s => new URL(s.href).origin !== origin))) {
+    return chrome.action.openPopup().catch(() => {}); // require an explicit choice for a downgrade or multiple providers
   }
   const selected = await readSelected(item, 'fill', v).catch(() => null);
   if (!selected) return;

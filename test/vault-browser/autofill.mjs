@@ -28,7 +28,31 @@ async function checkHostSuggestions(context, worker) {
   await expectCount(3);
   await site.goto(portal);
   await expectCount(0);
-  await popup.close();
+
+  const studio = items.find(item => item.id === 'studio');
+  const httpUrl = studio.uris[0].replace('https:', 'http:');
+  const user = site.locator('[autocomplete="username"]'), password = site.locator('[type="password"]');
+  await worker.evaluate(() => chrome.storage.local.set({ autoFill: true, autoFillMatch: 'host' }));
+  await site.goto(httpUrl);
+  await expectCount(1);
+  await suggestions.getByText(new URL(httpUrl).origin, { exact: true }).waitFor();
+  await user.click();
+  const menu = site.locator('[data-bwlite-menu]');
+  await menu.waitFor();
+  assert.equal(await user.inputValue(), '');
+  assert.equal(await password.inputValue(), '', 'a sole HTTPS login waits for selection on HTTP');
+  await menu.click({ position: { x: 12, y: 10 } });
+  await site.waitForFunction(() => document.querySelector('[type="password"]').value !== '');
+  assert.equal(await password.inputValue(), studio.password);
+  await site.goto(portal);
+  await expectCount(0);
+  await site.goto(httpUrl);
+  await expectCount(1);
+  assert.equal(await password.inputValue(), '');
+  const fill = suggestions.getByRole('button', { name: 'Fill', exact: true });
+  await Promise.all([popup.waitForEvent('close'), fill.click()]);
+  assert.equal(await user.inputValue(), studio.username);
+  assert.equal(await password.inputValue(), studio.password);
   await site.close();
 }
 

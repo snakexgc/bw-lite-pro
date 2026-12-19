@@ -79,9 +79,14 @@ assert.equal(menu[0].username, 'u', 'one corrupt account must not hide another a
 
 const httpForm = { tab: { id: 1 }, url: 'http://two.example/login' };
 
-assert.deepEqual(await sendRuntime({ bwliteMenu: true }, httpForm), []);
+const httpChoices = await sendRuntime({ bwliteMenu: true }, httpForm);
+assert.deepEqual(httpChoices.map(row => row.k), ['b:b1']);
+assert.ok(!Object.hasOwn(httpChoices[0], 'password'));
 
-assert.equal(await sendRuntime({ bwliteFillKey: 'b:b1' }, httpForm), null);
+assert.equal((await sendRuntime({ bwliteFillKey: 'b:b1' }, httpForm)).password, 'p');
+assert.equal(await sendRuntime({ bwliteFillKey: 'b:b1', href: 'https://two.example/login' }, httpForm), null,
+  'scheme-independent matching does not let a sender claim another origin');
+await localStore.remove('used');
 
 assert.equal(bw.allowsFillTransport({ uris: ['http://two.example'] }, httpForm.url), true);
 
@@ -118,6 +123,9 @@ await localStore.remove('autoFillMatch');
   let frameUrl = 'https://one.example/signin';
   const scripted = chrome.scripting.executeScript;
   const query = chrome.tabs.query;
+  const openPopup = chrome.action.openPopup;
+  let opened = 0;
+  chrome.action.openPopup = async () => { opened++; };
   const tab = { id: 7, windowId: 1, active: true, url: 'https://portal.example/' };
   chrome.tabs.query = async () => [tab];
   const targetFrames = [];
@@ -135,6 +143,10 @@ await localStore.remove('autoFillMatch');
     await commandListeners[0]('autofill', tab);
     assert.deepEqual(targetFrames, [{ documentId: 'embedded', username: 'a' }],
       'the keyboard command discovers a login that matches only the identity-provider frame');
+    frameUrl = 'http://one.example/signin';
+    await commandListeners[0]('autofill', tab);
+    assert.equal(opened, 1, 'the shortcut asks the user to choose before filling HTTPS credentials on HTTP');
+    assert.equal(targetFrames.length, 1);
     frameUrl = 'https://another.one.example/signin';
     await commandListeners[0]('autofill', tab);
     assert.equal(targetFrames.length, 1, 'the shortcut refuses sibling hosts by default');
@@ -142,6 +154,7 @@ await localStore.remove('autoFillMatch');
     await commandListeners[0]('autofill', tab);
     assert.equal(targetFrames.length, 2, 'the shortcut uses the selected mode for both discovery and writing');
   } finally {
+    chrome.action.openPopup = openPopup;
     chrome.tabs.query = query;
     chrome.scripting.executeScript = scripted;
     await localStore.remove(['used', 'autoFillMatch']);
@@ -173,6 +186,10 @@ assert.equal(badTotpFill.code, null, 'bad TOTP is omitted from the clipboard pay
   const selected = await sendRuntime({ bwliteFillKey: 'b:one', otp: true }, target);
   assert.deepEqual(Object.keys(selected), ['code']);
   assert.match(selected.code, /^\d{6}$/);
+  const httpRows = await sendRuntime({ bwliteMenu: true, otp: true }, httpForm);
+  assert.deepEqual(httpRows.map(row => row.k).sort(), ['b:limited', 'b:one']);
+  assert.ok(httpRows.every(row => row.code === null), 'an HTTP page gets no HTTPS code preview on focus');
+  assert.match((await sendRuntime({ bwliteFillKey: 'b:one', otp: true }, httpForm)).code, /^\d{6}$/);
   for (const id of ['other', 'protected']) assert.equal(await sendRuntime({ bwliteFillKey: 'b:' + id, otp: true }, target), null);
   await sessionStore.remove('b:key');
   assert.equal(await sendRuntime({ bwliteFillKey: 'b:one', otp: true }, target), null);

@@ -1,5 +1,5 @@
 import { withStateLock } from '../auth/account-state.js';
-import { forSite, readSelected, sessionKeyBytes, stateVersion, vault } from './vault.js';
+import { readSelected, sessionKeyBytes, stateVersion, vault } from './vault.js';
 import { http, local, session } from './platform.js';
 import * as bw from '../platform/bitwarden.js';
 import { hasSavedOrigin } from './autofill.js';
@@ -61,7 +61,7 @@ async function submitted(sender, credentials, submittedHref) {
   if (registration && previousPassword) return;
 
   // Save/update detection is independent of the autofill suggestion preference.
-  const logins = forSite(v, page.href, 'domain');
+  const logins = v.items.filter(i => bw.matchesForSave(i, page.href, v.equiv.get(i.a)));
   // Filter by site and username before comparing passwords. Without an old
   // password, multiple matches cannot yield a safe update target.
   const candidates = registration ? logins.filter(i => (i.username || '') === username && hasSavedOrigin(i, page.href))

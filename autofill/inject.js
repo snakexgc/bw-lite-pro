@@ -41,7 +41,6 @@ export function loginsBySite(items, sites, equiv, rank, used, mode) {
     if (!byUrl.has(site.href)) byUrl.set(site.href, forSite(items, site.href, equiv, rank, used, mode));
     const fields = site.fields;
     for (const item of byUrl.get(site.href)) {
-      if (!allowsFillTransport(item, site.href, typeof equiv === 'function' ? equiv(item) : equiv)) continue;
       const compatible = !fields || (fields.username && item.username) || (fields.password && (item.hasPassword || item.password))
         || (fields.otp && (item.hasTotp || item.totp)) || (fields.custom && (item.hasFields || item.fields?.length));
       if (compatible && !found.has(item)) found.set(item, site);
@@ -95,8 +94,10 @@ export async function fillTab(tab, item, equiv, code = null, guard = async () =>
   if (!await guard()) return false;
   const results = await probeFill(all, item, code);
   const [best] = results.filter(({ result: r, frameId, documentId }) => r && /^https?:/.test(r.href)
-    && (site?.frameId == null || (frameId === site.frameId && r.href === site.href && (!site.documentId || documentId === site.documentId)))
-    && matches(item, r.href, equiv, mode) && allowsFillTransport(item, r.href, equiv))
+    && (frameId !== 0 || r.href === topUrl)
+    && (site?.frameId == null ? allowsFillTransport(item, r.href, equiv)
+      : frameId === site.frameId && r.href === site.href && (!site.documentId || documentId === site.documentId))
+    && matches(item, r.href, equiv, mode))
     .sort((a, b) => Number(b.result.focused) - Number(a.result.focused) || b.result.score - a.result.score
       || a.frameId - b.frameId);
   if (!best) return false;
