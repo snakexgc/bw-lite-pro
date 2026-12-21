@@ -3,7 +3,54 @@ import { withStateLock } from '../../auth/account-state.js';
 import { enqueuePendingSave, removePendingSave, restorePendingSaves, revokePendingSaves, updatePendingDraft } from '../../vault/pending-saves.js';
 import { storage } from './fixtures.mjs';
 
+async function checkRepeatedLogins() {
+  const local = storage({ accounts: [{ id: 'a' }] });
+  const session = storage({ 'a:key': 'open', saveQueue: [] });
+  const origin = 'http://127.0.0.1:8650';
+  const first = { origin, url: origin + '/', name: 'Login', username: 'alice', password: 'first', kind: 'add', accountIds: ['a'], at: 1 };
+  const capture = changes => withStateLock(() => enqueuePendingSave(session, { ...first, ...changes }));
+  const queue = async () => (await session.get('saveQueue')).saveQueue;
+  await capture({});
+  const [old] = await queue();
+  const draft = { name: 'Edited', username: 'alice', password: 'edited', url: first.url };
+  await updatePendingDraft(session, old, draft);
+  await capture({ at: 3 });
+  await capture({ at: 2, password: 'late' });
+  assert.deepEqual(await queue(), [old], 'a slow tab cannot replace a more recent identical submission');
+  assert.deepEqual((await session.get('save:' + old))['save:' + old].draft, draft, 'an identical submission preserves edits');
+
+  const other = 'http://127.0.0.1:8651';
+  await capture({ origin: other, url: other + '/' });
+  const [, otherId] = await queue();
+  assert.ok(otherId, 'a different port can host a different service');
+  await capture({ at: 4, password: 'new' });
+  const latest = (await queue()).at(-1);
+  assert.deepEqual(await queue(), [otherId, latest]);
+  assert.deepEqual(await session.get('save:' + old), {});
+  assert.equal(await updatePendingDraft(session, old, draft), false, 'a stale editor cannot overwrite a replacement');
+  assert.deepEqual((await session.get('save:' + latest))['save:' + latest], { ...first, at: 4, password: 'new' });
+
+  // Older versions could queue several passwords per login. Tab processing
+  // order may differ from submission order, and timestamps can tie.
+  await session.set({ saveQueue: [otherId, 'tie', latest, 'slow'], 'save:tie': { ...first, at: 4 }, 'save:slow': first });
+  await restorePendingSaves(session, local);
+  assert.deepEqual(await queue(), [otherId, latest]);
+  assert.deepEqual(await session.get(['save:tie', 'save:slow']), {});
+
+  const sent = { ...first, commit: { accountId: 'a' } };
+  await session.set({ saveQueue: ['sent'], 'save:sent': sent });
+  await capture({ at: 5 });
+  assert.deepEqual(await queue(), ['sent'], 'an identical submission cannot repeat a dispatched write');
+  await capture({ at: 5, password: 'retry' });
+  await restorePendingSaves(session, local);
+  assert.deepEqual((await session.get('save:sent'))['save:sent'], sent, 'a new capture cannot replace a dispatched write');
+  await removePendingSave(session, 'sent');
+  const [retry] = await queue();
+  assert.equal((await session.get('save:' + retry))['save:' + retry].password, 'retry', 'the latest password survives a previous write finishing');
+}
+
 export async function checkPendingQueue() {
+  await checkRepeatedLogins();
   const session = storage({ 'save:key': 'account-called-save', 'b:key': 'open-b', 'a:key': 'open-a' });
   const local = storage({ accounts: [{ id: 'a' }, { id: 'b' }] });
   const legacy = crypto.randomUUID();

@@ -120,9 +120,20 @@ assert.ok(iconFrames.some(frame => frame[16] === '/icons/save-16.png'), 'a captu
 
 assert.equal(iconFrames.at(-1)[16], '/icons/save-16.png', 'a later submission re-arms a previously acknowledged alert');
 
+const retryKey = await captureNew({ username: 'carol', password: 'corrected' }, { tab: { id: 8 }, url: splitOffer.url });
+assert.deepEqual(queue(), [offerKey, retryKey], 'retrying a login replaces the previous password even across tabs');
+assert.equal(sessionStore.data.has('save:' + subKey), false);
+assert.equal(sessionStore.data.get('save:' + retryKey).password, 'corrected');
+
+const retryUrl = 'https://login.two.example/retry';
+const latestKey = await captureNew({ username: 'carol', password: 'latest', title: 'Retry' }, { tab: { id: 8 }, url: retryUrl });
+assert.deepEqual(queue(), [offerKey, latestKey], 'different login paths on the same origin share one review');
+const latest = sessionStore.data.get('save:' + latestKey);
+assert.deepEqual([latest.name, latest.url, latest.password], ['Retry', retryUrl, 'latest']);
+
 await removePendingSave(sessionStore, offerKey);
 
-await removePendingSave(sessionStore, subKey);
+await removePendingSave(sessionStore, latestKey);
 
 const changeUrl = 'https://two.example/settings/reset-password';
 
@@ -149,13 +160,26 @@ assert.equal(sessionStore.data.get('save:' + changeKey).id, 'two', 'the old pass
 
 assert.equal(sessionStore.data.get('save:' + changeKey).previousPassword, undefined);
 
+await submit({ username: 'second', password: 'old2' });
+assert.ok(queue().includes(changeKey), 'a sign-in with the old password cannot dismiss a password change');
+
 assert.equal(await removePendingSave(sessionStore, changeKey), true);
 
 assert.equal(sessionStore.data.has('save:' + changeKey), false);
 
 assert.equal(await submit({ username: '', password: 'unknown', previousPassword: 'unrecognized' }), null);
 
+const mistyped = await submit({ username: 'u', password: 'mistyped' });
+assert.equal(sessionStore.data.get('save:' + mistyped)?.kind, 'update');
 assert.equal(await submit({ username: 'u', password: 'p' }), null, 'unchanged logins produce no offer');
+assert.ok(!queue().includes(mistyped) && !sessionStore.data.has('save:' + mistyped),
+  'retrying with the saved password clears the obsolete update');
+
+const reset = await submit({ username: 'u', password: 'reset' });
+assert.equal(await submit({ username: 'u', password: 'reset', passwordReset: true }), null,
+  'a reset using the same password and page keeps one review');
+await submit({ username: 'u', password: 'p' });
+assert.equal(await removePendingSave(sessionStore, reset), true, 'a sign-in with the old password cannot dismiss a reset');
 
 const newKey = await submit({ username: '', password: 'registered', registration: true });
 
@@ -213,7 +237,8 @@ await seedBackgroundItems('b', [autoEntry]);
 
 assert.equal(await submit({ username: 'u', password: 'p', registration: true }), null, 'an identical registration on the saved origin is already stored');
 
-assert.ok(queue().includes(registrationKey), 'later captures cannot discard an unrelated unreviewed submission');
+assert.ok(!queue().includes(registrationKey), 'a newer login for the same site and username supersedes the registration');
+assert.ok(queue().includes(samePasswordAsOther), 'later captures cannot discard another username on the same site');
 
 for (const key of [...queue()]) await removePendingSave(sessionStore, key);
 

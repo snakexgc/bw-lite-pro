@@ -3,7 +3,7 @@ import { readSelected, sessionKeyBytes, stateVersion, vault } from './vault.js';
 import { http, local, session } from './platform.js';
 import * as bw from '../platform/bitwarden.js';
 import { hasSavedOrigin } from './autofill.js';
-import { enqueuePendingSave } from '../vault/pending-saves.js';
+import { clearPendingUpdate, enqueuePendingSave } from '../vault/pending-saves.js';
 
 // Keep the username step across worker suspension and same-origin navigation.
 // Messages from successive steps in one tab must see each other's completed storage writes.
@@ -68,19 +68,24 @@ async function submitted(sender, credentials, submittedHref) {
     : logins.filter(i => !username || i.username?.toLowerCase() === username.toLowerCase());
   if (candidates.some(item => item.viewPassword === false)) return;
   if (!registration && !previousPassword && candidates.length > 1) return;
+  const fromLogin = !registration && !previousPassword && !credentials.passwordReset;
   let target;
   for (const item of candidates) {
     const selected = await readSelected(item, 'password', v);
     if (!selected) return;
     const saved = selected.data.password;
     if (!registration && previousPassword && previousPassword !== saved) continue;
-    if (password === saved) return;
+    if (password === saved) {
+      if (!fromLogin) return;
+      return storeOfferState(v, page.hostname,
+        () => clearPendingUpdate(session, item, origin, username || item.username || '', now), item);
+    }
     if (registration) continue;
     if (target) return;
     target = item;
   }
   if (previousPassword && !target) return;
-  const offer = target ? { kind: 'update', a: target.a, id: target.id, rev: target.rev, uriStamp: target.uriStamp } : { kind: 'add' };
+  const offer = target ? { kind: 'update', fromLogin, a: target.a, id: target.id, rev: target.rev, uriStamp: target.uriStamp } : { kind: 'add' };
   const title = typeof credentials.title === 'string' ? credentials.title.trim().slice(0, 512) : '';
   // Capture the submitting document, even if the tab has already navigated.
   // Query strings and fragments may carry one-time login tokens.

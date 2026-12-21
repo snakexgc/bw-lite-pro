@@ -45,6 +45,8 @@ In **Vault**, browse **All items** or search by entry name, username or saved UR
 
 After you submit a login, registration or password change, the toolbar icon flashes yellow when a new entry needs review. Opening the extension stops the reminder. The **Vault** tab shows one card per pending login, with its name, website and username. Choose any card to open that entry. Click **Back** to return to the list and keep your edits. Saving or discarding also returns you to the list, where the other pending logins remain available.
 
+If you submit the same username again on the same site, the card shows the latest submission, even if you use a different page or tab. The protocol, hostname and port must match. Usernames are case-sensitive. Submitting the same login again without changing the password or page keeps your draft edits. Retrying with the password already in your vault clears an unedited update for that login.
+
 For a new login, the name comes from the sign-in page’s title, with the hostname as a fallback. The username and masked password come from the form. The website uses the page’s address and path, omitting URL credentials, query strings and fragments. You can edit the address, add other websites and choose a vault if several are available.
 
 Expand the sections below the websites to edit the authenticator key, notes, favorite status, master-password re-prompt, owner, collections, folder or custom fields. For an update, check the existing entry and saved websites before choosing **Update**. A protected entry requires your master password to open additional fields or confirm an update.

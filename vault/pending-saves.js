@@ -25,17 +25,82 @@ export async function restorePendingSaves(session, local) {
   });
 }
 
-// Called inside the state lock, after the capture's eligible accounts have
-// been rechecked. Multiple distinct submissions, even in one tab, get reviews.
+// Use the submitting origin and username, never an edited draft or the
+// autofill domain rules. Password-only forms may belong to different users.
+const loginKey = offer => JSON.stringify([offer.origin, offer.username]);
+
+function sameSubmission(a, b) {
+  return a.kind === b.kind && a.url === b.url && a.a === b.a && a.id === b.id &&
+    a.rev === b.rev && a.uriStamp === b.uriStamp && a.username === b.username && a.password === b.password;
+}
+
+// Tabs can finish processing out of order. Queue order breaks timestamp ties.
+// A dispatched write must keep its ID and receipt until it is resolved.
+function latestReviews(queue, offers, removed) {
+  const latest = new Map();
+  for (const id of queue) {
+    const offer = offers['save:' + id];
+    if (!offer?.username || offer.commit || removed.has(id)) continue;
+    const key = loginKey(offer), prior = latest.get(key);
+    if (prior && offers['save:' + prior].at > offer.at) {
+      removed.add(id);
+      continue;
+    }
+    if (prior) removed.add(prior);
+    latest.set(key, id);
+  }
+  return latest;
+}
+
+async function writeReviews(session, queue, updates, removed, add) {
+  const slots = [...removed].map(id => 'save:' + id);
+  // Clear superseded credentials in the same write as the replacement and
+  // index, so an interrupted cleanup can only leave empty slots behind.
+  for (const slot of slots) updates[slot] = null;
+  if (slots.length || add) updates.saveQueue = queue.filter(id => !removed.has(id));
+  if (add) {
+    // A fresh ID invalidates open editors and late draft messages.
+    const id = crypto.randomUUID();
+    updates['save:' + id] = add;
+    updates.saveQueue.push(id);
+  }
+  if (Object.keys(updates).length) await session.set(updates);
+  if (slots.length) await session.remove(slots);
+}
+
+// Called inside the state lock after the capture's eligible accounts have been rechecked.
 export async function enqueuePendingSave(session, offer) {
   const { saveQueue = [] } = await session.get('saveQueue');
   const previous = await session.get(saveQueue.map(id => 'save:' + id));
-  const same = Object.values(previous).some(other => other.kind === offer.kind && other.url === offer.url &&
-    other.a === offer.a && other.id === offer.id && other.rev === offer.rev && other.uriStamp === offer.uriStamp &&
-    other.username === offer.username && other.password === offer.password);
-  if (same) return;
-  const id = crypto.randomUUID();
-  await session.set({ ['save:' + id]: offer, saveQueue: [...saveQueue, id] });
+  if (Object.values(previous).some(other => other && (other.commit || !offer.username) && sameSubmission(other, offer))) return;
+  const removed = new Set(), updates = {};
+  const prior = latestReviews(saveQueue, previous, removed).get(loginKey(offer));
+  const other = prior && previous['save:' + prior];
+  if (other?.at > offer.at) return writeReviews(session, saveQueue, updates, removed);
+  if (other && sameSubmission(other, offer)) {
+    // Keep edits and the reminder acknowledgement on an identical retry.
+    // Protect a password change even if a sign-in used the same values.
+    const next = { ...other, at: offer.at, name: offer.name, tabId: offer.tabId };
+    if (offer.fromLogin === false) next.fromLogin = false;
+    updates['save:' + prior] = next;
+    return writeReviews(session, saveQueue, updates, removed);
+  }
+  if (prior) removed.add(prior);
+  await writeReviews(session, saveQueue, updates, removed, offer);
+}
+
+// A retry with the saved password makes an earlier typo obsolete. Only clear
+// unedited updates for the specific vault item verified by the caller.
+export async function clearPendingUpdate(session, target, origin, username, at) {
+  const { saveQueue = [] } = await session.get('saveQueue');
+  if (!saveQueue.length) return;
+  const offers = await session.get(saveQueue.map(id => 'save:' + id));
+  const removed = new Set(saveQueue.filter(id => {
+    const offer = offers['save:' + id];
+    return offer?.kind === 'update' && offer.fromLogin && offer.a === target.a && offer.id === target.id &&
+      offer.origin === origin && offer.username === username && !offer.commit && !offer.draft && offer.at <= at;
+  }));
+  await writeReviews(session, saveQueue, {}, removed);
 }
 
 async function prunePendingSaves(session, queue, keepAccount, blockedHosts) {
@@ -58,11 +123,8 @@ async function prunePendingSaves(session, queue, keepAccount, blockedHosts) {
     }
     updates[slot] = next;
   }
-  if (removed.size) {
-    await session.remove([...removed].map(id => 'save:' + id));
-    updates.saveQueue = queue.filter(id => !removed.has(id));
-  }
-  if (Object.keys(updates).length) await session.set(updates);
+  latestReviews(queue, offers, removed);
+  await writeReviews(session, queue, updates, removed);
 }
 
 export async function revokePendingSaves(session, revokedAccounts, blockedHosts) {

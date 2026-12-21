@@ -12,7 +12,7 @@ test('a reset page with a generic Save submits the confirmed new password for up
   const page = await fixture(t, '<form><input type=password autocomplete=new-password value="changed">' +
     '<input type=password autocomplete=new-password value="changed"><button>Save</button></form>', '/account/reset-password');
   await page.getByRole('button').click();
-  assert.deepEqual(await page.evaluate(() => captured), [{ username: '', password: 'changed' }]);
+  assert.deepEqual(await page.evaluate(() => captured), [{ username: '', password: 'changed', passwordReset: true }]);
 });
 
 test('two unlabelled old and new fields can change a password on the change-password route', async t => {

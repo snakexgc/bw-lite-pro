@@ -60,7 +60,10 @@
     if (!password || fresh.some(p => p.value !== password) || (form.kind === 'change' && current && !current.value)) return null;
     const result = { username, password };
     if (form.kind === 'register') result.registration = true;
-    if (form.kind === 'change' && current?.value) result.previousPassword = current.value;
+    if (form.kind === 'change') {
+      if (current?.value) result.previousPassword = current.value;
+      else result.passwordReset = true;
+    }
     return result;
   }
 
@@ -69,7 +72,8 @@
     // briefly so a second event for the gesture cannot open a second review.
     const last = recent.get(root);
     if (last && last.username === payload.username && last.password === payload.password && last.registration === payload.registration
-      && last.previousPassword === payload.previousPassword && last.ambiguousPasswordStep === payload.ambiguousPasswordStep) return;
+      && last.previousPassword === payload.previousPassword && last.passwordReset === payload.passwordReset
+      && last.ambiguousPasswordStep === payload.ambiguousPasswordStep) return;
     recent.set(root, payload);
     setTimeout(() => { if (recent.get(root) === payload) recent.delete(root); }, 500);
     if (payload.password && title) payload.title = title.slice(0, 512);
