@@ -85,15 +85,15 @@
     return groups;
   }
 
-  function analyze(target = null, { loose = false, accept = () => true, allForms = false } = {}) {
+  function analyze(target = null, { loose = false, accept = () => true, allForms = false, focusFallback = false } = {}) {
     let active = document.activeElement;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-    const focused = !target && active?.matches(controls) && analyze(active, { loose, accept });
+    const focused = !target && active?.matches(controls) && analyze(active, { loose, accept, focusFallback });
     if (focused && !allForms) return focused;
     if (target && (!(target instanceof Element) || !target.isConnected)) return null;
     const owner = target instanceof HTMLFormElement ? target : target && ('form' in target ? target.form : target.closest('form'));
     const inspect = (root, items) => {
-      const group = describe(root, items, active, loose);
+      const group = describe(root, items, active, loose, focusFallback && (!target || target === active));
       return group && accept(group) ? group : null;
     };
     const inspectForm = (form) => {

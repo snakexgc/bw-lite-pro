@@ -81,7 +81,7 @@
     }
     const otpCandidate = otpType && !card && !pin && !recovery && !userScore && !unrelated &&
       ac.every(token => token === 'one-time-code') && (!password || el.maxLength === 1 || /\bcode\b/i.test(hint));
-    return { el, hint, ac, otp, otpCandidate, card, pin, password, text, userScore };
+    return { el, hint, ac, otp, otpCandidate, card, pin, recovery, password, text, userScore };
   }
 
   // Only infer unnamed digit boxes when they form one contiguous, positively identified challenge.
@@ -141,7 +141,7 @@
   }
 
   globalThis.bwliteFormFields = Object.freeze({
-    actionText, attr, confirmWords, customMatches, fieldInfo, fixedText, isAction, otherWords,
+    actionText, attr, confirmWords, customMatches, fieldInfo, fixedText, isAction, otherWords, otherSecretWords,
     otpTargets, passwordWords, signupPasswordTargets, textTypes, visible, words,
   });
 })();

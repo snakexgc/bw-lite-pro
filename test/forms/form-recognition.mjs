@@ -117,3 +117,148 @@ test('unknown widgets on the login page do not get the manual phone fallback', a
   const page = await fixture(t, '<form aria-label="newsletter subscription"><input type=tel><button>Subscribe</button></form>', '/login');
   assert.equal(await page.evaluate(() => bwliteFill('123456', '', null, document.querySelector('input'))), false);
 });
+
+// Certimate marks both the unnamed username and password inputs as new-password.
+const malformedLogin = (action = '登录') => '<form><label for="user-wrapper">用户名/邮箱</label>' +
+  '<div id="user-wrapper"><input type="text" autocomplete="new-password" placeholder="请输入用户名/邮箱"></div>' +
+  '<label for="password-wrapper">密码</label><div id="password-wrapper"><input type="password" autocomplete="new-password" placeholder="请输入密码">' +
+  '<span role="button" tabindex="0" aria-label="显示"></span></div><button type="submit">' + action + '</button></form>';
+
+const probeLogin = page => page.evaluate(() => bwliteProbeFill(true, true, false, false));
+const fillPreparedLogin = (page, probe) => page.evaluate(token => bwliteFillPrepared(token, 'alice', 'saved-password', null, []), probe.token);
+const inputValues = page => page.locator('form input').evaluateAll(fields => fields.map(field => field.value));
+
+test('a login with conflicting password metadata needs a selected input for manual fill', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  assert.equal(await probeLogin(page), null);
+  await page.locator('#user-wrapper input').focus();
+  const probe = await probeLogin(page);
+  assert.ok(probe);
+  assert.ok(await fillPreparedLogin(page, probe));
+  assert.deepEqual(await inputValues(page), ['alice', 'saved-password']);
+});
+
+test('manual compatibility fill uses the selected input as username even when the fields are reversed', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  await page.locator('#password-wrapper input').focus();
+  const probe = await probeLogin(page);
+  assert.ok(probe);
+  assert.ok(await fillPreparedLogin(page, probe));
+  assert.deepEqual(await inputValues(page), ['saved-password', 'alice']);
+});
+
+for (const [description, fields] of [
+  ['only the password is marked as a new password', '<input autocomplete="username"><input type="password" autocomplete="new-password">'],
+  ['only the email is marked as a new password', '<input type="email" autocomplete="new-password">' + current],
+]) {
+  test('manual compatibility fill handles a login where ' + description, async t => {
+    const page = await fixture(t, '<form>' + fields + '<button>Sign in</button></form>', '/login');
+    await page.locator('form input').first().focus();
+    const probe = await probeLogin(page);
+    assert.ok(probe);
+    assert.ok(await fillPreparedLogin(page, probe));
+    assert.deepEqual(await inputValues(page), ['alice', 'saved-password']);
+  });
+}
+
+test('conflicting login metadata does not trigger unattended fill even with an input focused', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login', true);
+  await page.locator('#user-wrapper input').focus();
+  await page.waitForTimeout(200); // Allow the initial automatic scan to run.
+  assert.equal(await page.evaluate(() => autoRequests), 0);
+  assert.equal(await autoFill(page), false);
+  assert.deepEqual(await inputValues(page), ['', '']);
+});
+
+test('a malformed login still requires a same-origin submission destination', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  await page.locator('#user-wrapper input').focus();
+  const probe = await probeLogin(page);
+  assert.ok(probe);
+  await page.locator('button').evaluate(button => button.formAction = 'https://other.example.test/login');
+  assert.equal(await fillPreparedLogin(page, probe), false);
+  assert.equal(await probeLogin(page), null);
+  assert.deepEqual(await inputValues(page), ['', '']);
+});
+
+test('a prepared compatibility fill cannot be redirected to a replacement password field', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  await page.locator('#user-wrapper input').focus();
+  const probe = await probeLogin(page);
+  assert.ok(probe);
+  await page.locator('#password-wrapper input').evaluate(field => field.replaceWith(field.cloneNode()));
+  assert.equal(await fillPreparedLogin(page, probe), false);
+  assert.deepEqual(await inputValues(page), ['', '']);
+});
+
+test('a prepared compatibility fill cannot reverse roles after focus moves', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  await page.locator('#user-wrapper input').focus();
+  const probe = await probeLogin(page);
+  assert.ok(probe);
+  await page.locator('#password-wrapper input').focus();
+  assert.equal(await fillPreparedLogin(page, probe), false);
+  assert.deepEqual(await inputValues(page), ['', '']);
+});
+
+test('compatibility fill does not write a password if a username input handler changes focus', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  await page.locator('#user-wrapper input').evaluate(field => {
+    field.addEventListener('input', () => document.querySelector('#password-wrapper input').focus());
+  });
+  await page.locator('#user-wrapper input').focus();
+  const probe = await probeLogin(page);
+  assert.ok(probe);
+  await fillPreparedLogin(page, probe);
+  assert.deepEqual(await inputValues(page), ['alice', '']);
+});
+
+test('manual compatibility fill does not guess the password among three conflicting inputs', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  await page.locator('form').evaluate(form => form.insertAdjacentHTML('afterbegin', '<input type="password" autocomplete="new-password">'));
+  await page.locator('#user-wrapper input').focus();
+  assert.equal(await probeLogin(page), null);
+  assert.deepEqual(await inputValues(page), ['', '', '']);
+});
+
+test('manual compatibility fill does not change the roles of a correctly marked login', async t => {
+  const page = await fixture(t, '<form><input autocomplete="username">' + current + '<button>Sign in</button></form>', '/login');
+  await page.locator('#password').focus();
+  const probe = await probeLogin(page);
+  assert.ok(probe);
+  assert.ok(await fillPreparedLogin(page, probe));
+  assert.deepEqual(await inputValues(page), ['alice', 'saved-password']);
+});
+
+test('true registration and password reset forms do not use the selected input as a username fallback', async t => {
+  const registration = await fixture(t, malformedLogin('注册'), '/signup');
+  await registration.locator('#user-wrapper input').focus();
+  assert.equal(await registration.evaluate(() => bwliteForms.analyze().kind), 'register');
+  const signup = await probeLogin(registration);
+  assert.ok(signup);
+  assert.equal(await fillPreparedLogin(registration, signup), 'register');
+  assert.equal((await inputValues(registration)).includes('alice'), false);
+
+  const reset = await fixture(t, '<form><input type="password" autocomplete="new-password">' +
+    '<input type="password" autocomplete="new-password"><button>Reset password</button></form>', '/reset-password');
+  await reset.locator('form input').first().focus();
+  assert.equal(await probeLogin(reset), null);
+  assert.deepEqual(await inputValues(reset), ['', '']);
+});
+
+test('the field menu can fill a malformed login using the selected input as username', async t => {
+  const page = await fixture(t, malformedLogin(), '/#/login');
+  await page.evaluate(() => {
+    chrome.runtime.sendMessage = async msg => {
+      if (msg.bwliteMenu) return [{ k: 'login', username: 'alice', name: 'Test account' }];
+      if (msg.bwliteFillKey) return { username: 'alice', password: 'saved-password' };
+      return null;
+    };
+  });
+  await page.locator('#user-wrapper input').click();
+  const menu = page.locator('[data-bwlite-menu]');
+  await menu.waitFor();
+  await menu.click({ position: { x: 12, y: 12 } });
+  await page.waitForFunction(() => document.querySelector('#password-wrapper input').value === 'saved-password');
+  assert.deepEqual(await inputValues(page), ['alice', 'saved-password']);
+});

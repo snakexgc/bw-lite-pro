@@ -18,10 +18,10 @@ export async function findFillSites(tab) {
     await chrome.scripting.executeScript({ target, files: formScripts });
     const frames = await chrome.scripting.executeScript({ target, func: () => {
       if (globalThis.origin === 'null' || !/^https?:$/.test(location.protocol)) return null;
-      const groups = globalThis.bwliteForms.analyze(null, { loose: true, allForms: true, accept: g => !!g.fillTargets });
-      return groups.map(({ focused, score, kind, fillTargets: { user, passwords, otp } }) => ({
+      const groups = globalThis.bwliteForms.analyze(null, { loose: true, allForms: true, focusFallback: true, accept: g => !!g.fillTargets });
+      return groups.map(({ focused, score, kind, focusFallback, fillTargets: { user, passwords, otp } }) => ({
         href: location.href, focused: focused && document.hasFocus(), score,
-        fields: { username: !!user, password: passwords.length > 0, otp: !!otp, custom: kind === 'login' && !!(user || passwords.length) },
+        fields: { username: !!user, password: passwords.length > 0, otp: !!otp, custom: kind === 'login' && !focusFallback && !!(user || passwords.length) },
       }));
     } });
     top.documentId = frames.find(f => f.frameId === 0)?.documentId;

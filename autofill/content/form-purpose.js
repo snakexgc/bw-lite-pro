@@ -1,6 +1,6 @@
 (() => {
   if (globalThis.bwliteFormPurpose) return;
-  const { actionText, attr, confirmWords, fieldInfo, fixedText, isAction, otherWords, otpTargets,
+  const { actionText, attr, confirmWords, fieldInfo, fixedText, isAction, otherWords, otherSecretWords, otpTargets,
     passwordWords, signupPasswordTargets, visible, words } = globalThis.bwliteFormFields;
   const boundary = 'fieldset, [role="form"], dialog, [role="dialog"], section, article, header, footer, nav, aside, main, [role="search"]';
   const loginWords = /log\s*(?:in|on)|sign\s*in|authenticat|登录|登入|登錄/i;
@@ -10,7 +10,7 @@
   const currentWords = /\b(?:current|old|existing)\b|[旧舊原]密[码碼]/i;
   const stepWords = /\b(?:continue|next)\b|下一步|继续|繼續/i;
 
-  function describe(root, elements, active, loose) {
+  function describe(root, elements, active, loose, focusFallback) {
     if (elements.length > 2000) return null;
     const all = [], actions = [], fixedUsers = [];
     for (const el of elements) {
@@ -89,8 +89,23 @@
     if (!user && passwords.length) user = beforePassword.filter((f) => f.text && !otps.includes(f.el)).at(-1)?.el || null;
     if (!user && loose && (login || (loginPath && stepWords.test(actionHints))) && all.length === 1 && fields[0].text) user = all[0];
     if (!user && !pw && !newPasswords.length && !otp) return null;
-    const kind = register ? 'register' : change || (pw && newPasswords.length) ? 'change' : newPasswords.length ? 'register' :
+    let kind = register ? 'register' : change || (pw && newPasswords.length) ? 'change' : newPasswords.length ? 'register' :
       pw || multiSecretLogin ? 'login' : otp ? 'otp' : 'username';
+    // Some login pages mark even the username as new-password to suppress browser autofill.
+    // For an explicit fill, let the focused field identify the username when those hints prevent
+    // recognizing a complete login pair. Do not infer roles on signup or password-change forms.
+    const useFallback = focusFallback && login && !registerPath && !changePath && !registerWords.test(context) && !changeWords.test(context)
+      && (kind !== 'login' || !user || !pw) && all.length === 2 && all.includes(active) && !fixedUsers.length && !otp
+      && fields.some(f => f.ac.includes('new-password')) && fields.some(f => f.password)
+      && fields.every(f => f.el instanceof HTMLInputElement && ['text', 'email', 'tel', 'password'].includes(f.el.type)
+        && !f.otp && !f.card && !f.pin && !f.recovery && !otherWords.test(f.hint) && !otherSecretWords.test(f.hint)
+        && !newWords.test(f.hint) && (f.text || f.password || f.ac.includes('new-password')));
+    if (useFallback) {
+      user = active;
+      pw = all.find(el => el !== active);
+      newPasswords = [];
+      kind = 'login';
+    }
     const explicitUser = fields.some((f) => f.el === user && f.ac.includes('username'));
     // The password step of a split login may only have one field and a Continue button.
     // A document URL on its own cannot identify the purpose of an email-only widget.
@@ -111,10 +126,10 @@
     // Filling a visible password is an explicit choice in the popup, shortcut or field menu.
     const emailStep = loginPath && fields.some(f => f.el === user && (f.el.type === 'email' || f.ac.includes('email'))) &&
       relevantActions.some(({ hint }) => /\b(?:continue|sign in|log in) (?:with|using) (?:your )?e ?mail\b/i.test(hint));
-    const autoFillable = kind === 'login' ? Boolean(pw?.type === 'password' && (user || current || login || (all.length === 1 && loginPath))) : kind === 'username' && (explicitUser || login || emailStep);
+    const autoFillable = !useFallback && (kind === 'login' ? Boolean(pw?.type === 'password' && (user || current || login || (all.length === 1 && loginPath))) : kind === 'username' && (explicitUser || login || emailStep));
     const base = { login: 100, change: 65, username: 55, otp: 40, register: 10 }[kind];
     const score = base + (user && pw ? 15 : 0) + (login ? 8 : 0) + (explicitUser ? 6 : 0) + (current ? 5 : 0);
-    return { root, all, actions, fixedUsers, user, pw, passwords, newPasswords, otp, kind, fillTargets, changePair, ambiguousPasswords, ambiguousPasswordStep, autoFillable, authPath, score,
+    return { root, all, actions, fixedUsers, user, pw, passwords: useFallback ? [pw] : passwords, newPasswords, otp, kind, fillTargets, changePair, ambiguousPasswords, ambiguousPasswordStep, autoFillable, authPath, score, focusFallback: useFallback,
       focused: all.includes(active) || actions.includes(active) };
   }
 

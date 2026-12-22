@@ -35,21 +35,24 @@
     prepared = null;
     if (globalThis.origin === 'null' || (manualSelection && (window !== top || document.hidden))) return null;
     const compatibility = ({ fillTargets: f }) => Number(!!f.user && user) + Number(f.passwords.length > 0 && pass) + Number(!!f.otp && otp);
-    const accept = g => eligible(g, false) && (compatibility(g) > 0 || (custom && g.kind === 'login' && fillAnchor(g.fillTargets)))
+    const accept = g => eligible(g, false) && (compatibility(g) > 0 || (custom && g.kind === 'login' && !g.focusFallback && fillAnchor(g.fillTargets)))
       && globalThis.bwliteSafeAction(g);
-    const group = forms.analyze(null, { loose: true, accept });
+    const group = forms.analyze(null, { loose: true, accept, focusFallback: true });
     if (!group) return null;
     const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
-    prepared = { token, anchor: new WeakRef(fillAnchor(group.fillTargets)), root: new WeakRef(group.root), kind: group.kind, manualSelection };
+    // Bind both field roles for the focus-based choice so a changed form cannot redirect the password.
+    const anchor = group.focusFallback ? group.user : fillAnchor(group.fillTargets);
+    prepared = { token, anchor: new WeakRef(anchor), root: new WeakRef(group.root), kind: group.kind, manualSelection,
+      fallbackPassword: group.focusFallback ? new WeakRef(group.pw) : null };
     return { token, href: location.href, score: group.score + compatibility(group), focused: group.focused, manualSelection };
   };
   globalThis.bwliteFillPrepared = (token, username, password, code, fields) => {
     if (!prepared || token !== prepared.token) return false;
-    const { anchor, root, kind, manualSelection } = prepared;
+    const { anchor, root, kind, manualSelection, fallbackPassword } = prepared;
     prepared = null;
-    const target = anchor.deref(), formRoot = root.deref();
-    if (!target || !formRoot) return false;
-    return globalThis.bwliteFill(username, password, code, target, { fields, root: formRoot, kind, manualSelection }) ? kind : false;
+    const target = anchor.deref(), formRoot = root.deref(), expectedFallbackPassword = fallbackPassword?.deref() ?? null;
+    if (!target || !formRoot || (fallbackPassword && !expectedFallbackPassword)) return false;
+    return globalThis.bwliteFill(username, password, code, target, { fields, root: formRoot, kind, manualSelection, expectedFallbackPassword }) ? kind : false;
   };
 
   function assignments(group, username, password, code, fields) {
@@ -74,13 +77,14 @@
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
   }
 
-  globalThis.bwliteFill = (username, password, code, target, { automatic = false, fields = [], root, kind, manualSelection = false, otpOnly = false } = {}) => {
+  globalThis.bwliteFill = (username, password, code, target, { automatic = false, fields = [], root, kind, manualSelection = false, otpOnly = false, expectedFallbackPassword } = {}) => {
     if (globalThis.origin === 'null' || (target && !target.isConnected)) return false;
     const href = location.href;
-    const group = forms.analyze(target, { loose: !automatic });
+    const group = forms.analyze(target, { loose: !automatic, focusFallback: !automatic && !otpOnly });
     if (!eligible(group, automatic) || (root && root !== group.root) || (kind && kind !== group.kind)) return false;
+    if (expectedFallbackPassword !== undefined && expectedFallbackPassword !== (group.focusFallback ? group.pw : null)) return false;
     if (otpOnly && (!group.fillTargets.otps.includes(target) || document.hidden)) return false;
-    const anchor = target || fillAnchor(group.fillTargets);
+    const anchor = target || (group.focusFallback ? group.user : fillAnchor(group.fillTargets));
     const conflicted = g => automatic && (g.fixedUsers.some(el => el.value !== username)
       || (g.user && (edited.has(g.user) || (g.user.value && g.user.value !== username)))
       || (g.pw && (edited.has(g.pw) || (g.pw.value && g.pw.value !== password))));
@@ -92,8 +96,9 @@
       if (href !== location.href || !anchor?.isConnected || !el.isConnected) break;
       // An input handler can synchronously reparent or reclassify the next control.
       if (filled) {
-        const current = forms.analyze(anchor, { loose: !automatic });
+        const current = forms.analyze(anchor, { loose: !automatic, focusFallback: !automatic && !otpOnly });
         if (!eligible(current, automatic) || current.root !== group.root || current.kind !== group.kind || conflicted(current)) break;
+        if (current.focusFallback !== group.focusFallback || (group.focusFallback && (current.user !== group.user || current.pw !== group.pw))) break;
         if (assignments(current, username, password, code, fields).get(el) !== value) continue;
       }
       if (manualSelection && (window !== top || document.hidden)) break;

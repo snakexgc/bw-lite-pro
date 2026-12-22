@@ -53,6 +53,18 @@ async function checkHostSuggestions(context, worker) {
   await Promise.all([popup.waitForEvent('close'), fill.click()]);
   assert.equal(await user.inputValue(), studio.username);
   assert.equal(await password.inputValue(), studio.password);
+
+  await site.route(studio.uris[0], route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+    body: '<form><input type="text" autocomplete="new-password" placeholder="请输入用户名/邮箱">' +
+      '<input type="password" autocomplete="new-password" placeholder="请输入密码"><button>登录</button></form>' }));
+  await site.goto(studio.uris[0]);
+  const malformedUser = site.locator('input[type=text]');
+  await malformedUser.click();
+  const malformedPopup = await openSitePopup(context, worker);
+  const malformedFill = region(malformedPopup, 'Autofill suggestions').getByRole('button', { name: 'Fill', exact: true });
+  await Promise.all([malformedPopup.waitForEvent('close'), malformedFill.click()]);
+  assert.equal(await malformedUser.inputValue(), studio.username);
+  assert.equal(await password.inputValue(), studio.password);
   await site.close();
 }
 

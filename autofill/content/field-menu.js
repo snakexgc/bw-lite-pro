@@ -14,7 +14,7 @@
     menu = menuFor = null;
   };
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-  function showMenu(field, logins, expectedRoot, kind, otp) {
+  function showMenu(field, logins, expectedRoot, kind, otp, expectedFallbackPassword) {
     const r = field.getBoundingClientRect(), href = location.href;
     const viewport = window.visualViewport;
     const viewLeft = viewport?.offsetLeft ?? 0, viewTop = viewport?.offsetTop ?? 0;
@@ -111,14 +111,15 @@
           return;
         }
         closeMenu();
-        const group = forms.analyze(field);
+        const group = forms.analyze(field, { focusFallback: true });
         if (href !== location.href || group?.root !== expectedRoot || group.kind !== kind || !globalThis.bwliteSafeAction(group)) return;
+        if (expectedFallbackPassword !== (group.focusFallback ? group.pw : null)) return;
         if (otp && !group.fillTargets?.otps.includes(field)) return;
         const c = await chrome.runtime.sendMessage({ bwliteFillKey: l.k, otp, href, documentToken: globalThis.bwliteFillDocument }).catch(() => null);
         if (c && href === location.href && field.isConnected) {
           if (otp) {
             if (c.code && field.getRootNode().activeElement === field) bwliteFill('', '', c.code, field, { root: expectedRoot, kind, otpOnly: true });
-          } else bwliteFill(c.username, c.password, c.code, field, { fields: c.fields, root: expectedRoot, kind });
+          } else bwliteFill(c.username, c.password, c.code, field, { fields: c.fields, root: expectedRoot, kind, expectedFallbackPassword });
         }
       };
       b.addEventListener('click', e => { if (e.isTrusted) void choose(e.clientX, e.clientY); });
@@ -174,7 +175,7 @@
     if (!refresh && f === menuFor) return;
     if (f !== menuFor) closeMenu();
     if (globalThis.origin === 'null' || !(f instanceof HTMLInputElement)) return;
-    const group = forms.analyze(f);
+    const group = forms.analyze(f, { focusFallback: true });
     const targets = group?.fillTargets;
     const isOtp = targets?.otps.includes(f);
     if (isOtp && document.hidden) return closeMenu();
@@ -184,7 +185,7 @@
     const loginField = passwords && (group.kind === 'login' || (group.kind === 'username' && group.autoFillable));
     const webauthn = !isOtp && (passkeyHint || loginField) && globalThis.bwlitePasskeyChoices;
     if (!passwords && !webauthn) return closeMenu();
-    const username = targets?.user?.value || (group?.fixedUsers.length === 1 ? group.fixedUsers[0].value : '');
+    const username = group?.focusFallback ? '' : targets?.user?.value || (group?.fixedUsers.length === 1 ? group.fixedUsers[0].value : '');
     const request = ++menuRequest, href = location.href;
     const [passkeys, logins] = await Promise.all([webauthn ? webauthn().catch(() => []) : [],
       passwords ? chrome.runtime.sendMessage({ bwliteMenu: true, otp, href, documentToken: globalThis.bwliteFillDocument, username: username.slice(0, 512) }).catch(() => []) : []]);
@@ -192,7 +193,7 @@
     const rows = [...passkeys, ...(logins || [])];
     if (!rows.length) return closeMenu();
     closeMenu();
-    showMenu(f, rows, group?.root, group?.kind, otp);
+    showMenu(f, rows, group?.root, group?.kind, otp, group?.focusFallback ? group.pw : null);
   }
   globalThis.bwliteRefreshPasskeys = () => {
     let f = document.activeElement;
@@ -208,7 +209,7 @@
   document.addEventListener('input', e => {
     const f = e.composedPath()[0];
     if (!e.isTrusted || e.isComposing || !(f instanceof HTMLInputElement) || f.type === 'password'
-      || f.getRootNode().activeElement !== f || forms.analyze(f)?.fillTargets?.user !== f) return;
+      || f.getRootNode().activeElement !== f || forms.analyze(f, { focusFallback: true })?.fillTargets?.user !== f) return;
     clearTimeout(menuInputTimer);
     menuRequest++;
     menuInputTimer = setTimeout(() => maybeShow(f, true), 80);
