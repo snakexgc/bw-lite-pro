@@ -3,6 +3,7 @@ import { acct, keyIsCurrent } from './accounts.js';
 import { catalogDetail, catalogItems } from '../vault/item-catalog.js';
 import { t } from '../i18n/messages.js';
 import { generatorView } from './generator.js';
+import { codesView } from './codes.js';
 import { openPendingSave } from './pending-saves.js';
 import { sendView } from './send.js';
 import { restoreSettings } from './settings.js';
@@ -41,6 +42,7 @@ export async function restoreView(view) {
       const item = key && (await catalogItems(local, view.accountId, key)).find(i => i.id === view.itemId);
       return item ? openCatalogItem(item) : vaultView();
     }
+    case 'codes': return codesView(view);
     case 'generator': return generatorView(view);
     case 'send': return sendView(view.accountId, view.sendType);
     case 'settings': return restoreSettings(view.page);

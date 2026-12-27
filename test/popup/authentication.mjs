@@ -1,6 +1,7 @@
 import { makePopup, popupAccount, popupKey, popupList } from './harness.mjs';
 import { encryptPopupField, findById, popupSummary } from './fixtures.mjs';
 import assert from 'node:assert/strict';
+import { accessFixture } from '../auth-fixtures.mjs';
 
 // Logging in to a vault that is already added (master password changed elsewhere) updates it in place.
 const loginCalls = [];
@@ -19,7 +20,7 @@ const reloginPopup = await makePopup('', { local: { accounts: [{ ...popupAccount
       await reloginPopup.local.set({ accounts: accounts.map(a => ({ ...a, rememberedTwoFactorToken: null })) });
     }
     return { kdf: { kdf: 0, kdfIterations: 1 }, protectedKey: 'new-pk', userKey: new Uint8Array(64),
-      tokens: { access: 't', refresh: 'r', expires: Date.now() + 3600e3 }, twoFactorToken: args[4] ? 'remember-me' : revokeDuringLogin ? 'rotated' : undefined };
+      tokens: { access: accessFixture(args[1]), refresh: 'r', expires: Date.now() + 3600e3 }, twoFactorToken: args[4] ? 'remember-me' : revokeDuringLogin ? 'rotated' : undefined };
   },
   api: async () => ({ ciphers: [], profile: {}, domains: {} }) } });
 
@@ -32,7 +33,17 @@ const relogin = async (optIn = false) => {
   if (!findById(reloginPopup.app, 'search')) {
     assert.equal(findById(reloginPopup.app, 'remember-two-factor').checked, false);
     findById(reloginPopup.app, 'remember-two-factor').checked = optIn;
-    findById(reloginPopup.app, 'login-code').value = '123456';
+    const code = findById(reloginPopup.app, 'login-code');
+    let submissions = 0;
+    form.requestSubmit = () => submissions++;
+    const paste = (isTrusted, text) => code.listeners.paste({ isTrusted, clipboardData: { getData: () => text }, preventDefault() {} });
+    paste(false, '000123');
+    paste(true, '  ');
+    assert.equal(submissions, 0, 'ignore synthetic events and empty clipboard text');
+    paste(true, '  0Ab12  ');
+    assert.equal(submissions, 1, 'a real nonempty paste requests submission without enforcing a particular code shape');
+    assert.equal(code.value, '0Ab12');
+    code.value = '123456';
     await form.listeners.submit({ preventDefault() {} });
   }
   for (let i = 0; i < 50 && !findById(reloginPopup.app, 'search'); i++) await new Promise((r) => setTimeout(r, 5));
@@ -75,6 +86,58 @@ revokeDuringLogin = true;
 await relogin();
 
 assert.equal((await reloginPopup.local.get('accounts')).accounts[0].rememberedTwoFactorToken, null, 'token rotation cannot reverse a concurrent local revocation');
+
+// A failed identity check must happen before persisting credentials or starting
+// a sync. Use only synthetic unsigned payloads for these local comparisons.
+const fixtureJwt = sub => 'a.' + Buffer.from(JSON.stringify({ sub })).toString('base64url') + '.b';
+for (const [server, previous, next, replacement] of [
+  ['https://vault.bitwarden.com', null, 'opaque'],
+  ['https://vault.bitwarden.eu', null, fixtureJwt('')],
+  ['https://vault.bitwarden-gov.com', null, fixtureJwt(42)],
+  ['https://vault.example', null, 'opaque'],
+  ['https://vault.example', 'first', 'opaque'],
+  ['https://vault.example', 'first', fixtureJwt('second')],
+  ['https://vault.example', 'first', fixtureJwt('first'), 'second'],
+]) {
+  let reads = 0;
+  const account = { ...popupAccount('subject'), server, protectedKey: 'first', tokens: { access: fixtureJwt(previous) } };
+  const accounts = previous ? [account] : [];
+  const newKey = new Uint8Array(64).fill(4);
+  const ctx = await makePopup('', { local: { accounts, deviceId: 'fixture' } }, { bw: {
+    login: async () => {
+      if (replacement) await ctx.local.set({ accounts: [{ ...account, tokens: { access: fixtureJwt(replacement) } }] });
+      return { userKey: newKey, tokens: { access: next }, protectedKey: 'replacement' };
+    },
+    api: async () => { reads++; return {}; },
+  } });
+  await ctx.api.start();
+  ctx.api.loginView();
+  const form = ctx.app.children[1];
+  form.children[0].children[0].value = server;
+  form.children[1].children[0].value = account.email;
+  form.children[2].children[0].value = 'synthetic';
+  await form.listeners.submit({ preventDefault() {} });
+  assert.equal(reads, 0);
+  assert.ok(newKey.every(byte => byte === 0));
+  const stored = (await ctx.local.get('accounts')).accounts;
+  assert.equal(stored.length, accounts.length);
+  if (previous) {
+    assert.ok(stored[0].tokens.access === fixtureJwt(replacement || previous));
+    assert.equal(stored[0].protectedKey, 'first');
+  }
+  assert.equal(ctx.session.data.has('subject:key'), false);
+}
+
+{
+  const account = { ...popupAccount('retained'), server: 'https://vault.bitwarden.com',
+    protectedKey: 'first', tokens: { access: fixtureJwt('retained') } };
+  const ctx = await makePopup('', { local: { accounts: [account] } });
+  const refreshed = fixtureJwt('retained').replace(/\.b$/, '.c');
+  await ctx.api.setKey(account, new Uint8Array(64), { protectedKey: 'next', tokens: { access: refreshed } });
+  const [stored] = (await ctx.local.get('accounts')).accounts;
+  assert.equal(stored.protectedKey, 'next');
+  assert.ok(stored.tokens.access === refreshed);
+}
 
 // Re-prompt logins ask for the master password before the password is copied; a policy-hidden password has no copy button.
 const buttonsOf = (node, text) => [...(node?.tagName === 'BUTTON' && node.textContent === text ? [node] : []), ...(node?.children || []).flatMap((c) => buttonsOf(c, text))];

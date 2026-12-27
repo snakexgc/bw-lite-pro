@@ -12,7 +12,7 @@ const compoundNames = `
   linkedId masterPasswordUnlock maxAccessCount maxCollections maxStorageGb middleName nameOnAccount nationalIdentificationNumber
   organizationId organizationName organizationsNew organizationUserId organizationUseTotp partialData passportNumber
   passportType passwordHistory passwordRevisionDate policiesNew postalCode premiumFromOrganization privateKey
-  providerId providerName providerOrganizations providerStatus providerType publicKey publicKeyEncryptionKeyPair
+  premiumTrialEndDate providerId providerName providerOrganizations providerStatus providerType publicKey publicKeyEncryptionKeyPair
   readOnly resetPasswordEnrolled revisionDate routingNumber rpId rpName secureNote securityStamp securityState
   securityVersion sharedFolderIds signatureKeyPair signedPublicKey sizeName sshKey swiftCode twoFactorEnabled
   uriChecksum useKeyConnector useMyItems usePolicies userDecryption userDisplayName userHandle userId userKeyId
@@ -39,8 +39,8 @@ export function vaultResponse(value, parent) {
   for (const [wire, original] of Object.entries(value)) {
     const key = canonicalName(wire, parent);
     // Policy data, cipher blobs, and restricted envelopes have their own formats.
-    const opaque = key === 'partialData' || key === 'metadata' || (key === 'data' && parent !== 'sends');
-    const field = opaque ? original : vaultResponse(original, key);
+    const opaque = key === 'partialData' || (key === 'metadata' && parent !== 'sendData') || (key === 'data' && parent !== 'sends');
+    const field = opaque ? original : vaultResponse(original, key === 'data' && parent === 'sends' ? 'sendData' : key);
     if (key === wire && field === original) continue;
     result ??= { ...value };
     if (key !== wire) {

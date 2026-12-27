@@ -22,9 +22,12 @@ assert.equal(malformedAllow.fallback, true, 'malformed allowCredentials never br
 
 await sendRuntime({ bwliteReq: 'rp-2', kind: 'create', options: {
   challenge: 'c', rp: { id: 'login.github.io', name: 'x' }, user: { id: 'dQ', name: 'u', displayName: 'User' }, pubKeyCredParams: [{ alg: -7 }],
-} }, { origin: 'https://login.github.io', tab: { id: 1 }, url: 'https://login.github.io/' });
+} }, { origin: 'https://login.github.io', tab: { id: 1 }, url: 'https://login.github.io/sign-up?param=fixture#step' });
 
 assert.ok(createdWindows.length, 'a registrable private suffix may be an RP ID');
+assert.equal([...sessionStore.data.values()].find(row => row?.id === 'rp-2')?.loginUrl, 'https://login.github.io/sign-up');
+assert.equal([...sessionStore.data.values()].find(row => row?.id === 'rp-2')?.checkVaults, true,
+  'registration checks stale vaults even without excludeCredentials');
 
 const windowsBefore = createdWindows.length;
 
@@ -32,6 +35,7 @@ await sendRuntime({ bwliteReq: 'rp-real', kind: 'create', options: {
   challenge: 'c'.repeat(1670), timeout: 60000, rp: { name: 'x' }, user: { id: 'dQ', name: 'u', displayName: 'User' }, pubKeyCredParams: [{ alg: -7 }],
   authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, extensions: { appid: 'x' },
 } }, { origin: 'https://login.github.io', tab: { id: 2 }, url: 'https://login.github.io/' });
+assert.equal([...sessionStore.data.values()].find(row => row?.id === 'rp-real')?.loginUrl, 'https://login.github.io/');
 
 // tab 1 has rp-2 pending
 assert.equal(createdWindows.length, windowsBefore + 1, 'everyday options (timeout, UV, residentKey, extensions) open bw lite+');
@@ -52,8 +56,9 @@ const create = (extra = {}) => ({ challenge: 'c', rp: { name: 'x' }, user: { id:
 
 {
   const origin = 'https://signin.example.org', rpId = 'example.net';
-  let request;
+  let request, count = 0;
   globalThis.fetch = async (url, options) => {
+    count++;
     request = new Request(url, options);
     return Response.json({ origins: [origin] });
   };
@@ -65,6 +70,51 @@ const create = (extra = {}) => ({ challenge: 'c', rp: { name: 'x' }, user: { id:
     assert.equal(request.redirect, 'follow');
     assert.equal(request.credentials, 'omit');
     assert.equal(request.referrerPolicy, 'no-referrer');
+    assert.equal(request.method, 'GET');
+    assert.equal(request.headers.has('authorization'), false);
+    assert.equal(request.headers.has('cookie'), false);
+    const sender = { origin, tab: { id: 8 }, url: origin + '/', documentId: 'document' };
+    const conditional = { bwliteReq: 'conditional', kind: 'get', options: { rpId, challenge: 'c' },
+      contextId: crypto.randomUUID(), ceremonyId: crypto.randomUUID() };
+    const discover = (values = {}) => sendRuntime({ ...conditional, bwliteDiscover: true, ...values }, sender);
+    await Promise.all([discover(), discover()]);
+    await sendRuntime({ ...conditional, selection: { account: 'absent' } }, sender);
+    assert.equal(count, 2, 'one RP lookup across menu refreshes and selection');
+    await discover();
+    await discover({ options: { rpId, challenge: 'changed' } });
+    await discover({ ceremonyId: crypto.randomUUID() });
+    await discover({ ceremonyId: crypto.randomUUID() });
+    assert.equal(count, 6, 'selection, a new challenge or a new ceremony cannot reuse the previous authorization');
+    await discover();
+    await sendRuntime({ bwliteAbort: conditional.bwliteReq }, sender);
+    await discover();
+    assert.equal(count, 8, 'abort discards authorizations');
+    const nativeTimeout = AbortSignal.timeout;
+    try {
+      AbortSignal.timeout = undefined;
+      request = undefined;
+      await sendRuntime({ bwliteReq: 'rp-no-timeout-api', kind: 'get', options: { rpId, challenge: 'c' } },
+        { origin, tab: { id: 6 }, url: origin + '/' });
+      assert.equal(request.signal.aborted, false);
+    } finally { AbortSignal.timeout = nativeTimeout; }
+    const rejected = [
+      () => Response.json({ origins: [origin] }, { headers: { 'Content-Type': 'Application/JSON' } }),
+      () => Response.json({ origins: [origin] }, { headers: { 'Content-Type': 'application/problem+json' } }),
+      () => Response.json({ origins: [origin] }, { status: 401 }),
+      () => Response.json({ origins: [origin] }, { status: 429 }),
+      () => Response.json({ origins: [origin, 1] }),
+      () => new Response(null, { status: 204 }),
+      () => new Response('{', { headers: { 'Content-Type': 'application/json' } }),
+      () => { throw new TypeError('network failure'); },
+    ];
+    for (const [index, reply] of rejected.entries()) {
+      let calls = 0;
+      globalThis.fetch = async () => { calls++; return reply(); };
+      const response = await sendRuntime({ bwliteReq: 'rp-fail-' + index, kind: 'get', options: { rpId, challenge: 'c' } },
+        { origin, tab: { id: 7 }, url: origin + '/' });
+      assert.equal(calls, 1);
+      assert.equal(response.fallback, true);
+    }
   } finally { globalThis.fetch = oldFetch; }
 }
 

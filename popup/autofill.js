@@ -1,4 +1,5 @@
-import { popup, visibleTotps } from './state.js';
+import { popup } from './state.js';
+import { readCodes, watchTotp } from './totp.js';
 import { h, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
 import { repromptView } from './vault-editor.js';
@@ -30,59 +31,28 @@ async function fill(item, write, failureMessage = 'noLoginForm', verified = fals
 }
 
 function totpButton(item) {
-  // Retain a displayed code until its interval ends; the seed only lives during derivation.
-  let displayCode, pending, retryAt = 0;
-  const currentCode = async () => {
-    const key = popup.keys[item.a];
-    const { totp } = await loadItem(item, 'totp');
-    const now = Date.now();
-    const { code, remaining } = await bw.totp(totp, now);
-    if (!await itemIsCurrent(item, key)) throw new Error(t('vaultLockedForFill'));
-    return { code, expires: Math.floor(now / 1000) + remaining };
-  };
+  let copied;
   const copyCode = async () => {
-    await navigator.clipboard.writeText((await currentCode()).code);
-    if (!b.isConnected) return status(t('copied'));
-    b.textContent = t('copied');
-    setTimeout(() => {
-      if (b.textContent !== t('copied')) return;
-      b.textContent = t('totpLabel');
-      if (visibleTotps.has(b)) b._tick();
+    await navigator.clipboard.writeText((await readCodes(item)).code);
+    if (!button.isConnected) return status(t('copied'));
+    button.textContent = t('copied');
+    clearTimeout(copied);
+    copied = setTimeout(() => {
+      copied = undefined;
+      button._tick();
     }, 1000);
   };
-  const b = h('button', { className: 'quiet totp', title: t('copyTotp'), onclick: () =>
+  const button = h('button', { className: 'quiet totp', title: t('copyTotp'), onclick: () =>
     item.reprompt ? repromptView(item, copyCode) : copyCode().catch(e => status(errorText(e))) }, t('totpLabel'));
-  if (item.reprompt) return b;
-  const copied = t('copied');
-  b._tick = async () => {
-    if (pending || b.textContent === copied || Date.now() < retryAt) return;
-    if (!displayCode || displayCode.expires <= Math.floor(Date.now() / 1000)) {
-      pending = true;
-      try {
-        const fresh = await currentCode();
-        if (!visibleTotps.has(b) || !b.isConnected) return;
-        displayCode = fresh;
-      } catch {
-        if (visibleTotps.has(b)) {
-          b.textContent = t('badTotp');
-          retryAt = Date.now() + 30_000;
-        }
-        return;
-      } finally { pending = false; }
-    }
-    if (b.textContent !== copied) b.textContent = t('totpRemaining', displayCode.code, displayCode.expires - Math.floor(Date.now() / 1000));
-  };
-  b._hide = () => { displayCode = undefined; retryAt = 0; b.textContent = t('totpLabel'); };
-  popup.totpObserver ??= new IntersectionObserver(entries => {
-    for (const { target, isIntersecting } of entries) {
-      if (isIntersecting && target.isConnected) {
-        visibleTotps.add(target);
-        target._tick();
-      } else { visibleTotps.delete(target); target._hide(); }
-    }
+  if (!item.reprompt) watchTotp(button, item, false, (value, remaining, state) => {
+    if (!value) {
+      if (copied && state === 'refresh') return;
+      clearTimeout(copied);
+      copied = undefined;
+      button.textContent = t(state === 'error' ? 'badTotp' : 'totpLabel');
+    } else if (!copied) button.textContent = t('totpRemaining', value.code, remaining);
   });
-  popup.totpObserver.observe(b);
-  return b;
+  return button;
 }
 
 async function reviewManualFill(item, tab, site, button) {

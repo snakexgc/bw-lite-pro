@@ -65,6 +65,10 @@ async function readLogin(c, key, purpose, profile, stamp) {
     return { ...base, history };
   }
   if (purpose === 'password' || purpose === 'totp') return { ...base, [purpose]: await decode(l[purpose]) };
+  if (purpose === 'passkey-counter') {
+    const counters = await readPasskeys(l, decode, ['counter']);
+    return { ...base, hasCounter: counters?.some(p => Number(p.counter) > 0) ?? false };
+  }
   if (purpose === 'passkey' || purpose === 'passkey-list') return { ...base,
     passkeys: await readPasskeys(l, decode, purpose === 'passkey' ? PASSKEY_FIELDS : PUBLIC_PASSKEY_FIELDS) };
   if (purpose === 'fill') {

@@ -10,8 +10,7 @@ function matchesSavedLogin(saved, sent, id, item, review) {
   const same = (actual, expected, properties) => properties.every(key => (actual?.[key] ?? null) === (expected[key] ?? null));
   const sameRows = (actual, expected, match) =>
     Array.isArray(actual) && actual.length === expected.length && expected.every((row, index) => match(actual[index], row));
-  if (!same(saved, sent, ['folderId', 'organizationId', 'key']) ||
-      !!saved.favorite !== !!sent.favorite || (saved.reprompt ?? 0) !== (sent.reprompt ?? 0)) return false;
+  if (!same(saved, sent, ['organizationId', 'key']) || (saved.reprompt ?? 0) !== (sent.reprompt ?? 0)) return false;
   // The cache also needs the effective permissions from the server.
   if (saved.object === 'cipherMini' || ['edit', 'viewPassword', 'permissions']
     .some(key => Object.hasOwn(item?.raw ?? {}, key) && !Object.hasOwn(saved, key)) ||

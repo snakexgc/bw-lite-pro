@@ -1,5 +1,5 @@
 import { chinese, makePopup, popupAccount, popupKey, popupList } from './harness.mjs';
-import { cipherCredential, encryptPopupField, findButton, passkeyAccount, passkeyItem, pkRequest, popupSummary } from './fixtures.mjs';
+import { challenge, cipherCredential, encryptPopupField, findButton, passkeyAccount, passkeyItem, pkRequest, popupSummary } from './fixtures.mjs';
 import assert from 'node:assert/strict';
 import * as bw from '../../platform/bitwarden.js';
 
@@ -123,3 +123,102 @@ assert.ok(!excludePk.closed && findButton(excludePk.app, 'Use device or security
 assert.equal(findButton(excludePk.app, 'Save as new login'), null, 'an excluded create offers no save');
 
 assert.ok(findButton(excludePk.app, '1 locked'), 'a locked vault can be unlocked from the passkey window');
+
+// An actual encrypted create + update, including interrupted writes. A
+// credential must never be returned until the second write is confirmed.
+for (const scenario of ['success', 'lost-post', 'lost-put', 'locked', 'mismatched']) {
+  const target = await makePopup('#pk=fresh', {
+    local: { accounts: [passkeyAccount] },
+    session: { 'acct:key': popupKey, 'acct:summary8': '[]', 'pk:fresh': { ...pkRequest, kind: 'create', loginUrl: 'https://example.com/join', options: {
+      challenge, rp: { name: 'Example' }, user: { id: 'dQ', name: 'test', displayName: 'Test' },
+      authenticatorSelection: { userVerification: 'discouraged' }, pubKeyCredParams: [{ alg: -7 }],
+    } } },
+  });
+  await target.api.start();
+  const realFetch = globalThis.fetch, calls = [];
+  const id = crypto.randomUUID(), revisionDate = '2026-01-15T12:15:18.541Z';
+  const create = findButton(target.app, 'Save as new login');
+  try {
+    globalThis.fetch = async (url, options) => {
+      const body = JSON.parse(options.body);
+      calls.push({ path: new URL(url).pathname, method: options.method, body });
+      if (scenario === 'lost-post' || (scenario === 'lost-put' && calls.length === 2)) throw new TypeError('offline');
+      if (scenario === 'locked') await target.session.remove('acct:key');
+      if (scenario === 'mismatched') body.login.username = null;
+      return Response.json({ ...body, id, creationDate: revisionDate, revisionDate, edit: true });
+    };
+    await create.onclick();
+    const second = scenario === 'success' || scenario === 'lost-put';
+    const expected = [['POST', '/api/ciphers']];
+    if (second) expected.push(['PUT', '/api/ciphers/' + id]);
+    assert.deepEqual(calls.map(c => [c.method, c.path]), expected, scenario);
+    assert.equal(calls[0].body.login.fido2Credentials, undefined);
+    if (second) {
+      assert.equal(calls[1].body.login.fido2Credentials.length, 1);
+      assert.equal(calls[1].body.lastKnownRevisionDate, '2026-01-15T12:15:18Z');
+      const slot = 'acct:c:' + id;
+      const saved = (await target.local.get(slot))[slot];
+      assert.equal(!!saved?.login?.fido2Credentials?.length, scenario === 'success');
+      const login = await bw.decryptLogin(saved, {}, bw.unb64(popupKey), 'review');
+      assert.deepEqual(login.uris, ['https://example.com/join']);
+    }
+    assert.equal(!!target.sent.at(-1)?.[1].result, scenario === 'success');
+    if (!target.closed) {
+      await create.onclick();
+      assert.equal(calls.length, expected.length, scenario + ' must not replay an ambiguous write');
+      await target.session.remove('pk:fresh');
+    }
+  } finally { globalThis.fetch = realFetch; }
+}
+
+// A positive counter on a different candidate also requires a revision check,
+// before asking the user which credential to use. Never put counters in the list.
+for (const scenario of ['zero', 'mixed', 'selected-zero', 'selected-count', 'missing', 'stale-create', 'recent-create']) {
+  const create = scenario.endsWith('create');
+  const lastSync = Date.now() - (scenario === 'stale-create' ? 31 * 60e3 : 1000);
+  const items = scenario === 'missing' ? [] : [...passkeyItem, { ...passkeyItem[0], id: 'another' }];
+  const local = { accounts: [{ ...passkeyAccount, lastSync }], 'acct:ids': items.map(i => i.id) };
+  for (const { id } of items) {
+    const counter = await encryptPopupField(['mixed', 'selected-zero', 'selected-count'].includes(scenario) && id === 'another' ? '7' : '0');
+    local['acct:c:' + id] = { id, type: 1, login: { fido2Credentials: [{ ...cipherCredential, counter }] } };
+  }
+  const calls = [];
+  const target = await makePopup('#pk=precheck', { local, session: {
+    'acct:key': popupKey, 'acct:summary8': popupSummary(items), 'pk:precheck': { ...pkRequest, checkVaults: true,
+      ...(scenario.startsWith('selected-') && { selection: { account: 'acct', cipher: scenario === 'selected-zero' ? 'cipher' : 'another', credential: 'b64.AAEC' } }),
+      ...(create && { kind: 'create', options: { challenge, rp: { name: 'Example' }, user: { name: 'user' } } }) },
+  } }, { bw: { api: async (_, path) => { calls.push(path); return lastSync; } } });
+  await target.api.start();
+  assert.deepEqual(calls, ['zero', 'selected-zero', 'recent-create'].includes(scenario) ? [] : ['/accounts/revision-date'], scenario);
+  if (scenario === 'mixed') assert.ok(target.api.getPk()?.checkedAccounts?.has('acct'));
+  await target.session.remove('pk:precheck');
+}
+
+// The vault PUT must succeed before a positive-counter credential can sign.
+for (const fail of [false, true]) {
+  const id = crypto.randomUUID(), date = '2026-01-01T00:00:00Z', calls = [], lastSync = Date.now();
+  const item = { ...passkeyItem[0], id, rev: date };
+  const credential = { ...cipherCredential, counter: await encryptPopupField('7'), keyType: await encryptPopupField('public-key'),
+    keyAlgorithm: await encryptPopupField('ECDSA'), keyCurve: await encryptPopupField('P-256'), creationDate: date };
+  const raw = { id, type: 1, revisionDate: date, creationDate: date, name: await encryptPopupField('Login'),
+    login: { username: await encryptPopupField('user'), fido2Credentials: [credential] } };
+  const target = await makePopup('#pk=count', {
+    local: { accounts: [{ ...passkeyAccount, lastSync }], 'acct:ids': [id], ['acct:c:' + id]: raw },
+    session: { 'acct:key': popupKey, 'acct:summary8': popupSummary([item]), 'pk:count': { ...pkRequest, checkVaults: true } },
+  }, { bw: { api: async (_, path) => { calls.push(path); return lastSync; },
+    passkeyGet: async selected => { calls.push('sign'); assert.equal(selected.counter, '8'); return { id: 'signed' }; } } });
+  const previous = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(new URL(url).pathname, '/api/ciphers/' + id);
+      calls.push(options.method);
+      if (fail) return new Response(null, { status: 403 });
+      return Response.json({ ...raw, ...JSON.parse(options.body), edit: true });
+    };
+    await target.api.start();
+    await findButton(target.app, 'Use').onclick();
+    assert.deepEqual(calls, ['/accounts/revision-date', 'PUT', ...(fail ? [] : ['sign'])]);
+    assert.equal(!!target.sent.at(-1)?.[1].result, !fail);
+    await target.session.remove('pk:count');
+  } finally { globalThis.fetch = previous; }
+}

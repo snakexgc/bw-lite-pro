@@ -32,6 +32,11 @@ export async function checkLocalizedVault(page, locale, manifest) {
   assert.equal(await page.getByRole('region', { name: locale.results, exact: true }).locator('.section-count').innerText(), '2');
   await checkWidth(page);
   await checkSettings(page, locale);
+  const codes = page.locator('.nav-codes');
+  assert.equal(await codes.textContent(), locale.lang === 'zh-CN' ? '验证码' : 'Codes');
+  await codes.click();
+  await page.locator('.codes-empty').waitFor();
+  await checkWidth(page);
   await page.locator('.nav-generator').click();
   const actions = page.locator('.generator-actions');
   await actions.waitFor();

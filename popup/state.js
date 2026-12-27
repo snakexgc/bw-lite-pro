@@ -32,7 +32,6 @@ const popup = {
   editingItem: undefined,
   sendAccountId: undefined,
   renderTimer: undefined,
-  totpObserver: undefined,
   viewVersion: 0,
   passkeyTimeout: undefined,
 };
@@ -41,6 +40,4 @@ const replacingSessionKeys = new Map();
 
 const signingOut = new Set();
 
-const visibleTotps = new Set();
-
-export { app, collator, detached, local, mode, modeKey, popup, replacingSessionKeys, session, signingOut, toolbar, visibleTotps };
+export { app, collator, detached, local, mode, modeKey, popup, replacingSessionKeys, session, signingOut, toolbar };

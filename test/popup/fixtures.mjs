@@ -1,3 +1,4 @@
+import { accessFixture } from '../auth-fixtures.mjs';
 import * as bw from '../../platform/bitwarden.js';
 import { popupAccount, popupKey, popupList } from './harness.mjs';
 
@@ -10,7 +11,7 @@ const popupSummary = items => JSON.stringify(items.map(bw.toVaultSummary));
 
 const encryptPopupField = value => bw.encrypt(value, bw.unb64(popupKey));
 
-const passkeyAccount = popupAccount('acct', 'Vault');
+const passkeyAccount = { ...popupAccount('acct', 'Vault'), tokens: { access: accessFixture('acct@example.test', 'acct') } };
 
 const passkeyItem = popupList('acct', { id: 'cipher', passkeys: [{ rpId: 'example.com', credentialId: 'b64.AAEC', userName: 'user', discoverable: 'true' }] });
 

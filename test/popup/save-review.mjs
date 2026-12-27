@@ -111,7 +111,7 @@ for (const [kind, preference, reprompt] of [['get', 'required', false], ['get', 
       return { id: 'verified' };
     },
     passkeyCreate: async (_o, _origin, _rpId, verified) => { calls.push(verified); return { passkey: {}, result: { id: 'verified' } }; },
-    saveCipher: async () => raw,
+    saveCipher: async (_server, _key, item) => item ? item.raw : { ...raw, id: 'new-cipher', revisionDate: 'synthetic' },
   } });
   if (kind === 'get' && reprompt) for (const stop of ['cancel', 'lock']) {
     const revoked = await newPrompt();

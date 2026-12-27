@@ -68,21 +68,18 @@ async function readFields(row, key, server, summaryOnly) {
     const blob = await openCipherBlob(cipherBlob(row.data), key, decrypt, unb64, null);
     const type = cipherTypes.indexOf(blob.typeData.type);
     if (type <= 0) fail('sendInvalidResponse');
-    sharedItem = { data: fromBlob(blob, type), raw: { type, id: meta.itemId, creationDate: meta.creationDate, revisionDate: meta.revisionDate },
-      folder: await field(meta.folderName), organization: meta.organizationName,
-      collections: await Promise.all((meta.collectionNames ?? []).map(field)), attachments: [] };
+    sharedItem = { data: { fields: [], passwordHistory: [], ...fromBlob(blob, type) },
+      raw: { type, id: meta.itemId, creationDate: meta.creationDate, revisionDate: meta.revisionDate },
+      folder: meta.folderName == null ? undefined : await field(meta.folderName), organization: meta.organizationName,
+      collections: meta.collectionNames == null ? undefined : await Promise.all(meta.collectionNames.map(field)), attachments: [] };
   }
-  return { ...summary, notes, text, sharedItem, emails: typeof row.emails === 'string' ? row.emails.split(',').map(v => v.trim()).filter(Boolean) : [],
-    fileId: row.file?.id, fileSizeName: row.file?.sizeName, itemId: row.data?.metadata?.itemId };
+  return { ...summary, notes, hasNotes: row.notes != null, text, sharedItem, emails: typeof row.emails === 'string' ? row.emails.split(',').map(v => v.trim()).filter(Boolean) : [],
+    fileId: row.file?.id, fileSizeWire: row.file?.size, fileSizeName: row.file?.sizeName, itemId: row.data?.metadata?.itemId };
 }
 
 export function sendBase(server) {
   try { return vaultServerUrl(server); }
   catch (error) { fail(error.messageId === 'vaultRequiresHttps' ? 'sendRequiresHttps' : 'sendInvalidResponse'); }
-}
-
-export function sendManagementUrl(server) {
-  return sendBase(server).href.replace(/\/?$/, '/') + '#/sends';
 }
 
 export async function listSends(rows, userKey, server) {

@@ -9,7 +9,7 @@ export async function checkPopupResume(context, worker, url) {
     const { accounts } = await chrome.storage.local.get('accounts');
     // This fixture is already synced. A migration sync can redraw the vault while the editor opens.
     accounts[0].syncSchema = 1;
-    accounts[0].tokens = { access: 'fixture.' + btoa('{"sub":"fixture"}') + '.fixture' };
+    accounts[0].tokens = { access: 'fixture.' + btoa('{"sub":"fixture","exp":4102444800,"client_id":"browser"}') + '.fixture' };
     await chrome.storage.local.set({ accounts, 'fixture:transfer': { policies: [] } });
   });
   const waitFor = selector => control.waitForFunction(s => chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector(s), selector);
@@ -57,6 +57,12 @@ export async function checkPopupResume(context, worker, url) {
     await control.bringToFront();
     await open('#search');
     assert.deepEqual(await values(['#search']), [''], 'a previous tab’s search cannot hide the new tab’s suggestions');
+    await click('.nav-codes');
+    await waitFor('#codes-search');
+    await fill({ '#codes-search': 'example' });
+    await close();
+    await open('.nav-codes[aria-current=page]');
+    assert.deepEqual(await values(['#codes-search']), ['example'], 'the toolbar reopens Codes with its own search');
     await click('.nav-settings');
     await click('#appearance-settings');
     await close();
@@ -88,12 +94,13 @@ export async function checkPopupResume(context, worker, url) {
     await close();
     await open('#search');
 
-    await worker.evaluate(() => {
+    const createdId = crypto.randomUUID();
+    await worker.evaluate(id => {
       const fetch = globalThis.fetch;
       globalThis.fetch = (url, options) => String(url) === 'https://vault.example.test/api/ciphers' && options.method === 'POST'
-        ? Promise.resolve(Response.json({ ...JSON.parse(options.body), id: 'resumed-save', revisionDate: new Date().toISOString() }))
+        ? Promise.resolve(Response.json({ ...JSON.parse(options.body), id, edit: true, creationDate: new Date().toISOString(), revisionDate: new Date().toISOString() }))
         : fetch(url, options);
-    });
+    }, createdId);
     await click('.bar nav button');
     await waitFor('#save-name');
     await fill({ '#save-name': 'Saved from resumed draft', '#save-password': 'fixture value' });
@@ -101,7 +108,7 @@ export async function checkPopupResume(context, worker, url) {
     await open('#save-name');
     await click('.editor-actions button[type=submit]');
     await close();
-    await control.waitForFunction(async () => (await chrome.storage.local.get('fixture:c:resumed-save'))['fixture:c:resumed-save']);
+    await control.waitForFunction(async slot => (await chrome.storage.local.get(slot))[slot], 'fixture:c:' + createdId);
     await open('#search');
     assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get('popupView')).popupView?.draft), undefined);
 

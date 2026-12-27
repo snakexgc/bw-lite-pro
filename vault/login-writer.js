@@ -3,9 +3,10 @@ import { b64, clearKey, decrypt, encrypt, protocolError, unb64, wrapVaultKey } f
 import { activeLogin } from './login-details.js';
 import { cipherBlob, openCipherBlob, sealCipherBlob } from './cipher-blob.js';
 import { vaultKeyId } from '../platform/cose.js';
-import { checkSyncKey, loginOrganizationKey, syncSecurityVersion } from './profile.js';
+import { loginOrganizationKey } from './profile.js';
 import { api } from '../auth/session.js';
-import { submitCipher } from './cipher-request.js';
+import { requestId } from './cipher-response.js';
+import { submitCipher, usesCipherBlob } from './cipher-request.js';
 import { loginFieldsToBlob, updateLoginBlob, writeLegacyBlobFields, writeLoginFields } from './login-fields.js';
 
 // A keyless personal item used its owner's vault key. Rotate each EncString
@@ -22,14 +23,25 @@ async function rotateCipher(value, from, to) {
   return value;
 }
 
-// item: a decryptVault() entry to edit, or null to create. Starts from the synced (still encrypted) cipher so
-// fields this client doesn't show (custom fields, passkeys, attachments, history) are sent back untouched.
+// Refresh the attachment metadata, never the immutable attachment payload.
+async function rewrapAttachments(attachments, key) {
+  for (const row of attachments ?? []) {
+    if (row.fileName) row.fileName = await rotateCipher(row.fileName, key, key);
+    if (row.key) {
+      const bytes = await decrypt(row.key, key);
+      try { row.key = await wrapVaultKey(bytes, key); } finally { bytes.fill(0); }
+    }
+  }
+}
+
+// Start from the encrypted record so hidden fields and unknown metadata survive the edit.
 async function saveCipher(s, userKey, item, v, authorize, confirm) {
   if (!loginTypeAllowed(v?.profile, item?.raw?.organizationId) || !loginTypeAllowed(v?.profile, v?.review?.organizationId ?? item?.raw?.organizationId))
     throw protocolError('vaultTypeUnavailable', 'Your vault policy restricts this item type');
   if (item?.raw?.edit === false) throw protocolError('readOnlyLogin', 'This login is read-only');
   if (item?.raw && !activeLogin(item.raw)) throw protocolError('loginIncomplete', 'Login is unavailable');
   if (item && (!item.raw || typeof item.raw !== 'object' || !item.id)) throw protocolError('loginIncomplete', 'Login data is incomplete; sync and try again');
+  if (item?.raw.key && !item.key) throw protocolError('loginIncomplete', 'Missing item key');
   const sealed = cipherBlob(item?.raw);
   if (item?.raw.viewPassword === false && v?.review?.removePasskey) {
     throw protocolError('readOnlyLogin', 'This login is read-only');
@@ -44,19 +56,20 @@ async function saveCipher(s, userKey, item, v, authorize, confirm) {
     const organizationId = org || c.organizationId;
     if (changeOwner && c.attachments?.some(a => !a.key)) throw protocolError('legacyAttachmentShare', 'This attachment must be migrated before sharing');
     if (organizationId) ownerKey = await loginOrganizationKey(v.profile, userKey, organizationId);
-    let securityVersion = v.profile?.securityVersion;
-    if (!organizationId && userKey.length !== 64 && !Number.isSafeInteger(securityVersion)) {
-      const sync = await api(s, '/sync', 'GET', undefined, authorize && (() => authorize(false)));
-      await checkSyncKey(sync, userKey);
-      securityVersion = await syncSecurityVersion(sync.profile, userKey);
-    }
-    const useBlob = !organizationId && userKey.length !== 64 && securityVersion >= 2;
+    const useBlob = await usesCipherBlob(v.profile, userKey, organizationId);
     if (!c.key) {
       generated = crypto.getRandomValues(new Uint8Array(64));
       if (item) await rotateCipher(c, key, generated);
       key = generated;
+    } else if (c.viewPassword !== false) {
+      await rewrapAttachments(c.attachments, key);
+      if (!sealed) {
+        if (!v.review?.fields) await rotateCipher(c.fields, key, key);
+        await rotateCipher(c.passwordHistory, key, key);
+        if (!v.passkey && !v.review?.removePasskey) await rotateCipher(c.login?.fido2Credentials, key, key);
+      }
     }
-    if (generated || changeOwner) c.key = await wrapVaultKey(key, ownerKey ?? userKey);
+    c.key = await wrapVaultKey(key, ownerKey ?? userKey);
     c.organizationId = organizationId;
     c.encryptedByKeyId = await vaultKeyId(ownerKey ?? userKey);
 
@@ -73,6 +86,6 @@ async function saveCipher(s, userKey, item, v, authorize, confirm) {
 }
 
 // Moves an item to the trash, as the official clients' Delete does (restorable there for 30 days).
-const deleteCipher = (s, id, authorize) => api(s, `/ciphers/${encodeURIComponent(id)}/delete`, 'PUT', undefined, authorize, { expectJson: false, sdk: true });
+const deleteCipher = async (s, id, authorize) => api(s, `/ciphers/${requestId(id)}/delete`, 'PUT', undefined, authorize, { expectJson: false, sdk: true });
 
-export { deleteCipher, rotateCipher, saveCipher };
+export { deleteCipher, rewrapAttachments, rotateCipher, saveCipher };

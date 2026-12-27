@@ -4,8 +4,9 @@ import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { readSend } from '../send/model.js';
-import { accountPremium, canShareItem, premiumConfirmed } from '../vault/item-share.js';
+import { canShareItem, itemSharingEnabled } from '../vault/item-share.js';
 import { sendPolicyFromSync } from '../send/policy.js';
+import { accessFixture } from './auth-fixtures.mjs';
 
 const server = 'https://vault.example.test', extension = resolve(process.argv[2] ?? '.');
 const source = crypto.randomUUID(), destination = crypto.randomUUID(), group = crypto.randomUUID();
@@ -28,30 +29,39 @@ for (const permission of [{ hidePasswords: true }, { readOnly: true }]) {
 for (const flags of [{ type: 5 }, { viewPassword: false }, { partialData: {} }, { archivedDate: 'now' }, { deletedDate: 'now' }]) {
   assert.equal(canShareItem(access({}), { ...basic, ...flags }), false);
 }
-// Premium must also be confirmed by /accounts/profile and the access token. The token's claim covers a
-// personal subscription only, so Premium granted by an organization stands without it.
-const jwt = claims => 'e30.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
-const personal = { premium: true, fromOrganization: false }, free = { premium: false, fromOrganization: false };
-assert.equal(premiumConfirmed(jwt({ premium: false }), personal), false, 'a token that denies Premium withdraws sharing although the profile grants it');
-assert.ok(premiumConfirmed(jwt({ premium: true }), personal) && premiumConfirmed('fixture', personal), 'only a false claim decides; a token without one does not');
-assert.ok(premiumConfirmed(jwt({ premium: false }), { premium: false, fromOrganization: true }), "an organization's Premium does not need a personal claim");
-assert.equal(premiumConfirmed(jwt({ premium: true }), free), false, 'a profile without Premium withdraws sharing although the token grants it');
-assert.equal(premiumConfirmed(jwt({ premium: false }), undefined), undefined, 'an unanswered profile leaves sharing unknown');
+// The synced profile includes paid, organization and time-limited trial entitlements.
+assert.equal(canShareItem(undefined, basic), false);
+const personalItem = { type: 1 };
+for (const profile of [{ premium: true }, { premiumFromOrganization: true },
+  { premiumTrialEndDate: new Date(Date.now() + 60_000).toISOString() }]) {
+  const policy = sendPolicyFromSync({ profile });
+  assert.equal(canShareItem(policy, personalItem), true);
+  if (policy.premiumTrialEnds) {
+    policy.premiumTrialEnds = Date.now();
+    assert.equal(canShareItem(policy, personalItem), false, 'expired trials cannot share even before the next sync');
+  }
+}
+for (const profile of [{}, { premiumTrialEndDate: 'invalid' }, { premiumTrialEndDate: new Date(0).toISOString() }])
+  assert.equal(canShareItem(sendPolicyFromSync({ profile }), personalItem), false);
 {
-  const client = { server, tokens: { access: 'fixture' } }, reads = [], key = new Uint8Array(64), realFetch = globalThis.fetch;
+  const client = { server, tokens: { access: accessFixture('share@example.test', 'share') } }, reads = [], key = new Uint8Array(64), realFetch = globalThis.fetch;
   let down = false;
   globalThis.fetch = async (url, options) => {
-    reads.push(options.headers.Authorization + ' ' + new URL(url).pathname);
+    assert.ok(options.headers.Authorization?.startsWith('Bearer '));
+    reads.push(new URL(url).pathname);
     if (down) throw new TypeError('offline');
-    return new Response(JSON.stringify({ Premium: true, PremiumFromOrganization: false }), { headers: { 'content-type': 'application/json' } });
+    return Response.json({ FeatureStates: { 'pm-34203-temporary-item-sharing': true } });
   };
   try {
-    assert.deepEqual(await accountPremium(client, key), { premium: true, fromOrganization: false }, 'the account profile is read with the bearer token and accepts PascalCase fields');
-    await accountPremium(client, key);
-    assert.deepEqual(reads, ['Bearer fixture /api/accounts/profile'], 'the account profile is read once per unlocked key');
+    assert.equal(await itemSharingEnabled(client, key), true, 'PascalCase config is supported');
+    await itemSharingEnabled(client, key);
+    assert.deepEqual(reads, ['/api/config'], 'only the flag is read, once per unlocked key');
     down = true;
-    assert.equal(await accountPremium(client, new Uint8Array(64)), undefined, 'an unreachable server leaves the answer unknown');
-    assert.equal(reads.length, 2, 'an unanswered read is retried by the next call');
+    const otherKey = new Uint8Array(64);
+    assert.equal(await itemSharingEnabled(client, otherKey), false);
+    down = false;
+    assert.equal(await itemSharingEnabled(client, otherKey), true, 'an unanswered read is retried by the next call');
+    assert.equal(reads.length, 3);
   } finally { globalThis.fetch = realFetch; }
 }
 const context = await chromium.launchPersistentContext('', { channel: 'chromium', headless: true, locale: 'en-US',
@@ -61,7 +71,7 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   let enabled = false, offline = false, configRequests = 0, configGate, row, reads = 0, deletes = 0, posts = 0;
-  let profileRequests = 0, profileGate, profileAnswer = { premium: true, premiumFromOrganization: false };
+  let profileRequests = 0;
   let createRejection = { errorModel: { message: 'Item not found.' } };
   await page.route(server + '/api/config', async route => {
     assert.ok(route.request().headers().authorization?.startsWith('Bearer '), 'the feature flag is read with the account token');
@@ -71,11 +81,8 @@ try {
     return route.fulfill({ json: { featureStates: { 'pm-34203-temporary-item-sharing': enabled } } });
   });
   await page.route(server + '/api/accounts/profile', async route => {
-    assert.ok(route.request().headers().authorization?.startsWith('Bearer '), 'the account profile is read with the account token');
     profileRequests++;
-    await profileGate;
-    if (offline) return route.abort();
-    return route.fulfill({ json: profileAnswer });
+    return route.abort();
   });
   await page.route(server + '/api/sends', route => {
     const request = route.request();
@@ -100,7 +107,7 @@ try {
   });
   await page.goto(await worker.evaluate(extensionPopupUrl));
   await page.locator('#login-form').waitFor();
-  const userKey = await page.evaluate(async ({ server, source, group }) => {
+  const userKey = await page.evaluate(async ({ server, source, group, access }) => {
     const bw = await import('/platform/bitwarden.js'), { mapContent } = await import('/transfer/cipher-codec.js');
     const key = crypto.getRandomValues(new Uint8Array(64)), text = value => bw.encrypt(value, key);
     const date = new Date().toISOString();
@@ -116,17 +123,17 @@ try {
     const email = 'share@example.test', kdf = { kdf: 0, kdfIterations: 5000 };
     const wrapper = await bw.stretch(await bw.makeMasterKey('master fixture', email, kdf));
     await chrome.storage.local.set({ accounts: [{ id: 'share', email, kdf, server, protectedKey: await bw.encrypt(key, wrapper),
-      lastSync: Date.now(), syncSchema: 1, tokens: { access: 'fixture' }, label: 'Test vault',
+      lastSync: Date.now(), syncSchema: 1, tokens: { access, refresh: crypto.randomUUID() }, label: 'Test vault',
       sendPolicy: { premium: false, disabled: false, types: ['text', 'file', 'item'], whoCanAccess: 0, domains: [] } }],
       'share:loginOptions': await text(JSON.stringify({ folders: [{ id: group, name: 'Private folder' }], collections: [], organizations: [] })),
       ['share:c:' + source]: raw, 'share:ids': [source], 'share:catalogIds': [], 'share:sends': [],
       'share:profile': profile, 'share:transfer': { policies: [] }, 'share:index8': await text(JSON.stringify(rows)) });
     await chrome.storage.session.set({ 'share:key': bw.b64(key), 'share:summary8': JSON.stringify(rows) });
     return Array.from(key);
-  }, { server, source, group });
+  }, { server, source, group, access: accessFixture('share@example.test', 'share') });
   const share = () => page.getByRole('button', { name: 'Share', exact: true });
   const waitForShareEligibility = () => page.waitForFunction(async () =>
-    !!(await chrome.storage.session.get('share:itemShareFeature'))['share:itemShareFeature']);
+    !!(await chrome.storage.local.get('share:serverConfig'))['share:serverConfig']);
   await page.addInitScript(() => {
     const firstFrame = () => {
       const row = document.querySelector('.login-card .row');
@@ -170,32 +177,31 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.firstAccountFrame);
   assert.equal(await page.evaluate(() => window.firstAccountFrame.share), false, 'a confirmed server denial hides Share from the first frame');
-  assert.equal(profileRequests, 1, 'the account profile is read once with the feature flag and not again for a confirmed denial');
+  assert.equal(profileRequests, 0, 'even a denied flag requires no extra profile request');
   enabled = true;
-  // Use a new extension session to distinguish a first check from reopening the popup.
+  // Simulate a fresh configuration lookup after the previous one expired.
   await page.evaluate(async () => {
+    await chrome.storage.local.remove('share:serverConfig');
     const key = await chrome.storage.session.get('share:key');
     await chrome.storage.session.clear();
     await chrome.storage.session.set(key);
   });
-  let releaseProfile;
-  profileGate = new Promise(resolve => { releaseProfile = resolve; });
+  configGate = new Promise(resolve => { releaseConfig = resolve; });
   const enabledConfig = page.waitForResponse(server + '/api/config');
   await page.reload();
-  await enabledConfig;
   await page.waitForFunction(() => window.firstAccountFrame);
   const cold = await page.evaluate(() => window.firstAccountFrame);
-  assert.equal(cold.share, false, 'an enabled feature alone cannot show Share before Premium is confirmed');
-  assert.equal(cold.edit, editWithoutShare, 'checking Premium does not reserve a place for Share');
-  releaseProfile();
+  assert.equal(cold.share, false, 'an unanswered feature flag cannot show Share');
+  assert.equal(cold.edit, editWithoutShare, 'checking the flag does not reserve a place for Share');
+  releaseConfig();
+  await enabledConfig;
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent === 'Share' && !b.disabled));
   assert.ok((await edit.boundingBox()).x < editWithoutShare, 'only the confirmed button takes space beside Edit');
   assert.equal(await share().innerText(), 'Share');
-  // Hold a scheduled revision check to make sure cached controls do not depend on synchronization.
-  let releaseRevision;
-  const revision = new Promise(resolve => { releaseRevision = resolve; });
+  // Opening a popup with cached state is local, even with an old lastSync.
+  let revisionReads = 0;
   await page.route(server + '/api/accounts/revision-date', async route => {
-    await revision;
+    revisionReads++;
     return route.fulfill({ json: 1 });
   });
   await page.evaluate(async () => {
@@ -203,13 +209,11 @@ try {
     accounts[0].lastSync = 1;
     await chrome.storage.local.set({ accounts });
   });
-  const syncing = page.waitForRequest(server + '/api/accounts/revision-date');
   await page.reload();
-  await syncing;
   await page.waitForFunction(() => window.firstAccountFrame);
   const warm = await page.evaluate(() => window.firstAccountFrame);
-  assert.ok(warm.share && !warm.disabled, 'the first painted row has an actionable Share while sync is pending');
-  releaseRevision();
+  assert.ok(warm.share && !warm.disabled, 'the first painted row has an actionable cached Share');
+  assert.equal(revisionReads, 0);
   await share().click();
   const prompt = page.locator('form input[type=password]');
   await prompt.waitFor();
@@ -275,13 +279,12 @@ try {
   offline = true;
   await page.goto('about:blank');
   await worker.evaluate(async () => {
-    await chrome.storage.session.remove('share:itemShareFeature');
+    await chrome.storage.local.remove('share:serverConfig');
     const { accounts } = await chrome.storage.local.get('accounts');
     accounts[0].sendPolicy.disabled = false;
     await chrome.storage.local.set({ accounts });
   });
-  const failedReads = Promise.all(['/api/config', '/api/accounts/profile'].map(path =>
-    page.waitForEvent('requestfailed', request => request.url() === server + path)));
+  const failedReads = page.waitForEvent('requestfailed', request => request.url() === server + '/api/config');
   await page.goto(await worker.evaluate(extensionPopupUrl));
   await failedReads;
   await page.waitForFunction(() => window.firstAccountFrame);
@@ -306,13 +309,13 @@ try {
     await page.waitForFunction(() => window.firstAccountFrame);
   };
   const firstFrame = () => page.evaluate(() => { const f = window.firstAccountFrame; return [f.share, f.disabled]; });
-  const forgetAnswers = () => worker.evaluate(() => chrome.storage.session.remove('share:itemShareFeature'));
-  const setToken = claims => worker.evaluate(async claims => {
+  const forgetAnswers = () => worker.evaluate(() => chrome.storage.local.remove('share:serverConfig'));
+  const setToken = claims => worker.evaluate(async access => {
     const { accounts } = await chrome.storage.local.get('accounts');
-    accounts[0].tokens.access = 'e30.' + btoa(JSON.stringify(claims)) + '.fixture';
+    accounts[0].tokens.access = access;
     await chrome.storage.local.set({ accounts });
-  }, claims);
-  // /accounts/profile must confirm Premium even though the sync profile grants it.
+  }, accessFixture('share@example.test', 'share', claims));
+  // Reopening uses the sync result, regardless of the personal claim on the access token.
   await page.goto('about:blank');
   await forgetAnswers();
   await worker.evaluate(async source => {
@@ -320,38 +323,22 @@ try {
     delete raw.collectionIds;
     await chrome.storage.local.set({ [slot]: raw });
   }, source);
-  profileAnswer = free;
-  await openVault();
-  await waitForShareEligibility();
-  await noVisibleShare();
-  await openVault();
-  assert.deepEqual(await firstFrame(), [false, undefined], 'a profile that denies Premium hides Share from the first frame');
-  profileAnswer = personal;
-  await page.goto('about:blank');
-  await forgetAnswers();
-  await openVault();
-  await actionableShare();
-  // The access token decides as well, and it is read again whenever rows are drawn.
-  await page.goto('about:blank');
   await setToken({ premium: false });
-  await forgetAnswers();
   await openVault();
   await waitForShareEligibility();
-  await noVisibleShare();
-  await openVault();
-  assert.deepEqual(await firstFrame(), [false, undefined], 'a token that denies Premium hides Share from the first frame');
-  const asked = [configRequests, profileRequests];
+  await actionableShare();
+  const asked = configRequests;
   await page.goto('about:blank');
   await setToken({ premium: true });
+  await worker.evaluate(async () => {
+    const { accounts } = await chrome.storage.local.get('accounts');
+    accounts[0].sendPolicy.premium = false;
+    await chrome.storage.local.set({ accounts });
+  });
   await openVault();
-  assert.deepEqual(await firstFrame(), [true, false], 'a refreshed token that grants Premium restores Share from the first frame');
-  assert.deepEqual([configRequests, profileRequests], asked, 'cached server answers are reused');
-  await page.goto('about:blank');
-  await setToken({ premium: false });
-  await forgetAnswers();
-  profileAnswer = { premium: false, premiumFromOrganization: true };
-  await openVault();
-  await actionableShare();
-  assert.equal(profileRequests, asked[1] + 1, "an organization's Premium shows Share although the token's claim is false");
+  await noVisibleShare();
+  assert.deepEqual(await firstFrame(), [false, undefined], 'the synced policy wins over a positive token claim');
+  assert.equal(configRequests, asked, 'a free account does not request any feature flags');
+  assert.equal(profileRequests, 0, 'sharing never makes a second account-profile request');
   console.log('Chromium item sharing visibility, Premium verification, reprompt, sealed snapshot, copy and deletion passed');
 } finally { await context.close(); }

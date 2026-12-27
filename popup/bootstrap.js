@@ -5,12 +5,12 @@ import { setTab, watchActiveTab } from './active-tab.js';
 import { readAccountsWithoutLegacyTrust, withStateLock } from '../auth/account-state.js';
 import { receiveLoginDraft } from '../auth/login-verification.js';
 import { clearLegacyLists } from '../vault/cache.js';
-import { detached, local, mode, modeKey, popup, session, toolbar, visibleTotps } from './state.js';
+import { detached, local, mode, modeKey, popup, session, toolbar } from './state.js';
 import { adoptAccounts, keyBytes, migrate, normalizedAccounts, unlocked } from './accounts.js';
 import { CANCEL, TIMEOUT, answer, watchPasskeyWindow } from './passkeys.js';
 import { loginView } from './login.js';
 import { unlockView } from './account-views.js';
-import { loadEquiv, loadVaults, refreshStale } from './vault-sync.js';
+import { loadEquiv, loadVaults } from './vault-sync.js';
 import { openUnlockedView } from './navigation.js';
 import { status } from './dom.js';
 import { handleStorageChange } from './storage-events.js';
@@ -27,7 +27,7 @@ async function start() {
   }
   let s;
   [popup.settings, s] = await Promise.all([
-    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoFill', 'autoFillMatch', 'enablePasskeys', 'generatorPreferences',
+    local.get(['accounts', 'activeAccountId', 'used', 'deviceId', 'neverLock', 'autoFill', 'autoFillMatch', 'enablePasskeys', 'generatorPreferences',
       'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     mode === 'pk' ? session.get(`pk:${modeKey}`) : {}, !mode && !detached && watchActiveTab()]);
   await clearLegacyLists(session, normalizedAccounts(popup.settings.accounts).map(a => a.id), local);
@@ -82,10 +82,7 @@ async function start() {
     catch (error) { await vaultView(); status(errorText(error)); }
   } else await openUnlockedView();
   if (problems) status(problems);
-  if (!mode) refreshStale();
 }
-
-setInterval(() => visibleTotps.forEach(button => button._tick()), 1000);
 
 chrome.storage.onChanged.addListener(handleStorageChange);
 

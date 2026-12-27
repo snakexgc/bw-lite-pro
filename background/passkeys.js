@@ -2,9 +2,33 @@ import { http, https, session } from './platform.js';
 import { withStateLock } from '../auth/account-state.js';
 import { markUsed, readSelected, stateVersion, vault } from './vault.js';
 import * as bw from '../platform/bitwarden.js';
+import { relatedOrigins } from '../passkeys/related-origins.js';
 import { popupUrl } from '../platform/extension.js';
 
-// page directly. The origin comes from Chrome (sender.origin), never from the page.
+// One conditional WebAuthn ceremony can refresh a menu several times before
+// selection. Share only the RP check. Always reload the vault and recheck access.
+const relatedChecks = new Map();
+
+function checkRelatedOrigin(request, discovering) {
+  const { ceremonyId, contextId, rpId, origin, challenge } = request;
+  if (!ceremonyId || !contextId) return relatedOrigins(rpId, origin);
+  const now = Date.now();
+  for (const [key, saved] of relatedChecks) if (saved.expires <= now) relatedChecks.delete(key);
+  const prior = relatedChecks.get(contextId);
+  if (prior && prior.ceremonyId === ceremonyId && prior.challenge === challenge && prior.origin === origin &&
+      prior.rpId === rpId && prior.version === request.version && prior.id === request.id &&
+      prior.topOrigin === request.topOrigin && prior.tabId === request.tabId && prior.frameId === request.frameId &&
+      prior.documentId === request.documentId) {
+    if (!discovering) relatedChecks.delete(contextId);
+    return prior.result;
+  }
+  const result = relatedOrigins(rpId, origin);
+  if (discovering) {
+    if (relatedChecks.size >= 32) relatedChecks.delete(relatedChecks.keys().next().value);
+    relatedChecks.set(contextId, { ...request, result });
+  }
+  return result;
+}
 
 async function pendingPasskeys() {
   const slots = session.getKeys ? (await session.getKeys()).filter(k => k.startsWith('pk:')) : null;
@@ -12,6 +36,7 @@ async function pendingPasskeys() {
 }
 
 async function clearPasskeys(matches) {
+  for (const [key, request] of relatedChecks) if (matches(request)) relatedChecks.delete(key);
   return withStateLock(async () => {
     const keys = (await pendingPasskeys()).filter(([, r]) => matches(r)).map(([key]) => key);
     if (keys.length) await session.remove(keys);
@@ -67,7 +92,7 @@ async function inlineAssertion(request, slot, v) {
   return { bwliteRes: id, result };
 }
 
-async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection, crossOrigin, topOrigin, contextId }, { origin, tab, documentId, frameId = 0 }) {
+async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection, crossOrigin, topOrigin, contextId, ceremonyId }, { origin, url, tab, documentId, frameId = 0 }) {
   const fallback = bwliteDiscover ? [] : { bwliteRes: bwliteReq, fallback: true };
   let page;
   try { page = new URL(origin); } catch { return fallback; }
@@ -84,7 +109,11 @@ async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection,
   if (crossOrigin && (kind !== 'get' || !frameId || !http(topOrigin) || new URL(tab.url).origin !== topOrigin)) return fallback;
   const v = await vault(), version = v.version;
   if (!passkeysEnabled(v, origin)) return fallback;
-  if (!(host === rpId || host.endsWith(`.${rpId}`)) && !(await relatedOrigins(rpId, origin))) return fallback;
+  if (!(host === rpId || host.endsWith(`.${rpId}`)) && !(await checkRelatedOrigin({
+    id: bwliteReq, ceremonyId: kind === 'get' && (bwliteDiscover || selection) ? ceremonyId : undefined,
+    tabId: tab.id, frameId, documentId, contextId, origin, topOrigin, rpId, challenge: o.challenge, version,
+    expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3),
+  }, bwliteDiscover))) return fallback;
   if (bwliteDiscover || selection) {
     const rows = await discoverPasskeys(v, rpId, o);
     if (bwliteDiscover) return rows;
@@ -93,10 +122,20 @@ async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection,
   }
   if (version !== stateVersion) return fallback;
   const key = crypto.randomUUID(), slot = `pk:${key}`;
+  // Use only browser-supplied frame URLs. Do not persist credentials,
+  // challenges or callback parameters as part of a newly saved login.
+  let loginUrl = origin;
+  if (kind === 'create') {
+    try {
+      const frame = new URL(url ?? tab.url);
+      if (frame.origin === origin) loginUrl = frame.origin + frame.pathname;
+    } catch { /* An opaque frame has no reusable URL. */ }
+  }
   const request = { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId, frameId, contextId,
+    ...(kind === 'create' && { loginUrl }),
     ...(crossOrigin && { crossOrigin, topOrigin }), ...(selection && { selection: { ...selection,
       userPresent: selection.userPresent === true && frameId === 0 && !crossOrigin && !!contextId } }),
-    checkVaults: !selection && (kind === 'get' || !!o.excludeCredentials?.length),
+    checkVaults: true,
     expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3) };
   // One window per tab; the lock makes check-and-set atomic against a page firing many requests at once. The window
   // closes itself at `expires` (page.js uses the same clamp plus slack), so a stale record frees the tab.
@@ -118,15 +157,6 @@ async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection,
     throw e;
   }
   return null;
-}
-
-// e.g. www.facebook.com signing in with rpId accounts.meta.com, allowed by https://accounts.meta.com/.well-known/webauthn
-async function relatedOrigins(rpId, origin) {
-  try {
-    const r = await fetch(`https://${rpId}/.well-known/webauthn`, { credentials: 'omit', referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(5000) });
-    return r.ok && r.headers.get('content-type')?.toLowerCase().includes('application/json') && bw.relatedOrigin(await r.json(), origin);
-  } catch { return false; }
 }
 
 export { clearPasskeys, passkey, passkeysEnabled };

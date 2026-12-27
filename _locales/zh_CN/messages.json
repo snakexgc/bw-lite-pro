@@ -287,11 +287,8 @@
   "sendCopyRestricted": {
     "message": "请刷新原 Send。创建新链接时须保留原有的访问限制。"
   },
-  "sendNewLinkHint": {
-    "message": "请检查新链接的访问权限。如果原链接受密码保护，需为新链接输入访问密码。"
-  },
-  "sendWebVault": {
-    "message": "打开网页密码库"
+  "sendConfirmLinkedExpiry": {
+    "message": "我同意将此链接的访问期限延长至删除日期。"
   },
   "sendRequiresHttps": {
     "message": "远程服务器必须使用 HTTPS 才能使用 Send。请使用 HTTPS 地址配置密码库。"
@@ -338,6 +335,17 @@
   "navVault": {
     "message": "密码库"
   },
+  "navCodes": { "message": "验证码" },
+  "codesSearch": { "message": "搜索名称、用户名或网站" },
+  "codesEmpty": { "message": "暂无验证码。在密码库中编辑登录项，添加验证器密钥后，验证码就会显示在这里。" },
+  "codesCurrent": { "message": "当前" },
+  "codesNext": { "message": "下一个" },
+  "codesCopyCurrent": { "message": "复制当前验证码" },
+  "codesCopyNext": { "message": "复制下一个验证码" },
+  "codesCopiedCurrent": { "message": "已复制当前验证码" },
+  "codesCopiedNext": { "message": "已复制下一个验证码" },
+  "codesReveal": { "message": "验证主密码后查看" },
+  "codesUnavailable": { "message": "无法生成验证码，请检查此登录项的验证器密钥。" },
   "navGenerator": {
     "message": "生成器"
   },
@@ -1476,6 +1484,9 @@
   "transferChooseSource": {
     "message": "请选择导入文件，或粘贴文件内容。"
   },
+  "syncSnapshotRequired": {
+    "message": "本地数据不完整，请同步此保险库后重试。"
+  },
   "transferUnlockFirst": {
     "message": "解锁密码库后即可导入或导出。"
   },
@@ -1616,6 +1627,10 @@
   },
   "transferPolicyChanged": {
     "message": "账号的导入策略已更改，请重新核对导入内容。"
+  },
+  "transferSkippedSsh": {
+    "message": "已跳过 $COUNT$ 个无效或不支持的 SSH 密钥。",
+    "placeholders": { "count": { "content": "$1" } }
   },
   "transferSkippedItems": {
     "message": "组织策略已排除 $COUNT$ 个项目。",
@@ -1839,5 +1854,11 @@
   },
   "noVaultItems": {
     "message": "没有项目"
+  },
+  "sendFilePremiumRejected": {
+    "message": "服务器拒绝了文件 Send 请求（400）。请检查该服务器上的 Premium 文件发送权限。"
+  },
+  "syncFailed": {
+    "message": "保险库同步失败，请重试。"
   }
 }

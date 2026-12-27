@@ -5,16 +5,25 @@ import { accountsView, showAccountState } from './account-views.js';
 import { externalVerification, moveLoginToTab, providerId, verifyInTab } from '../auth/login-verification.js';
 import * as bw from '../platform/bitwarden.js';
 import { accountTask, adoptAccounts, newId, setKey, updateAccounts } from './accounts.js';
-import { withStateLock } from '../auth/account-state.js';
+import { ensureDeviceId } from '../auth/account-state.js';
 import { loadAccount, merge, syncAccount } from './vault-sync.js';
 import { openUnlockedView, showView } from './navigation.js';
 
 function loginView(draft) {
   const server = h('input', { value: popup.accounts.at(-1)?.server || 'https://vault.bitwarden.com', required: true, oninput: resetVerification });
-  const email = h('input', { type: 'email', required: true, oninput: resetVerification });
+  const email = h('input', { type: 'email', required: true, oninput: resetVerification, onkeydown: continueToPassword });
   const pw = h('input', { type: 'password', required: true, oninput: resetVerification });
   const label = h('input', { placeholder: t('defaultLabel') });
-  const code = h('input', { id: 'login-code', autocomplete: 'one-time-code', inputMode: 'numeric' });
+  const code = h('input', { id: 'login-code', autocomplete: 'one-time-code', inputMode: 'numeric',
+    onpaste: event => {
+      if (!['2fa', 'email', 'device'].includes(method)) return;
+      const text = event.clipboardData?.getData('text')?.trim();
+      if (!text) return;
+      event.preventDefault();
+      code.value = text;
+      // Submit a user paste just as the corresponding verification pages do.
+      if (event.isTrusted) form.requestSubmit();
+    } });
   const remember = h('input', { type: 'checkbox', id: 'remember-two-factor' });
   const rememberField = h('label', { className: 'check' }, remember, t('rememberTwoFactor'));
   const codeLabel = h('label', { htmlFor: code.id });
@@ -38,10 +47,33 @@ function loginView(draft) {
   const btn = h('button', { className: 'primary' }, t('logIn'));
   const cancel = h('button', { type: 'button', onclick: accountsView }, t('cancel'));
   const err = h('p', { className: 'err', role: 'alert' });
-  let challenge, method, expires, timeout, emailSent = false;
+  let challenge, method, expires, timeout, prefetched, emailSent = false;
+
+  // Enter on a validated address is the explicit transition to password
+  // entry. Typing and blurring the address alone never submit it.
+  function continueToPassword(event) {
+    if (event.key !== 'Enter' || event.isComposing || pw.value || !email.checkValidity()) return;
+    event.preventDefault();
+    let srv;
+    try { srv = bw.vaultServerUrl(server.value).href.replace(/\/$/, ''); }
+    catch (error) { err.textContent = errorText(error); return; }
+    pw.focus();
+    const address = email.value.trim().toLowerCase();
+    if (prefetched?.server === srv && prefetched.email === address) return;
+    const entry = { server: srv, email: address };
+    prefetched = entry;
+    entry.pending = (async () => {
+      entry.device = popup.settings.deviceId || await ensureDeviceId(local);
+      return bw.prelogin(srv, address, entry.device, local);
+    })();
+    entry.pending.catch(() => { if (prefetched === entry) prefetched = undefined; });
+  }
 
   function showMethod(next) {
-    if (method !== next) code.value = '';
+    if (method !== next) {
+      code.value = '';
+      remember.checked = false;
+    }
     method = next;
     codeField.hidden = !method;
     rememberField.hidden = !method || method === 'device' || method === 'webauthn';
@@ -62,7 +94,8 @@ function loginView(draft) {
     emailButton.textContent = t(method === 'device' || emailSent ? 'resendEmailCode' : 'sendEmailCode');
   }
 
-  function resetVerification() {
+  function resetVerification(event) {
+    if (event?.target === server || event?.target === email) prefetched = undefined;
     clearTimeout(timeout);
     challenge = undefined;
     expires = undefined;
@@ -75,12 +108,14 @@ function loginView(draft) {
   function expireAt(deadline) {
     expires = deadline;
     clearTimeout(timeout);
-    timeout = setTimeout(() => {
-      resetVerification();
-      pw.value = '';
-      err.textContent = t('loginChallengeExpired');
-    }, Math.max(0, expires - Date.now()));
+    timeout = setTimeout(expireVerification, Math.max(0, expires - Date.now()));
     timeout?.unref?.();
+  }
+
+  function expireVerification() {
+    resetVerification();
+    pw.value = '';
+    err.textContent = t('loginChallengeExpired');
   }
 
   async function sendEmail() {
@@ -92,6 +127,7 @@ function loginView(draft) {
 
   function runVerification(action) {
     if (btn.disabled) return;
+    if (expires && Date.now() >= expires) return expireVerification();
     return run(btn, err, async () => {
       const controls = [server, email, pw, code, remember, switchButton, emailButton, cancel];
       for (const control of controls) control.disabled = true;
@@ -107,9 +143,11 @@ function loginView(draft) {
     onsubmit: (e) => {
       e.preventDefault();
       const signingIn = popup.viewVersion;
-      let verification = method && { kind: method, value: code.value.trim(), remember: !rememberField.hidden && remember.checked === true };
+      let verification = method && { kind: method, value: method === 'device' ? code.value : code.value.trim(),
+        remember: !rememberField.hidden && remember.checked === true };
       if (verification && !externalVerification(method) && !verification.value) return code.focus();
       return runVerification(async () => {
+        const pending = challenge;
         const endpoint = bw.vaultServerUrl(server.value);
         const srv = endpoint.href.replace(/\/$/, ''), mail = email.value.trim();
         const sameVault = a => {
@@ -120,11 +158,15 @@ function loginView(draft) {
         // the same vault again (after a master password or KDF change elsewhere) is logged in again in place
         const old = popup.accounts.find(sameVault);
         const expectedWrapper = old?.protectedKey;
-        const trusted = old?.rememberedTwoFactorToken;
-        if (!popup.settings.deviceId) await withStateLock(async () => {
-          popup.settings.deviceId = (await local.get('deviceId')).deviceId || crypto.randomUUID();
-          await local.set({ deviceId: popup.settings.deviceId });
-        });
+        // TokenService indexes remembered factors by the exact JWT email.
+        // Keep our additional server/account boundary when resolving that key.
+        const rememberedEmail = old && (bw.accessTokenClaims(old.tokens?.access)?.email ?? old.email);
+        const trusted = rememberedEmail === mail ? old?.rememberedTwoFactorToken : undefined;
+        if (!popup.settings.deviceId) {
+          // Share the installation ID with SDK calls from already signed-in accounts.
+          popup.settings.deviceId = await ensureDeviceId(local);
+        }
+        if (verification && (pending !== challenge || Date.now() >= expires)) return expireVerification();
         if (externalVerification(method)) {
           const data = challenge.details[providerId(method)];
           if (!mode && chrome.extension?.getViews?.({ type: 'popup' })?.includes(window)) {
@@ -138,26 +180,35 @@ function loginView(draft) {
         }
         let r;
         try {
-          r = verification && challenge?.continueLogin
-            ? await challenge.continueLogin(pw.value, verification, trusted)
-            : await bw.login(srv, mail, pw.value, popup.settings.deviceId, verification, trusted, local);
+          const entry = prefetched;
+          prefetched = undefined;
+          if (verification && challenge?.continueLogin) {
+            r = await challenge.continueLogin(pw.value, verification, trusted);
+          } else if (entry?.server === srv && entry.email === mail.toLowerCase() && entry.device === popup.settings.deviceId) {
+            r = await bw.passwordGrant(srv, mail, pw.value, entry.device, verification, trusted, await entry.pending);
+          } else {
+            r = await bw.login(srv, mail, pw.value, popup.settings.deviceId, verification, trusted, local);
+          }
         } catch (e) {
           if (['ssoLoginRequired', 'passwordResetRequired'].includes(e.messageId)) {
             resetVerification();
             pw.value = '';
             webVault.href = srv + '/';
             webVault.hidden = false;
+            throw e;
           }
-          if (trusted && (e.methods?.some(m => m !== 'device') || e.messageId === 'unsupportedTwoFactor')) {
+          if (trusted && (e.clearRememberedToken || e.methods?.some(m => m !== 'device') || e.messageId === 'unsupportedTwoFactor')) {
             await updateAccounts(list => list.map(a => a.id === old.id && a.rememberedTwoFactorToken === trusted
               ? { ...a, rememberedTwoFactorToken: null } : a));
           }
           if (!e.methods) {
-            if (e.messageId === 'unsupportedTwoFactor') resetVerification();
+            if (e.messageId === 'unsupportedTwoFactor' || (verification && !e.retryChallenge)) resetVerification();
+            if (e.messageId === 'loginChallengeExpired') pw.value = '';
             throw e;
           }
+          if (verification && (pending !== challenge || Date.now() >= expires)) return expireVerification();
           const retrying = e.methods.includes(method);
-          if (!expires) expireAt(Date.now() + 5 * 60e3);
+          if (!expires) expireAt(e.deadline ?? Date.now() + 5 * 60e3);
           challenge = e;
           if (!e.methods.includes('email')) emailSent = false;
           showMethod(retrying ? method : e.methods[0]);
@@ -209,8 +260,8 @@ function loginView(draft) {
     pw.value = draft.password;
     draft.password = '';
     challenge = { methods: [draft.method], details: { [providerId(draft.method)]: draft.data }, kdf: draft.kdf,
-      continueLogin: (password, code, trusted) => bw.passwordGrant(draft.server, draft.email.trim().toLowerCase(),
-        password, popup.settings.deviceId, code, trusted, draft.kdf, draft.weakPassword === true) };
+      continueLogin: (password, code, trusted) => bw.passwordGrant(draft.server, draft.email.trim(),
+        password, popup.settings.deviceId, code, trusted, draft.kdf, draft.weakPassword === true, draft.expires) };
     expireAt(draft.expires);
     showMethod(draft.method);
     remember.checked = draft.remember;

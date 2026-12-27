@@ -81,7 +81,13 @@ try {
   }, catalog);
   await page.reload();
   await page.locator('#search').waitFor();
-  assert.equal(await worker.evaluate(async () => (await chrome.alarms.get('bwlite:vault-sync'))?.periodInMinutes), 5);
+  const deadline = Date.now() + 5000;
+  let alarm;
+  while (!alarm && Date.now() < deadline) {
+    alarm = await worker.evaluate(() => chrome.alarms.get('bwlite:vault-sync'));
+    if (!alarm) await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(alarm?.periodInMinutes, 5);
   const card = title => page.locator('.login-card').filter({ has: page.getByRole('heading', { name: title }) });
   const open = async title => {
     await card(title).getByRole('button', { name: 'View', exact: true }).click();

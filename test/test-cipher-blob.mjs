@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
+import { accessFixture, routedResponse } from './auth-fixtures.mjs';
 import { pbkdf2Sync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import * as bw from '../platform/bitwarden.js';
 import { cipherPlacement, readVaultIndex, vaultItemIsCurrent } from '../vault/cache.js';
 import { saveManualLogin } from '../vault/manual-login-save.js';
+import { openCipherBlob, sealCipherBlob } from '../vault/cipher-blob.js';
+import { writeTypedCipher } from '../vault/typed-writer.js';
 
 // LoginDataV1 known-answer vector from SDK 28bd625, with both keys wrapped
 // using the matching official SDK's PureCrypto.wrap_symmetric_key.
 // https://github.com/bitwarden/sdk-internal/blob/28bd625961c9290641f554ebec8eaa02d11e566f/crates/bitwarden-vault/src/cipher/blob/v1.rs
 const { key: encoded, cipher, modern, sdkV2, signedAccountV2 } = JSON.parse(await readFile(new URL('./cipher-blob-fixture.json', import.meta.url), 'utf8'));
 const key = bw.unb64(encoded);
+{
+  const content = { name: 'sample', fields: [], passwordHistory: [], typeData: { type: 'login', uris: [], fido2Credentials: [] } };
+  const sealed = await sealCipherBlob(content, key, bw.wrapVaultKey, bw.b64);
+  const opened = await openCipherBlob(JSON.parse(sealed), key, bw.decrypt, bw.unb64, 'login');
+  assert.deepEqual(opened, { name: 'sample', typeData: { type: 'login', httpAuthenticationEnabled: false } });
+  assert.deepEqual(content.fields, []);
+  assert.deepEqual(content.typeData.uris, []);
+}
 const profile = { requireUriChecksums: true };
 const [summary] = await bw.listVault({ profile, ciphers: [cipher] }, key);
 assert.equal(summary.name, 'Test Login', 'the login name comes from the authenticated blob');
@@ -50,6 +61,26 @@ const realFetch = globalThis.fetch;
   const profile = { accountKeys: structuredClone(signedAccountV2.accountKeys) };
   profile.accountKeys.securityState.securityVersion = 999;
   assert.equal(await bw.syncSecurityVersion(profile, key), 2, 'the signed version controls cipher format');
+  const server = { server: 'https://vault.example.test', tokens: { access: accessFixture('test@example.test', 'fixture') } };
+  const calls = [];
+  const write = [
+    profile => bw.saveCipher(server, key, null, { name: 'Login', username: 'test', uris: [], profile }),
+    profile => writeTypedCipher(server, key, null, { type: 2, name: 'Note', changes: {} }, profile),
+  ];
+  try {
+    globalThis.fetch = async (url, options) => {
+      calls.push([options.method, new URL(url).pathname]);
+      const payload = JSON.parse(options.body);
+      assert.equal(typeof payload.data, 'string');
+      const now = new Date().toISOString();
+      return Response.json({ ...payload, id: crypto.randomUUID(), creationDate: now, revisionDate: now, edit: true });
+    };
+    for (const submit of write) {
+      await assert.rejects(submit({}), { messageId: 'loginIncomplete' });
+      await submit(profile);
+    }
+    assert.deepEqual(calls, [['POST', '/api/ciphers'], ['POST', '/api/ciphers']], 'no full sync inside a write');
+  } finally { globalThis.fetch = realFetch; }
   const state = bw.unb64(profile.accountKeys.securityState.securityState);
   state[state.length - 1] ^= 1;
   profile.accountKeys.securityState.securityState = bw.b64(state);
@@ -62,29 +93,31 @@ const realFetch = globalThis.fetch;
   const kdf = { KdfType: 0, Iterations: iterations };
   let authSalt = salt, authIterations = iterations;
   try {
-    globalThis.fetch = async (url, options) => {
+    globalThis.fetch = async (input, options) => {
+      const request = new Request(input, options), url = request.url;
       if (url.endsWith('/config')) return Response.json({ featureStates: { 'pm-27060-password-prelogin-from-sdk': true } });
       if (url.endsWith('/prelogin/password')) {
-        assert.equal(options.headers['Content-Type'], 'application/json');
-        assert.equal(options.headers['Device-Identifier'], 'test-device');
-        assert.equal(options.headers.Accept, undefined);
-        assert.equal(options.headers['Bitwarden-Package-Type'], undefined);
-        return Response.json({ KdfSettings: { ...kdf, Iterations: authIterations }, Salt: authSalt });
+        assert.equal(request.headers.get('Content-Type'), 'application/json');
+        assert.equal(request.headers.get('Device-Identifier'), 'test-device');
+        assert.equal(request.headers.has('Accept'), false);
+        assert.equal(request.headers.has('Bitwarden-Package-Type'), false);
+        return routedResponse(request, Response.json({ KdfSettings: { ...kdf, Iterations: authIterations }, Salt: authSalt }));
       }
       assert.ok(url.endsWith('/connect/token'));
       const expectedHash = authSalt === salt ? passwordHash :
-        await bw.passwordHash(pbkdf2Sync(password, authSalt, authIterations, 32, 'sha256'), password);
+        await bw.passwordHash(pbkdf2Sync(password, authSalt.trim().toLowerCase(), authIterations, 32, 'sha256'), password);
       const grant = new URLSearchParams(options.body);
       assert.equal(grant.get('password'), expectedHash);
-      assert.equal(grant.get('username'), email);
+      assert.equal(grant.get('username'), email.toUpperCase());
       assert.equal(options.headers['Bitwarden-Client-Version'], '2026.12.0');
-      return Response.json({ access_token: 'fixture', token_type: 'Bearer', expires_in: 60, UserDecryptionOptions: { MasterPasswordUnlock: {
-        Salt: salt, Kdf: kdf, MasterKeyWrappedUserKey: wrappedKey,
+      return Response.json({ access_token: accessFixture(email), token_type: 'Bearer', expires_in: 60,
+        Kdf: 0, KdfIterations: iterations, Key: wrappedKey, UserDecryptionOptions: { MasterPasswordUnlock: {
+        Salt: salt, Kdf: kdf, MasterKeyEncryptedUserKey: wrappedKey,
       } } });
     };
     for (const auth of [{ authSalt: salt, authIterations: iterations }, { authSalt: ' Different-Account-Salt ', authIterations: 5000 }]) {
       ({ authSalt, authIterations } = auth);
-      const login = await bw.login('https://vault.example.test', email.toUpperCase(), password, 'test-device');
+      const login = await bw.login('https://cipher-blob.example.test', email.toUpperCase(), password, 'test-device');
       const expected = bw.unb64(userKey);
       assert.deepEqual(login.userKey.subarray(0, expected.length), expected);
       assert.deepEqual(await bw.unlock(password, email, login.kdf, login.protectedKey), login.userKey);
@@ -100,11 +133,13 @@ const realFetch = globalThis.fetch;
   const kdf = { kdf: 0, kdfIterations: 3, unlockSalt: 'separate-fixture-unlock-salt' };
   const wrapped = await bw.encrypt(modernKey, await bw.stretch(await bw.makeMasterKey(password, email, kdf)));
   try {
-    globalThis.fetch = async url => url.endsWith('/prelogin/password') ? Response.json({ kdf: 0, kdfIterations: 5000 })
-      : Response.json({ access_token: 'fixture', token_type: 'Bearer', expires_in: 60, userDecryptionOptions: { masterPasswordUnlock: {
-        salt: kdf.unlockSalt, kdf: { kdfType: 0, iterations: kdf.kdfIterations }, masterKeyWrappedUserKey: wrapped,
+    globalThis.fetch = async input => (input.url ?? input).endsWith('/prelogin/password')
+      ? routedResponse(input, Response.json({ kdfSettings: { kdfType: 0, iterations: 5000 } }))
+      : Response.json({ access_token: accessFixture(email), token_type: 'Bearer', expires_in: 60,
+        kdf: 0, kdfIterations: kdf.kdfIterations, key: wrapped, userDecryptionOptions: { masterPasswordUnlock: {
+        salt: kdf.unlockSalt, kdf: { kdfType: 0, iterations: kdf.kdfIterations }, masterKeyEncryptedUserKey: wrapped,
       } } });
-    const loggedIn = await bw.login('https://vault.example.test', email, password, 'test-device');
+    const loggedIn = await bw.login('https://cipher-modern.example.test', email, password, 'test-device');
     assert.deepEqual(loggedIn.userKey, modernKey);
     assert.deepEqual(await bw.unlock(password, email, loggedIn.kdf, loggedIn.protectedKey), modernKey);
   } finally { globalThis.fetch = realFetch; }
@@ -115,9 +150,9 @@ try {
   globalThis.fetch = async (_url, options) => {
     assert.equal(options.method, 'PUT');
     submitted = JSON.parse(options.body);
-    return Response.json({ ...submitted, id: cipher.id, revisionDate: '2026-11-19T08:30:00Z' });
+    return Response.json({ ...submitted, id: cipher.id, edit: true, creationDate: cipher.creationDate, revisionDate: '2026-11-19T08:30:00Z' });
   };
-  const session = { server: 'https://vault.example.test', tokens: { access: 'a.' + btoa('{"sub":"fixture"}') + '.b' } };
+  const session = { server: 'https://vault.example.test', tokens: { access: accessFixture('test@example.test', 'fixture') } };
   const modernItem = await bw.decryptLogin(modernCipher, profile, modernKey, 'review');
   const saved = await bw.saveCipher(session,
     modernKey, modernItem, { ...modernItem, profile: { securityVersion: 2 }, name: 'Edited blob 新名称', password: 'changed-fixture-password', uris: ['https://example.test/sign-in'],
@@ -151,7 +186,7 @@ try {
 
 {
   const server = 'https://vault.example.test', id = 'blob', slot = id + ':c:' + modernCipher.id;
-  const account = { id, server, tokens: { access: 'a.' + btoa('{"sub":"fixture"}') + '.b' } };
+  const account = { id, server, tokens: { access: accessFixture('test@example.test', 'fixture') } };
   const local = storage({ accounts: [account], [slot]: modernCipher, 'blob:profile': { ...profile, securityVersion: 2 }, 'blob:ids': [cipher.id],
     'blob:index6': await bw.encrypt(JSON.stringify([{ ...summary, name: '', username: '', uris: [], a: id }]), modernKey) });
   const session = storage({ 'blob:key': modern.key });

@@ -14,7 +14,13 @@ async function checkControlRow(popup, row) {
   for (const box of boxes.slice(1)) assert.deepEqual(box, boxes[0], row + ' controls align');
 }
 
-export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) {
+export async function sendBrowserChecks(popup, { secondEmail, masterPassword, syncFixture }) {
+  async function syncFromVault() {
+    await button(popup.locator('.main-nav'), 'Vault').click();
+    await popup.locator('#sync').click();
+    await popup.locator('#sync:enabled').waitFor();
+    await button(popup.locator('.main-nav'), 'Send').click();
+  }
   const textName = 'Browser text fixture', fileName = 'Browser file fixture.txt';
   const sendRequests = [];
   const recordSendRequest = request => {
@@ -46,28 +52,15 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
     [b.textContent, b.classList.contains('quiet')])), [['Copy link', true], ['View Send', true], ['Delete', true]]);
   await button(textCard, 'Delete').click();
   await button(textCard, 'Cancel').click();
+  await button(popup, 'Refresh').click();
   await button(textCard, 'View Send').click();
   assert.equal(await popup.locator('[name=text]').isDisabled(), true);
   await checkControlRow(popup, '.send-control-action');
   assert.deepEqual(sendRequests, createdRequests, 'returning to the list and viewing a Send both reuse synced state');
-  await button(popup, 'Create with a new link').click();
-  const newName = textName + ' copy';
-  await popup.locator('[name=name]').fill(newName);
-  await popup.locator('[name=text]').fill('An updated fixture message');
-  await button(popup, 'Create Send').click();
-  await heading(popup, 'Send created').waitFor();
-  const copyRequests = sendRequests.slice(createdRequests.length);
-  assert.deepEqual(copyRequests.map(([method, path]) => [method, path.replace(/\/sends\/[^/]+$/, '/sends/:id')]),
-    [['POST', '/api/sends'], ['GET', '/api/sends/:id']]);
-  assert.notEqual(copyRequests[1][1], createdRequests[1][1], 'copying reloads only the newly created Send');
+  assert.equal(await button(popup, 'Create with a new link').count(), 0, 'only disabled text offers recovery');
+  assert.deepEqual(sendRequests, createdRequests);
   popup.off('request', recordSendRequest);
-  await button(popup, 'Copy link').click();
-  await popup.waitForFunction(original => window.fixtureClipboard !== original, textLink);
   await button(popup, 'Back').click();
-  const copy = popup.locator('.send-card').filter({ has: heading(popup, newName) });
-  await button(copy, 'Delete').click();
-  await button(copy, 'Delete').click();
-  await copy.waitFor({ state: 'detached' });
   await button(textCard, 'Copy link').click();
   await popup.waitForFunction(original => window.fixtureClipboard === original, textLink);
   await popup.evaluate(async id => {
@@ -83,7 +76,7 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   assert.equal(await popup.locator('[name=disabled]').isChecked(), false);
   assert.equal(await popup.locator('[name=text]').inputValue(), 'A private fixture message');
   await button(popup, 'Back').click();
-  await button(popup, 'Refresh').click();
+  await syncFromVault();
   await button(textCard, 'View Send').click();
   await button(popup, 'Edit').click();
   await popup.locator('[name=authType]').selectOption('1');
@@ -100,12 +93,12 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
 
   // The owner still has the authenticated deletion route if the stored seed is unreadable.
   await popup.route('**/api/sync', async route => {
-    const response = await route.fetch();
-    const data = await response.json();
+    const response = syncFixture ? undefined : await route.fetch();
+    const data = syncFixture ? syncFixture(route.request()) : await response.json();
     data.sends.push({ id: 'damaged-fixture', type: 0, key: 'invalid' });
     await route.fulfill({ response, json: data });
   });
-  await button(popup, 'Refresh').click();
+  await syncFromVault();
   const damaged = popup.locator('.send-card').filter({ hasText: 'damaged-fixture' });
   await damaged.waitFor();
   assert.equal(await button(damaged, 'Delete').count(), 1);
@@ -178,25 +171,31 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
     await popup.locator('.send-status').filter({ hasText: 'deleted' }).waitFor();
     assert.equal(await card.count(), 0);
   }
+  // Send's local picker is independent of the vault's network sync target.
+  await button(popup.locator('.main-nav'), 'Settings').click();
+  await button(popup, 'Vault options').click();
+  await account.selectOption(firstId);
+  await account.and(popup.locator(':enabled')).waitFor();
   let rule = null;
   await popup.route('**/api/sync', async route => {
-    const response = await route.fetch(), data = await response.json();
+    const response = syncFixture ? undefined : await route.fetch();
+    const data = syncFixture ? syncFixture(route.request()) : await response.json();
     data.profile.premium = false;
     data.profile.premiumFromOrganization = false;
     data.policiesNew = rule ? [{ type: 21, enabled: true, organizationId: 'fixture-org', data: rule }] : [];
     await route.fulfill({ response, json: data });
   });
-  await button(popup, 'Refresh').click();
+  await syncFromVault();
   await popup.locator('.send-empty').waitFor();
   await button(popup, 'New file').click();
   await popup.getByRole('alert').filter({ hasText: 'Premium' }).waitFor();
   rule = { disableSend: true };
-  await button(popup, 'Refresh').click();
+  await syncFromVault();
   await popup.locator('.send-account').filter({ hasText: 'policy restricts' }).waitFor();
   assert.equal(await button(popup, 'New text').count(), 0);
   assert.equal(await button(popup, 'New file').count(), 0);
   rule = { allowedSendTypes: [0], whoCanAccess: 1, disableHideEmail: true, deletionHours: 24 };
-  await button(popup, 'Refresh').click();
+  await syncFromVault();
   await button(popup, 'New text').click();
   assert.equal(await popup.locator('[name=authType]').inputValue(), '1');
   assert.equal(await popup.locator('[name=password]').isVisible(), true);
@@ -204,7 +203,7 @@ export async function sendBrowserChecks(popup, { secondEmail, masterPassword }) 
   assert.equal(await popup.locator('[name=deletionDate]').isDisabled(), true);
   await popup.unroute('**/api/sync');
   await button(popup, 'Back').click();
-  await button(popup, 'Refresh').click();
+  await syncFromVault();
   await button(popup, 'New file').waitFor();
   console.log('Chromium Send creation, original-link edits, auth removal, file handoff, account and policy gates passed');
 }

@@ -112,12 +112,11 @@ async function writeLoginFields(key, item, v, c, newCipherKey) {
   const now = new Date().toISOString();
   const hidden = item?.raw?.viewPassword === false;
   if (!hidden && item && (item.password || '') !== (v.password || '')) {
-    if (item.password) c.passwordHistory = [{ password: c.login.password, lastUsedDate: now }, ...(c.passwordHistory || [])].slice(0, 5);
+    if (item.password) c.passwordHistory = [{ password: await encrypt(item.password, key), lastUsedDate: now }, ...(c.passwordHistory || [])].slice(0, 5);
     c.login.passwordRevisionDate = now;
   }
-  // Retain unchanged ciphertext, especially on servers that update only
-  // folder or favorite metadata for a restricted organization item.
-  const changed = (value, original, encrypted) => item && value === original ? encrypted : e(value);
+  // Full edits use fresh encryption. Restricted fields may be unavailable to this client.
+  const changed = (value, original, encrypted) => hidden && value === original ? encrypted : e(value);
   c.name = await changed(v.name, item?.name, c.name);
   c.notes = await changed(v.notes, item?.notes, c.notes);
   copyLoginSettings(c, review);
@@ -153,7 +152,7 @@ async function writeLoginFields(key, item, v, c, newCipherKey) {
   // when a user is saving an unrelated field. Never sign an omitted URL.
   const sameUris = item && !newCipherKey && item.uris.length === v.uris.length && item.uris.every((uri, n) =>
     uri === v.uris[n] && (!review.uris || (review.uris[n].match ?? null) === (item.m?.[n] ?? null)));
-  if (!sameUris) c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
+  if (!sameUris || (!hidden && (c.login.uris?.length ?? 0) === item.uris.length)) c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
     return {
       uri: await encrypt(u, key),
       uriChecksum: await encrypt(b64(await sha256(u)), key), // official clients drop a URI whose checksum doesn't match

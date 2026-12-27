@@ -46,7 +46,8 @@ async function mapContent(item, transform, direction = 'plain') {
   if (!validDate(data.passwordRevisionDate) || (data.autofillOnPageLoad != null && typeof data.autofillOnPageLoad !== 'boolean') ||
       (data.httpAuthenticationEnabled != null && typeof data.httpAuthenticationEnabled !== 'boolean')) throw fail('transferInvalidFile');
   Object.assign(detail, { passwordRevisionDate: data.passwordRevisionDate ?? null,
-    autofillOnPageLoad: data.autofillOnPageLoad ?? null, httpAuthenticationEnabled: data.httpAuthenticationEnabled === true });
+    autofillOnPageLoad: data.autofillOnPageLoad ?? null,
+    ...(data.httpAuthenticationEnabled != null && { httpAuthenticationEnabled: data.httpAuthenticationEnabled }) });
   const sourceUris = data.uris ?? (data.uri ? [{ uri: data.uri }] : []);
   detail.uris = await Promise.all(array(sourceUris).map(async row => {
     if (!object(row) || (row.match != null && !inRange(row.match, 0, 5)) || !nullableString(row.uriChecksum)) throw fail('transferInvalidFile');

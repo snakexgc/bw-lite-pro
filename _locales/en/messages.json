@@ -287,11 +287,8 @@
   "sendCopyRestricted": {
     "message": "Refresh the original Send and keep its access restrictions when creating a new link."
   },
-  "sendNewLinkHint": {
-    "message": "Review the access settings for the new link. A password-protected source requires a password for its new link."
-  },
-  "sendWebVault": {
-    "message": "Open web vault"
+  "sendConfirmLinkedExpiry": {
+    "message": "Allow this link to remain accessible until the deletion date, extending its previous expiry."
   },
   "sendRequiresHttps": {
     "message": "Send requires HTTPS for remote servers. Set up the vault with its HTTPS address."
@@ -338,6 +335,17 @@
   "navVault": {
     "message": "Vault"
   },
+  "navCodes": { "message": "Codes" },
+  "codesSearch": { "message": "Search names, usernames or websites" },
+  "codesEmpty": { "message": "No codes yet. Edit a login in Vault and add an authenticator key to see its codes here." },
+  "codesCurrent": { "message": "Current" },
+  "codesNext": { "message": "Next" },
+  "codesCopyCurrent": { "message": "Copy current code" },
+  "codesCopyNext": { "message": "Copy next code" },
+  "codesCopiedCurrent": { "message": "Copied current code" },
+  "codesCopiedNext": { "message": "Copied next code" },
+  "codesReveal": { "message": "Verify master password to view" },
+  "codesUnavailable": { "message": "Can’t generate codes. Check the authenticator key for this login." },
   "navGenerator": {
     "message": "Generator"
   },
@@ -1476,6 +1484,9 @@
   "transferChooseSource": {
     "message": "Choose an import file or paste its contents."
   },
+  "syncSnapshotRequired": {
+    "message": "Vault data is incomplete. Sync this vault and try again."
+  },
   "transferUnlockFirst": {
     "message": "Unlock a vault to import or export."
   },
@@ -1616,6 +1627,10 @@
   },
   "transferPolicyChanged": {
     "message": "The account’s import policy changed. Review the import again."
+  },
+  "transferSkippedSsh": {
+    "message": "Invalid or unsupported SSH keys skipped: $COUNT$.",
+    "placeholders": { "count": { "content": "$1" } }
   },
   "transferSkippedItems": {
     "message": "Organization policy excludes $COUNT$ item(s).",
@@ -1839,5 +1854,11 @@
   },
   "noVaultItems": {
     "message": "No items"
+  },
+  "sendFilePremiumRejected": {
+    "message": "The server rejected this File Send (400). Check your Premium file sharing permissions on this server."
+  },
+  "syncFailed": {
+    "message": "Vault sync failed. Try again."
   }
 }

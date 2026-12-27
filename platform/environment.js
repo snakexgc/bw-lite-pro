@@ -40,4 +40,4 @@ function urls(server) {
   return { api: `${base}/api`, identity: `${base}/identity` };
 }
 
-export { browserDevice, protocolVersion, urls, vaultServerUrl };
+export { browserDevice, cloudVaultDomain, protocolVersion, urls, vaultServerUrl };

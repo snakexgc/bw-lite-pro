@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, createPrivateKey, generateKeyPairSync, pbkdf2Sync, randomBytes, scryptSync, sign, verify } from 'node:crypto';
-import { importPkcs8SshKey } from '../vault/ssh-pkcs8.js';
+import { sdkImportSshKey as importPkcs8SshKey } from '../platform/sdk.js';
 
 function strings(buffer) {
   let offset = 0;

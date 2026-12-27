@@ -49,7 +49,7 @@ function passwordPrompt(label, verify, cancel, route) {
 }
 
 // Vault operations and passkey ceremonies verify the selected account locally.
-function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisLogin')), route) {
+function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisLogin')), route, cancel = vaultView) {
   const a = acct(i.a);
   passwordPrompt(label, async (password, current) => {
     const k = a && popup.keys[a.id] && await bw.unlock(password, a.email, a.kdf, a.protectedKey);
@@ -59,7 +59,7 @@ function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisL
     if (!current()) return;
     if (mode !== 'pk' && !route) vaultView();
     await next();
-  }, mode === 'pk' ? () => answer(CANCEL) : vaultView, route);
+  }, mode === 'pk' ? () => answer(CANCEL) : cancel, route);
 }
 
 async function editView(item, accountId, resume) {

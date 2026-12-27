@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { accessFixture, identityFixture, kdfFixture } from '../auth-fixtures.mjs';
 import { checkWidth } from './fixtures.mjs';
 
 export async function checkFirstLoginAfterVerification(page, locale) {
@@ -14,16 +15,16 @@ export async function checkFirstLoginAfterVerification(page, locale) {
     return bw.encrypt(new Uint8Array(64).fill(2), wrapping);
   }, { email, password });
   await page.route(`${server}/api/config`, route => route.fulfill({ json: { featureStates: {} } }));
-  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdf: 0, kdfIterations: 5000 } }));
+  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdfSettings: kdfFixture() } }));
   await page.route(`${server}/identity/connect/token`, route => {
     const body = new URLSearchParams(route.request().postData());
-    if (body.get('newDeviceOtp') !== '123456') return route.fulfill({ status: 400, json: { error_description: 'New device verification required' } });
-    return route.fulfill({ json: { Key: wrapped, access_token: 'first-login-access', token_type: 'Bearer', expires_in: 3600 } });
+    if (body.get('newDeviceOtp') !== '123456') return route.fulfill({ status: 400, json: { ErrorModel: { Message: 'new device verification required' } } });
+    return route.fulfill({ json: identityFixture(email, wrapped) });
   });
   const finishSync = Promise.withResolvers();
   await page.route(`${server}/api/sync`, async route => {
     await finishSync.promise;
-    await route.fulfill({ json: { profile: {}, ciphers: [] } });
+    await route.fulfill({ json: { profile: { id: 'fixture-account' }, ciphers: [] } });
   });
   const gate = await page.evaluateHandle(() => {
     const set = chrome.storage.session.set.bind(chrome.storage.session);
@@ -98,10 +99,10 @@ export async function checkReloginAfterVerification(page, locale) {
   }, credentials);
   const { server, email, password } = credentials;
   await page.route(`${server}/api/config`, route => route.fulfill({ json: { featureStates: {} } }));
-  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdf: 0, kdfIterations: 5000 } }));
+  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdfSettings: kdfFixture() } }));
   await page.route(`${server}/identity/connect/token`, route => {
     const body = new URLSearchParams(route.request().postData());
-    const tokens = { access_token: 'fixture-access', token_type: 'Bearer', refresh_token: 'fixture-refresh', expires_in: 3600 };
+    const tokens = { ...identityFixture(credentials.email, wrapped), refresh_token: 'fixture-refresh' };
     if (body.get('grant_type') === 'refresh_token') return route.fulfill({ json: tokens });
     if (body.get('twoFactorToken') !== '123456') return route.fulfill({ status: 400, json: { TwoFactorProviders2: { '0': null } } });
     return route.fulfill({ json: { Key: wrapped, ...tokens } });
@@ -109,7 +110,7 @@ export async function checkReloginAfterVerification(page, locale) {
   const finishSync = Promise.withResolvers();
   let syncRequests = 0;
   await page.route(`${server}/api/sync`, async route => {
-    if (++syncRequests > 1) return route.fulfill({ json: { profile: {}, ciphers: [] } });
+    if (++syncRequests > 1) return route.fulfill({ json: { profile: { id: 'fixture-account' }, ciphers: [] } });
     await finishSync.promise;
     await route.fulfill({ status: 503, json: { message: 'Fixture sync failed' } });
   });
@@ -146,17 +147,17 @@ export async function checkReloginAfterVerification(page, locale) {
 
 export async function checkLogout(page, locale) {
   const ids = ['logout-one', 'logout-two'];
-  await page.evaluate(async ids => {
+  await page.evaluate(async ({ ids, access }) => {
     const key = btoa(String.fromCharCode(...new Uint8Array(64)));
     await chrome.storage.session.clear();
     await chrome.storage.local.set({ accounts: ids.map(id => ({ id, server: 'https://logout.example.test',
-      email: `${id}@example.test`, label: id, lastSync: Date.now(), tokens: { access: 'fixture' }, persistKey: key,
+      email: `${id}@example.test`, label: id, lastSync: Date.now(), tokens: { access: access[id] }, persistKey: key,
       rememberedTwoFactorToken: 'fixture-trust' })),
     'logout-one:c:stale': 'orphan fixture', 'logout-one:generatorHistory': 'fixture', 'logout-two:c:kept': 'fixture',
     used: { 'logout-one:item': 1, 'logout-two:item': 2 } });
     await chrome.storage.session.set(Object.fromEntries(ids.flatMap(id => [[`${id}:key`, key], [`${id}:summary8`, '[]'],
       [`${id}:sendConfig`, { fixture: true }]])));
-  }, ids);
+  }, { ids, access: Object.fromEntries(ids.map(id => [id, accessFixture(`${id}@example.test`, id)])) });
   const other = await page.context().newPage();
   try {
     await other.goto(page.url());
@@ -192,12 +193,12 @@ export async function checkLogout(page, locale) {
   } finally { await other.close(); }
 
   const last = 'logout-last-unlocked';
-  await page.evaluate(async id => {
+  await page.evaluate(async ({ id, access }) => {
     const key = btoa(String.fromCharCode(...new Uint8Array(64)));
     await chrome.storage.local.set({ accounts: [{ id, server: 'https://logout.example.test',
-      email: `${id}@example.test`, label: id, lastSync: Date.now(), tokens: { access: 'fixture' } }] });
+      email: `${id}@example.test`, label: id, lastSync: Date.now(), tokens: { access } }] });
     await chrome.storage.session.set({ [`${id}:key`]: key, [`${id}:summary8`]: '[]' });
-  }, last);
+  }, { id: last, access: accessFixture(`${last}@example.test`, last) });
   await page.reload();
   await page.locator('#search').waitFor();
   await page.locator('.nav-settings').click();

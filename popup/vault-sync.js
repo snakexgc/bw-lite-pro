@@ -1,5 +1,6 @@
 import { syncVaultAccount } from '../vault/sync.js';
-import { accountTask, acct, adoptAccounts, byName, unlocked } from './accounts.js';
+import { accountTask, acct, adoptAccounts, byName, keyIsCurrent, sess, unlocked } from './accounts.js';
+import { warmServerConfig } from '../platform/server-features.js';
 import { local, popup, session } from './state.js';
 import { readVaultIndex, writeVaultList, writeVaultSummary } from '../vault/cache.js';
 import * as bw from '../platform/bitwarden.js';
@@ -18,10 +19,35 @@ function merge() {
   popup.vault = parts.length === 1 ? parts[0] : parts.flat().sort(byName);
 }
 
-// Loads every unlocked account that isn't loaded yet; one failing account doesn't block the others.
+// The unified list can read every local cache. Only the selected account
+// participates in network synchronization.
+export function activeVault() {
+  const open = unlocked();
+  return open.find(a => a.id === popup.settings?.activeAccountId) ?? open[0];
+}
+
+export async function selectVault(id) {
+  const a = unlocked().find(a => a.id === id);
+  if (!a || id === popup.settings?.activeAccountId) return;
+  await local.set({ activeAccountId: id });
+  popup.settings.activeAccountId = id;
+  const result = await syncAccount(a, { force: false, useStaged: true });
+  const current = acct(id), key = popup.keys[id];
+  if (!result?.items && key && current?.tokens?.access) {
+    await warmServerConfig(sess(current), key, () => keyIsCurrent(id, key));
+  }
+  merge();
+}
+
 async function loadVaults() {
-  const todo = unlocked().filter((a) => !popup.lists[a.id]);
-  const res = await Promise.allSettled(todo.map((a) => accountTask(a, () => loadAccount(a)).then((r) => r === 'sync' && syncAccount(a, { useStaged: true }))));
+  const active = activeVault();
+  const todo = unlocked().filter(a => !popup.lists[a.id]);
+  const res = await Promise.allSettled(todo.map(async a => {
+    const missing = await accountTask(a, () => loadAccount(a));
+    const slot = a.id + ':syncPending';
+    if ((await session.get(slot))[slot]) return syncAccount(a, { useStaged: true, stagedOnly: true });
+    if (a === active && missing === 'sync' && !a.lastSync) return syncAccount(a, { force: false });
+  }));
   merge();
   return failures(todo, res);
 }
@@ -57,23 +83,8 @@ async function syncAccount(a, options = {}) {
   }
 }
 
-async function refreshStale() {
-  const accounts = unlocked();
-  const res = await Promise.allSettled(accounts.map(a => syncAccount(a, { force: false, scheduled: true })));
-  const problems = failures(accounts, res);
-  if (!problems && !res.some(r => r.status === 'fulfilled' && r.value?.items)) return;
-  merge();
-  const q = document.getElementById('search');
-  if (!q) return;
-  const focused = document.activeElement === q, at = q.selectionStart;
-  vaultView();
-  const fresh = document.getElementById('search');
-  if (focused) { fresh.focus(); fresh.setSelectionRange?.(at, at); }
-  if (problems) status(problems);
-}
-
-async function syncAll() {
-  const todo = unlocked();
+async function syncActive() {
+  const todo = [activeVault()].filter(Boolean);
   const res = await Promise.allSettled(todo.map(a => syncAccount(a)));
   merge();
   const problems = failures(todo, res);
@@ -98,4 +109,4 @@ async function latestList(a, restoreSession = false) {
   return fromDisk;
 }
 
-export { latestList, loadAccount, loadEquiv, loadVaults, merge, refreshStale, setList, syncAccount, syncAll };
+export { latestList, loadAccount, loadEquiv, loadVaults, merge, setList, syncAccount, syncActive };

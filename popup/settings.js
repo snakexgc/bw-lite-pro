@@ -171,10 +171,9 @@ async function vaultTransferView(action) {
           await keyIsCurrent(id, key) && current();
         const sync = async () => { await syncAccount(account); merge(); };
         const snapshot = async needCiphers => {
-          const read = () => accountTask(account, () => transferSnapshot(local, id, needCiphers));
-          let result = await read();
-          if (!result && await authorize()) { await sync(); result = await read(); }
-          if (!result || !await authorize()) throw new Error(t('transferUnlockFirst'));
+          const result = await accountTask(account, () => transferSnapshot(local, id, needCiphers));
+          if (!await authorize()) throw new Error(t('transferUnlockFirst'));
+          if (!result) throw new Error(t('syncSnapshotRequired'));
           return result;
         };
         return { account, key, authorize, session: sess(account), sync, snapshot };

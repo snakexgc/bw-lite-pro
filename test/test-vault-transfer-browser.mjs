@@ -1,3 +1,4 @@
+import { accessFixture } from './auth-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { readFile } from 'node:fs/promises';
@@ -20,14 +21,16 @@ try {
   const fixture = JSON.stringify({ encrypted: false, folders: [], items: [{
     type: 1, name: 'Transfer smoke test', login: { password: 'fixture login secret' },
   }] });
-  await page.evaluate(async ({ server, master }) => {
+  const access = accessFixture('transfer@example.test', 'fixture-profile');
+  await page.route(server + '/identity/connect/token', route => route.fulfill({ json: { access_token: access, token_type: 'Bearer' } }));
+  await page.evaluate(async ({ server, master, access }) => {
     const bw = await import('/platform/bitwarden.js');
     const email = 'transfer@example.test', kdf = { kdf: 0, kdfIterations: 5000 };
     const key = new Uint8Array(64), wrapping = await bw.stretch(await bw.makeMasterKey(master, email, kdf));
     await chrome.storage.local.set({ accounts: [{ id: 'transfer-test', server, email, kdf,
-      protectedKey: await bw.encrypt(key, wrapping), tokens: { access: 'fixture' }, label: 'Test vault', lastSync: Date.now() }] });
+      protectedKey: await bw.encrypt(key, wrapping), tokens: { access, refresh: 'fixture' }, label: 'Test vault', lastSync: Date.now() }] });
     await chrome.storage.session.set({ 'transfer-test:key': bw.b64(key), 'transfer-test:summary8': '[]' });
-  }, { server, master });
+  }, { server, master, access });
   let ciphers = [];
   const profile = { id: 'fixture-profile' };
   const targetId = 'a7f1608d-1244-43b7-9995-18f6284e097e';
@@ -36,6 +39,7 @@ try {
     return [{ id, name: await bw.encrypt('Receipts', new Uint8Array(64)) }];
   }, targetId);
   let syncCount = 0, imports = 0;
+  await page.route(server + '/api/config', route => route.fulfill({ json: { featureStates: {} } }));
   await page.route(`${server}/api/sync`, route => {
     syncCount++;
     return route.fulfill({ json: { profile, folders, ciphers } });
@@ -53,6 +57,29 @@ try {
     await route.fulfill({ status: 204 });
   });
   await page.reload();
+  const incomplete = page.getByText('Vault data is incomplete. Sync this vault and try again.', { exact: true });
+  await page.locator('.nav-generator').click();
+  await page.getByText('Sync this vault to load its generator policy.').waitFor();
+  await page.locator('.nav-send').click();
+  await incomplete.waitFor();
+  await page.locator('.nav-settings').click();
+  await page.locator('#vault-settings').click();
+  await page.locator('#import-vault').click();
+  await incomplete.waitFor();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.locator('#export-vault').click();
+  await page.getByLabel('File password', { exact: true }).fill(exportPassword);
+  await page.getByLabel('Confirm file password', { exact: true }).fill(exportPassword);
+  await page.getByLabel('Master password', { exact: true }).fill(master);
+  await page.getByRole('button', { name: 'Export vault', exact: true }).click();
+  await incomplete.waitFor();
+  assert.equal(syncCount, 0, 'missing local policy and snapshot do not trigger hidden synchronization');
+  await page.locator('.nav-vault').click();
+  const response = page.waitForResponse(server + '/api/sync');
+  await page.locator('#sync').click();
+  await response;
+  await page.waitForFunction(async () => !!(await chrome.storage.local.get('transfer-test:transfer'))['transfer-test:transfer']);
+  assert.equal(syncCount, 1);
   await page.locator('.nav-settings').click();
   await page.locator('#vault-settings').click();
   const initial = context.pages().length;
@@ -92,15 +119,18 @@ try {
   await page.getByRole('button', { name: 'Review import', exact: true }).click();
   await page.getByText('Pasted contents contains 1 item(s) and 0 folder(s).', { exact: true }).waitFor();
   const beforeImport = syncCount;
+  assert.equal(beforeImport, 1, 'opening transfer views must only read the snapshot');
   await page.getByRole('button', { name: 'Import vault', exact: true }).click();
   const errors = page.getByRole('alert');
   await errors.getByText('[1] [Login] Transfer smoke test — Value is too long', { exact: true }).waitFor();
   await errors.getByText('[Folder] Receipts — Invalid folder name', { exact: true }).waitFor();
   assert.ok(!(await errors.innerText()).includes('private debug detail'));
   assert.equal(syncCount, beforeImport);
+  const followup = page.waitForResponse(server + '/api/sync');
   await page.getByRole('button', { name: 'Import vault', exact: true }).click();
   await page.getByText('Imported 1 item(s) and 0 folder(s).', { exact: true }).waitFor();
   assert.equal(await page.locator('#transfer-contents').inputValue(), '');
+  await followup;
   assert.equal(syncCount, beforeImport + 1, 'only the confirmed import requires a full sync');
 
   await page.getByRole('button', { name: 'Back', exact: true }).click();

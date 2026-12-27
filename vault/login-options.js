@@ -3,6 +3,8 @@ import { vaultResponse } from './sync-response.js';
 import { api, cipherCollectionIds, decrypt, encrypt, loginOrganizationKey, clearKey } from '../platform/bitwarden.js';
 import { applicablePolicies } from './policies.js';
 import { organizationKeySource } from './profile.js';
+import { mergeMiniCipher } from './cipher-request.js';
+import { cipherWriteResponse, collectionEnvelope, isRestrictedReply, requestId } from './cipher-response.js';
 
 const decoder = new TextDecoder();
 const empty = () => ({ organizations: [], folders: [], collections: [], allowPersonal: true });
@@ -52,15 +54,13 @@ export async function encryptedLoginOptions(sync, key) {
 }
 
 export async function saveLoginFiling(server, original, folderId, favorite, authorize) {
-  const payload = { ...(folderId && { folderId }), favorite };
-  const raw = await api(server, '/ciphers/' + encodeURIComponent(original.id) + '/partial', 'PUT', payload, authorize, { sdk: true });
-  if (!raw || raw.id !== original.id || raw.type !== original.type || !raw.revisionDate ||
-      (raw.folderId ?? null) !== folderId || !!raw.favorite !== favorite ||
+  const payload = { ...(folderId && { folderId: requestId(folderId) }), favorite };
+  const raw = cipherWriteResponse(await api(server, '/ciphers/' + requestId(original.id) + '/partial', 'PUT', payload, authorize, { sdk: true }));
+  if (!raw || raw.id !== requestId(original.id) || raw.type !== original.type || !raw.revisionDate ||
       (raw.organizationId ?? null) !== (original.organizationId ?? null) || raw.deletedDate || raw.archivedDate ||
       (original.edit != null && typeof raw.edit !== 'boolean') || (original.viewPassword != null && typeof raw.viewPassword !== 'boolean') ||
       (original.permissions && !raw.permissions)) throw issue('loginSaveUnconfirmed');
-  const ids = cipherCollectionIds(original);
-  if (ids && !cipherCollectionIds(raw)) raw.collectionIds = ids;
+  raw.collectionIds = cipherCollectionIds(original) ?? [];
   return raw;
 }
 
@@ -124,18 +124,22 @@ export async function applyLoginCollections({ local, accountId, key, server, raw
   const { collections, originalCollections } = assignment;
   const organizationId = raw.organizationId;
   const allowed = async () => {
-    if (!await authorize()) return false;
+    if (raw.partialData != null || raw.edit === false || raw.viewPassword === false || !await authorize()) return false;
     const options = await readLoginOptions(local, accountId, key);
     return acceptsLoginLocation(options, { organizationId, collectionIds: collections },
       { organizationId, collectionIds: originalCollections });
   };
-  const path = '/ciphers/' + encodeURIComponent(raw.id) + '/shared-folders_v2';
-  const reply = await api(server, path, 'PUT', { sharedFolderIds: collections }, allowed, { sdk: true });
-  if (reply?.unavailable === true || reply?.cipher === null) return { raw, inaccessible: true };
-  const cipher = reply?.cipher;
-  if (cipher?.id !== raw.id || (raw.type != null && cipher.type !== raw.type)) throw issue('loginChanged');
+  const unassigned = originalCollections.length === 0;
+  const path = '/ciphers/' + requestId(raw.id) + (unassigned ? '/shared-folders-admin' : '/shared-folders_v2');
+  const reply = await api(server, path, 'PUT', { sharedFolderIds: collections.map(requestId) }, allowed, { sdk: true });
+  const envelope = unassigned ? { cipher: reply } : collectionEnvelope(reply);
+  if (isRestrictedReply(envelope, raw.id, unassigned)) return { raw: { id: raw.id, type: raw.type, organizationId }, inaccessible: true };
+  const result = cipherWriteResponse(envelope.cipher, { mini: unassigned, details: true });
+  const cipher = unassigned ? mergeMiniCipher(result, raw, raw) : result;
+  if (cipher?.id !== requestId(raw.id) || (raw.type != null && cipher.type !== raw.type) ||
+      cipher.organizationId !== requestId(organizationId)) throw issue('loginChanged');
   // A privilege-gated response only carries partial data. The previous full login is no longer usable.
   if (cipher.partialData != null) return { raw: cipher, inaccessible: true };
-  if (!sameIds(cipherCollectionIds(cipher) || [], collections)) throw issue('loginChanged');
+  // Collections are a server projection of the caller's effective access. Never infer them from the request.
   return { raw: cipher, previousAssignmentRev: raw.revisionDate };
 }

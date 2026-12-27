@@ -18,7 +18,7 @@ export async function checkBlobEditor(context, popupUrl) {
     const old = JSON.stringify([{ ...previous, a: 'blob', uriStamp: 'blob:previous-index' }]);
     await chrome.storage.local.set({
       accounts: [{ id: 'blob', email: 'blob@example.test', label: 'Blob fixture', server, lastSync: Date.now(),
-        tokens: { access: 'fixture.' + btoa('{"sub":"fixture"}') + '.fixture' } }],
+        tokens: { access: 'fixture.' + btoa('{"sub":"fixture","exp":4102444800,"client_id":"browser"}') + '.fixture' } }],
       'blob:ids': [cipher.id], 'blob:profile': profile,
       ['blob:c:' + cipher.id]: raw,
       'blob:index7': await bw.encrypt(old, userKey),
@@ -36,6 +36,11 @@ export async function checkBlobEditor(context, popupUrl) {
   });
   await popup.reload();
   await popup.getByText('Test Login', { exact: true }).waitFor();
+  await popup.locator('.nav-codes').click();
+  for (const which of ['current', 'next']) {
+    await popup.locator('.code-' + which + ' .code-value').filter({ hasText: /\d/ }).waitFor();
+  }
+  await popup.locator('.nav-vault').click();
   await popup.getByTitle('Edit', { exact: true }).click();
   assert.equal(await popup.getByLabel('Username', { exact: true }).inputValue(), 'testuser@example.com');
   await popup.locator('#save-username').fill('edited-blob-user');
@@ -67,7 +72,7 @@ export async function checkBlobEditor(context, popupUrl) {
     .includes('edited-blob-password'));
   const restricted = await popup.evaluate(async id => {
     const slot = 'blob:c:' + id;
-    const raw = { ...(await chrome.storage.local.get(slot))[slot], edit: false, permissions: { delete: false } };
+    const raw = { ...(await chrome.storage.local.get(slot))[slot], edit: false, permissions: { delete: false, restore: false } };
     await chrome.storage.local.set({ [slot]: raw });
     return raw;
   }, cipher.id);

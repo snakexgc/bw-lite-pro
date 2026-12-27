@@ -46,6 +46,10 @@ export function removeVaultAccount(local, session, id, matches = () => true) {
   });
 }
 
+// Share both success and failure within this context. The lock below also
+// protects refresh-token rotation across the popup and background worker.
+const pendingRefreshes = new WeakMap();
+
 // A refreshed token replaces only the matching account and token generation.
 export function vaultApiSession(account, local, updateAccounts, onConflict, session) {
   const { id, server, protectedKey } = account;
@@ -68,7 +72,7 @@ export function vaultApiSession(account, local, updateAccounts, onConflict, sess
     });
     expected = tokens;
   };
-  const refreshTokens = (previous, renew) => withStateLock(async () => {
+  const rotate = (previous, renew) => withStateLock(async () => {
     const { accounts } = await local.get('accounts');
     const list = Array.isArray(accounts) ? accounts : [];
     const current = findAccount(list);
@@ -84,13 +88,35 @@ export function vaultApiSession(account, local, updateAccounts, onConflict, sess
     return next;
   }, `bwlite:refresh:${id}`);
   let deviceId;
-  const getDeviceId = async () => deviceId ??= (await local.get('deviceId')).deviceId;
+  const getDeviceId = async () => deviceId ??= (await local.get('deviceId')).deviceId || await ensureDeviceId(local);
+  // Another context may have rotated this user's token while the first read was in flight.
+  const currentTokens = async () => {
+    const { accounts = [] } = await local.get('accounts');
+    const current = findAccount(accounts);
+    if (!current.tokens?.access) throw changed(accounts);
+    expected = current.tokens;
+    return expected;
+  };
+  const refreshTokens = async (previous, renew) => {
+    let pending = pendingRefreshes.get(local);
+    if (!pending) pendingRefreshes.set(local, pending = new Map());
+    const other = pending.get(id);
+    if (other && other.server === server && other.protectedKey === protectedKey && sameTokens(other.previous, previous)) {
+      await other.promise;
+      return currentTokens();
+    }
+    const flight = { server, protectedKey, previous, promise: rotate(previous, renew) };
+    pending.set(id, flight);
+    try { return await flight.promise; }
+    finally { if (pending.get(id) === flight) pending.delete(id); }
+  };
   const invalidate = session && (async tokens => {
     const next = await removeVaultAccount(local, session, id, row =>
       row.server === server && row.protectedKey === protectedKey && sameTokens(row.tokens, tokens));
     onConflict?.(next);
   });
-  return { server, tokens: expected, onTokens, refreshTokens, getDeviceId, invalidate };
+  return { server, tokens: expected, onTokens, refreshTokens, currentTokens, getDeviceId, invalidate,
+    configStore: { id, local, protectedKey } };
 }
 
 // The caller holds the state lock across this read and any migration write.
@@ -104,4 +130,16 @@ export async function readAccountsWithoutLegacyTrust(local) {
   });
   await local.set({ accounts: clean });
   return clean;
+}
+
+// Also covers signed-in sessions migrated without an installation identifier.
+// Recheck under the same lock as login, so concurrent windows reuse the winner.
+export function ensureDeviceId(local) {
+  return withStateLock(async () => {
+    const { deviceId } = await local.get('deviceId');
+    if (deviceId) return deviceId;
+    const id = crypto.randomUUID();
+    await local.set({ deviceId: id });
+    return id;
+  });
 }

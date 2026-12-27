@@ -14,7 +14,7 @@ function importKey(pem, passphrase) {
   });
 }
 
-export function sshImportControls({ rows, live, ecdsaEnabled, save, remember }) {
+export function sshImportControls({ rows, live, featureEnabled, save, remember }) {
   const source = h('textarea', { id: 'ssh-import-private', rows: 3, spellcheck: false, autocomplete: 'off' });
   source.style.webkitTextSecurity = 'disc';
   const password = h('input', { id: 'ssh-import-password', type: 'password', autocomplete: 'off' });
@@ -57,7 +57,11 @@ export function sshImportControls({ rows, live, ecdsaEnabled, save, remember }) 
       if (!await live() || !panel.isConnected) return;
       const key = await importKey(pem, passphrase);
       if (!panel.isConnected || !await live()) return;
-      if (key.publicKey.startsWith('ecdsa-sha2-') && !await ecdsaEnabled()) throw new Error('vaultSshUnsupportedKey');
+      const algorithm = key.publicKey.split(' ', 1)[0];
+      const flag = ['ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521'].includes(algorithm)
+        ? 'ssh-ecdsa' : ['ssh-mldsa44-ed25519', 'ssh-mldsa87-p384'].includes(algorithm)
+          ? 'post-quantum-ssh-keys' : undefined;
+      if (flag && !await featureEnabled(flag)) throw new Error('vaultSshUnsupportedKey');
       if (!panel.isConnected || !await live()) return;
       for (const row of rows) row.control.value = key[row.name];
       close();

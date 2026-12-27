@@ -97,6 +97,11 @@ async function checkImportedAndNative(context, rp, site, start, result) {
   await settings.getByRole('button', { name: 'Import vault', exact: true }).click();
   await settings.getByText('Imported 1 item(s) and 0 folder(s).', { exact: true }).waitFor();
   try {
+    // Import confirms the server write before the background sync publishes the new credential.
+    await settings.waitForFunction(async credentialId => Object.entries(await chrome.storage.session.get(null))
+      .some(([slot, value]) => slot.endsWith(':summary8') && JSON.parse(value).some(item =>
+        item.passkeys?.some(key => key.credentialId === credentialId && key.discoverable === 'false'))), 'b64.' + id);
+    await site.bringToFront();
     for (const counter of [8, 9]) {
       const opened = context.waitForEvent('page');
       await start('get', 'discouraged', false, id);
@@ -171,7 +176,8 @@ export async function checkPasskeyEditor(context, origin, username) {
     assert.equal(await popup.getByLabel('Passkey username', { exact: true }).count(), 0);
     assert.equal(await popup.getByLabel('Passkey created', { exact: true }).count(), 0);
     assert.equal(await popup.locator('#save-name').inputValue(), name);
-    assert.equal(await popup.locator('#save-url').inputValue(), origin);
+    assert.equal(await popup.locator('#save-url').inputValue(), new URL(origin).href,
+      'a login created on the root page retains its "/" path');
     assert.equal(await popup.locator('#save-username').inputValue(), username);
     assert.equal(await popup.locator('#save-password').inputValue(), password);
     assert.equal(await popup.locator('#save-notes').inputValue(), notes);

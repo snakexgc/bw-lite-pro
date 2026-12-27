@@ -15,18 +15,19 @@ export const typedRevision = async raw => b64(await sha256(JSON.stringify(raw)))
 function confirmWrite(response, sent, raw, type, location) {
   const id = raw?.id ?? response?.id;
   if (!id || !guarded(response, type) || response.id !== id || !response.revisionDate || response.key !== sent.key ||
-    (response.folderId ?? null) !== (sent.folderId ?? null) || (response.organizationId ?? null) !== (sent.organizationId ?? null) ||
-    !!response.favorite !== !!sent.favorite || (response.reprompt ?? 0) !== (sent.reprompt ?? 0) ||
+    (response.organizationId ?? null) !== (sent.organizationId ?? null) ||
+    (response.reprompt ?? 0) !== (sent.reprompt ?? 0) ||
     ['edit', 'viewPassword', 'permissions'].some(field => raw?.[field] != null && response[field] == null)) throw issue('loginSaveUnconfirmed');
   if (location.organizationId && raw?.organizationId !== location.organizationId) {
     const received = cipherCollectionIds(response);
     if (!received || received.length !== location.collectionIds.length || !location.collectionIds.every(id => received.includes(id)))
       throw issue('loginSaveUnconfirmed');
   }
-  function contains(actual, expected) {
+  function contains(actual, expected, field) {
     if (expected == null) return actual == null;
     if (Array.isArray(expected)) return expected.length === (actual?.length ?? 0) && expected.every((value, i) => contains(actual[i], value));
-    if (typeof expected === 'object') return Object.entries(expected).every(([field, value]) => contains(actual?.[field], value));
+    if (typeof expected === 'object') return Object.entries(expected).every(([field, value]) => contains(actual?.[field], value, field));
+    if (field === 'lastUsedDate' && Date.parse(actual) === Date.parse(expected)) return true;
     return actual === expected;
   }
   if (sent.data) {

@@ -11,6 +11,7 @@ import { status } from './dom.js';
 import { settingEnabled, updateAutoFillMatchSetting } from './settings.js';
 import { catalogStorageChanged, vaultView } from './vault-list.js';
 import { generatorView } from './generator.js';
+import { refreshCodes } from './codes.js';
 import { openPendingSave, refreshPendingBar } from './pending-saves.js';
 
 // A lock/removal in another popup revokes this window's in-memory keys and any hand-off UI.
@@ -58,7 +59,8 @@ export function handleStorageChange(changes, area) {
       if (app.dataset.mainTab === 'vault') vaultView();
     }
   }
-  if (area === 'local' && (popup.saveOffer || document.getElementById('search'))) {
+  // Keep summaries current even when another tab (e.g. Generator) is open.
+  if (area === 'local' && (popup.saveOffer || app.dataset.mainTab)) {
     const changed = Object.keys(changes).filter(slot => slot.endsWith(':index8'))
       .map(slot => acct(slot.slice(0, -7))).filter(a => a && popup.keys[a.id]);
     if (changed.length) {
@@ -69,6 +71,7 @@ export function handleStorageChange(changes, area) {
       }))).then(() => {
         merge();
         if (document.getElementById('search')) vaultView();
+        else if (app.dataset.mainTab === 'codes') refreshCodes();
       });
     }
   }

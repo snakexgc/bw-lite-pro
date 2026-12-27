@@ -1,6 +1,5 @@
 import { local, mode, popup } from './state.js';
 import { errorText, t } from '../i18n/messages.js';
-import { syncAccount } from './vault-sync.js';
 import { unlocked } from './accounts.js';
 import { h } from './dom.js';
 import { showMainTab } from './navigation.js';
@@ -25,15 +24,9 @@ function generatorHistory(account, key) {
 }
 
 async function generatorPolicies(account) {
-  const read = async () => (await local.get('accounts')).accounts?.find(a =>
+  const policies = (await local.get('accounts')).accounts?.find(a =>
     a.id === account.id && a.server === account.server && a.protectedKey === account.protectedKey)?.generatorPolicies;
-  let policies = await read();
-  if (!Array.isArray(policies)) {
-    // Upgrades need one sync before the generator can use the account's policies offline.
-    await syncAccount(account);
-    policies = await read();
-    if (!Array.isArray(policies)) throw new Error(t('genPolicyUnavailable'));
-  }
+  if (!Array.isArray(policies)) throw new Error(t('genPolicyUnavailable'));
   return policies;
 }
 

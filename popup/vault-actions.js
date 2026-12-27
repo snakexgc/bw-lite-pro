@@ -6,6 +6,7 @@ import { accountTask, acct, keyIsCurrent, sess } from './accounts.js';
 import { errorText, t } from '../i18n/messages.js';
 import { latestList, merge, setList } from './vault-sync.js';
 import { canDeleteLogin } from '../vault/login-details.js';
+import { matchesSavedLogin } from '../vault/login-write-confirmation.js';
 import * as bw from '../platform/bitwarden.js';
 import { vaultView } from './vault-list.js';
 import { status } from './dom.js';
@@ -29,6 +30,27 @@ async function storeCipher(a, raw) {
   popup.lists[a.id] = await cacheSavedCipher(local, session, a.id, popup.keys[a.id], raw);
   merge();
   return true;
+}
+
+// The browser creates a login first, then edits that exact revision to add
+// the passkey. Retain the confirmed login if the second operation fails.
+export async function createPasskeyLogin(a, value, permitted) {
+  const key = popup.keys[a.id], slot = a.id + ':profile';
+  const profile = (await local.get(slot))[slot];
+  const authorize = async dispatch => acct(a.id) === a && await keyIsCurrent(a.id, key) && await permitted(dispatch);
+  const invalid = () => new Error(t('loginSaveUnconfirmed'));
+  const raw = await bw.saveCipher(sess(a), key, null, { ...value, profile }, authorize, (response, sent) => {
+    if (!matchesSavedLogin(response, sent, response?.id, null, {}) || response.edit === false ||
+        response.viewPassword === false || response.archivedDate || response.login?.fido2Credentials?.length) throw invalid();
+    return response;
+  });
+  return accountTask(a, async () => {
+    if (!await authorize()) return;
+    const cipherSlot = a.id + ':c:' + raw.id;
+    if ((await local.get(cipherSlot))[cipherSlot]) throw invalid();
+    if (!await storeCipher(a, raw)) return;
+    return popup.lists[a.id].find(row => row.id === raw.id);
+  });
 }
 
 async function deleteItem(item) {

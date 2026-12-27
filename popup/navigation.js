@@ -1,24 +1,25 @@
-import { app, popup, visibleTotps } from './state.js';
+import { app, popup } from './state.js';
 import { brand, h } from './dom.js';
 import { t } from '../i18n/messages.js';
 import { lockAll } from './account-views.js';
 import { vaultView } from './vault-list.js';
+import { codesView } from './codes.js';
+import { clearTotps } from './totp.js';
 import { generatorView } from './generator.js';
 import { sendView } from './send.js';
 import { settingsView } from './settings.js';
 import * as bw from '../platform/bitwarden.js';
 import { locked, unlocked } from './accounts.js';
-import { merge, syncAccount } from './vault-sync.js';
+import { activeVault, merge, syncAccount } from './vault-sync.js';
 import { answer, passkeyView } from './passkeys.js';
+import { loadItem } from './vault-actions.js';
 import { cacheEditor, cacheView, openInWindowButton } from './view-session.js';
 
 function clearListWork() {
   clearTimeout(popup.renderTimer);
   popup.cancelSearch?.();
   popup.cancelSearch = undefined;
-  popup.totpObserver?.disconnect();
-  for (const button of visibleTotps) button._hide();
-  visibleTotps.clear();
+  clearTotps();
 }
 
 function renderView(nodes, mainTab) {
@@ -56,7 +57,8 @@ function showMainTab(active, actions, route, ...nodes) {
     },
   }, label);
   const nav = h('nav', { className: 'main-nav', ariaLabel: t('navMain') },
-    button('vault', t('navVault'), vaultView), button('generator', t('navGenerator'), generatorView),
+    button('vault', t('navVault'), vaultView), button('codes', t('navCodes'), codesView),
+    button('generator', t('navGenerator'), generatorView),
     button('send', t('navSend'), sendView), button('settings', t('navSettings'), settingsView));
   renderView([bar, ...nodes, nav], selected);
   if (route !== undefined) return cacheView(route);
@@ -68,19 +70,31 @@ async function openUnlockedView() {
   if (id && popup.keys[id]) return sendView(id, 'file');
   if (popup.passkeyRequest?.checkVaults) {
     const request = popup.passkeyRequest;
-    const matches = () => popup.vault.some(i => i.passkeys?.some(p => bw.passkeyMatches(p, request.rpId, request.options)));
-    const missing = request.kind === 'get' && !matches();
+    const active = request.selection?.account ?? activeVault()?.id;
+    const matches = i => i.a === active && i.passkeys?.some(p =>
+      (!request.selection || (i.id === request.selection.cipher && p.credentialId === request.selection.credential)) &&
+      bw.passkeyMatches(p, request.rpId, request.options));
+    const matching = request.kind === 'get' ? popup.vault.filter(matches) : [];
+    const missing = request.kind === 'get' && !matching.length;
     const stale = a => request.kind === 'create' && Date.now() - (a.lastSync || 0) > 30 * 60e3;
     const done = request.checkedAccounts ??= new Set();
-    const candidates = unlocked().filter(a => !done.has(a.id) && (missing || stale(a)));
+    // The picker may offer both zero and non-zero counters. Inspect only the
+    // counter flag of matching ciphers before selection, without caching keys.
+    const counted = new Set();
+    for (const item of matching) {
+      if (done.has(item.a) || counted.has(item.a)) continue;
+      const check = await loadItem(item, 'passkey-counter').catch(() => null);
+      if (popup.passkeyRequest !== request) return;
+      if (check?.hasCounter) counted.add(item.a);
+    }
+    const candidates = unlocked().filter(a => a.id === active && !done.has(a.id) && (missing || stale(a) || counted.has(a.id)));
     if (candidates.length) {
-      const results = await Promise.allSettled(candidates.map(a => syncAccount(a)));
+      await Promise.allSettled(candidates.map(a => syncAccount(a, { force: false })));
       if (popup.passkeyRequest !== request) return;
       candidates.forEach(a => done.add(a.id));
       merge();
-      if (request.kind === 'create' && results.some(r => r.status === 'rejected')) return answer({ fallback: true });
     }
-    if (missing && !locked().length && !matches()) return answer({ fallback: true });
+    if (missing && !locked().length && !popup.vault.some(i => i.passkeys?.some(p => bw.passkeyMatches(p, request.rpId, request.options)))) return answer({ fallback: true });
   }
   return popup.passkeyRequest ? passkeyView() : vaultView();
 }

@@ -23,6 +23,7 @@ main[data-main-tab] > :not(.main-scroll) { flex: none; }
 .main-nav button { display: grid; justify-items: center; align-content: center; gap: 2px; flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 5px; padding: 4px; background: transparent; color: var(--muted); font-size: 11px; line-height: 16px; }
 .main-nav button::before { content: ''; width: 16px; height: 16px; background: currentColor; mask: var(--nav-icon) center / contain no-repeat; }
 .main-nav .nav-vault { --nav-icon: url('../../icons/vault.svg'); }
+.main-nav .nav-codes { --nav-icon: url('../../icons/codes.svg'); }
 .main-nav .nav-generator { --nav-icon: url('../../icons/generator.svg'); }
 .main-nav .nav-send { --nav-icon: url('../../icons/send.svg'); }
 .main-nav .nav-settings { --nav-icon: url('../../icons/settings.svg'); }

@@ -1,9 +1,12 @@
+import { accessFixture } from './auth-fixtures.mjs';
+const transferAccess = accessFixture('transfer@example.test');
 import assert from 'node:assert/strict';
 import { pbkdf2Sync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { api, decStr, decrypt, encrypt, makeMasterKey, stretch, unb64 } from '../platform/bitwarden.js';
 import { importVault, makeVaultFile, readVaultFile } from '../transfer/index.js';
+import { generateVaultSshKey } from '../vault/ssh-key.js';
 
 const date = '2026-06-01T12:00:00.000Z';
 const login = { name: 'Transfer fixture, "quoted"', folderId: 'folder', type: 1, favorite: true, reprompt: 1,
@@ -14,23 +17,37 @@ const login = { name: 'Transfer fixture, "quoted"', folderId: 'folder', type: 1,
     fido2Credentials: [{ credentialId: 'credential', keyType: 'public-key', keyAlgorithm: 'ECDSA', keyCurve: 'P-256',
       keyValue: 'fixture-private-key', rpId: 'example.test', counter: '0', discoverable: 'true', creationDate: date }],
   } };
+const generated = await generateVaultSshKey();
 const fixture = { encrypted: false, folders: [{ id: 'folder', name: 'Transfer folder' }], items: [login,
   { name: 'Transfer secure note', type: 2, secureNote: { type: 0 }, notes: 'note contents' },
   { name: 'Transfer card', type: 3, card: { number: '4111111111111111' } },
   { name: 'Transfer identity', type: 4, identity: { firstName: 'Fixture' } },
-  { name: 'Transfer SSH key', type: 5, sshKey: { keyFingerprint: 'fixture-fingerprint', privateKey: 'fixture-private', publicKey: 'fixture-public' } },
+  { name: 'Transfer SSH key', type: 5, sshKey: { ...generated, publicKey: 'stale', keyFingerprint: 'stale' } },
   { name: 'Transfer bank account', type: 6, bankAccount: { iban: 'fixture-iban' } },
   { name: 'Transfer license', type: 7, driversLicense: { licenseNumber: 'fixture-license' } },
   { name: 'Transfer passport', type: 8, passport: { passportNumber: 'fixture-passport' } },
 ] };
 
-const draft = await readVaultFile(JSON.stringify(fixture), 'json');
+const beforeReader = globalThis.fetch;
+let draft;
+try {
+  globalThis.fetch = async () => assert.fail('SSH import must remain offline');
+  let lookups = 0;
+  draft = await readVaultFile(JSON.stringify(fixture), 'json', { ecdsaEnabled: () => { lookups++; return false; } });
+  assert.equal(lookups, 1, 'check the SSH feature before parsing even an Ed25519 key');
+} finally { globalThis.fetch = beforeReader; }
+assert.ok(draft.items[4].sshKey.publicKey === generated.publicKey);
+assert.ok(draft.items[4].sshKey.keyFingerprint === generated.keyFingerprint);
+assert.equal(draft.items[0].login.autofillOnPageLoad, null);
+const badKey = { name: 'Invalid key', type: 5, sshKey: { privateKey: 'bad input' } };
+assert.equal((await readVaultFile(JSON.stringify({ items: [badKey, login] }), 'json')).skippedSsh, 1);
+await assert.rejects(readVaultFile(JSON.stringify({ items: [badKey] }), 'json'), { messageId: 'vaultSshInvalidKey' });
 const placeholderFolder = await readVaultFile(JSON.stringify({ ...fixture, folders: [{ id: '', name: '' }, ...fixture.folders] }), 'json');
 assert.deepEqual(placeholderFolder.folders, fixture.folders);
 const shortCsv = await readVaultFile('folder,type,name,notes,login_totp\r\n,note,Fixture note,Contents', 'csv');
 assert.equal(shortCsv.items[0].notes, 'Contents');
 const legacyCsv = await readVaultFile('folder,name,login_password,password,login_uri,fields\r\n/Work\\Apps,Example,,old,example.org,ignored', 'csv');
-assert.deepEqual(legacyCsv.folders.map(row => row.name), ['Work/Apps']);
+assert.deepEqual(legacyCsv.folders.map(row => row.name), ['Work/Apps', 'Work']);
 assert.equal(legacyCsv.items[0].login.password, 'old');
 assert.equal(legacyCsv.items[0].login.uris[0].uri, 'http://example.org');
 await assert.rejects(readVaultFile('type,name\nlogin,--', 'csv'), { messageId: 'transferInvalidFile' });
@@ -51,7 +68,12 @@ assert.ok(restored.items[0].login.fido2Credentials[0].keyValue);
 assert.equal(JSON.parse(clear).items[0].key, undefined);
 assert.equal(JSON.parse(clear).items[0].data, undefined);
 const accountFile = await makeVaultFile(sync, userKey, 'account');
-assert.deepEqual(await readVaultFile(accountFile, 'json', { userKey }), restored);
+const accountRestore = await readVaultFile(accountFile, 'json', { userKey });
+assert.equal(accountRestore.items[0].login.autofillOnPageLoad, true);
+assert.ok(accountRestore.items[0].login.passwordRevisionDate);
+const expectedFromBlob = structuredClone(restored);
+Object.assign(expectedFromBlob.items[0].login, { autofillOnPageLoad: true, passwordRevisionDate: '2024-01-15T12:00:00Z' });
+assert.deepEqual(accountRestore, expectedFromBlob);
 await assert.rejects(readVaultFile(accountFile, 'json', { userKey: new Uint8Array(64) }), { messageId: 'transferWrongAccount' });
 await assert.rejects(makeVaultFile({ ...sync, policiesNew: [{ type: 10, enabled: true }] }, userKey, 'json'),
   { messageId: 'transferExportBlocked' });
@@ -84,13 +106,13 @@ assert.deepEqual(await readVaultFile(JSON.stringify(argon), 'json', { password }
     globalThis.fetch = async (url, options) => {
       assert.equal(new URL(url).pathname, '/api/ciphers/import');
       assert.equal(options.method, 'POST');
-      assert.equal(options.headers.Authorization, 'Bearer fixture');
+      assert.equal(options.headers.Authorization, 'Bearer ' + transferAccess);
       assert.equal(options.headers['Content-Type'], 'application/json; charset=utf-8');
       assert.equal(options.headers.Accept, undefined);
       wire = JSON.parse(options.body);
       return new Response(null, { status: 204 });
     };
-    await importVault({ server: 'https://fixture.invalid', tokens: { access: 'fixture' } }, { profile }, key, draft, () => true);
+    await importVault({ server: 'https://fixture.invalid', tokens: { access: transferAccess } }, { profile }, key, draft, () => true);
     assert.ok(wire.ciphers.every(row => row.data && row.name === null && row.notes === null && row.key.startsWith('7.')));
     assert.ok(wire.ciphers.every(row => Number.isFinite(Date.parse(row.lastKnownRevisionDate))));
     assert.deepEqual(wire.folderRelationships, [{ key: 0, value: 0 }]);
@@ -99,19 +121,24 @@ assert.deepEqual(await readVaultFile(JSON.stringify(argon), 'json', { password }
     const source = { folders: [{ id: 'child', name: 'Work' }], items: [
       { ...draft.items[0], folderId: 'child' }, { ...draft.items[1], folderId: 'unrelated' }, draft.items[2]] };
     const mixed = { ...targetSync, policiesNew: [{ type: 15, enabled: true, data: [3] }] };
-    const totals = await importVault({ server: 'https://fixture.invalid', tokens: { access: 'fixture' } },
+    const totals = await importVault({ server: 'https://fixture.invalid', tokens: { access: transferAccess } },
       mixed, key, source, () => true, target);
     assert.deepEqual(totals, { items: 2, folders: 1, skipped: 1 });
     assert.deepEqual(wire.folders.map(row => row.id), [target, undefined]);
     assert.deepEqual(await Promise.all(wire.folders.map(row => decStr(row.name, key))), ['Target', 'Target/Work']);
     assert.equal(wire.ciphers[1].folderId, target);
     assert.deepEqual(wire.folderRelationships, [{ key: 1, value: 0 }, { key: 0, value: 1 }]);
-    await importVault({ server: 'https://fixture.invalid', tokens: { access: 'fixture' } }, { profile }, key, draft, () => true);
+    await importVault({ server: 'https://fixture.invalid', tokens: { access: transferAccess } }, { profile }, key, draft, () => true);
     const json = await makeVaultFile({ profile, ciphers: wire.ciphers, folders: [{ ...wire.folders[0], id: 'folder' }] }, key, 'json');
     const roundTrip = await readVaultFile(json, 'json');
-    assert.deepEqual(roundTrip.items, draft.items.map(row => ({ ...row, folderId: null })), 'modern blobs preserve all eight item types');
+    // CipherBlobV1 always serializes the effective login setting, even when
+    // the input JSON export predates it (blob/conversions/mod.rs).
+  const stable = rows => rows.map(row => row.sshKey ? { ...row, sshKey: { ...row.sshKey, privateKey: !!row.sshKey.privateKey } } : row);
+  assert.deepEqual(stable(roundTrip.items), stable(draft.items.map(row => ({ ...row, folderId: null,
+      ...(row.type === 1 && { login: { httpAuthenticationEnabled: false, ...row.login } }),
+  }))), 'modern blobs preserve all eight item types');
 
-    const session = { server: 'https://fixture.invalid', tokens: { access: 'fixture' } };
+    const session = { server: 'https://fixture.invalid', tokens: { access: transferAccess } };
     const folderId = 'e19d642a-318b-4599-b788-a6ee2f0772d0';
     const restore = await readVaultFile(JSON.stringify({ folders: [{ id: folderId, name: 'Original' }],
       items: [{ ...login, folderId, revisionDate: date }] }), 'json');

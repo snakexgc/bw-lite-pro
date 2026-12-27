@@ -1,0 +1,8 @@
+@bitwarden/sdk-internal 0.2.0-main.1389
+https://github.com/bitwarden/sdk-internal/tree/e5d44db24d3a9f49ada86a60b374036a38903b76
+https://registry.npmjs.org/@bitwarden/sdk-internal/-/sdk-internal-0.2.0-main.1389.tgz
+sha512-Dr2Vb8u+AQF+N+te3NflA10/FeIx4d+G9K4Q4um0cwdvKDgHx2NhbgSJnq8b1vjRtpFm8LZkoMIPqD/ppEr4Ow==
+
+Browser artifacts, VERSION and LICENSE unmodified. sdk-package.json is the
+original package.json, renamed to avoid changing module resolution.
+See LICENSE for the SDK license. No commercial SDK artifacts are included.

@@ -1,7 +1,7 @@
 import { h, run, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
 import { byName, keyIsCurrent, locked, rank, unlocked } from './accounts.js';
-import { syncAll } from './vault-sync.js';
+import { activeVault, selectVault, syncActive } from './vault-sync.js';
 import { catalogFields } from '../vault/catalog-view.js';
 import { editView, repromptView } from './vault-editor.js';
 import { detached, local, popup } from './state.js';
@@ -18,11 +18,12 @@ import { refreshPendingBar } from './pending-saves.js';
 import { itemShareButton, prepareItemShares } from './item-share.js';
 import { matchVaultSearch, parseVaultQuery, vaultSearchValues } from '../vault/search.js';
 import { runVaultRegex, vaultSearchField } from './search-field.js';
+import { refreshCodes } from './codes.js';
 
 let selectedVaultGroup = 'active', filterTabId;
 
 function vaultSyncTitle() {
-  const last = Math.min(...unlocked().map(a => a.lastSync || 0));
+  const last = activeVault()?.lastSync;
   if (!last) return t('syncNow');
   const ago = Math.round((Date.now() - last) / 60e3);
   const lastSynced = ago < 1 ? t('justNow') : ago < 120 ? t('minutesAgo', ago) : t('hoursAgo', Math.round(ago / 60));
@@ -35,13 +36,18 @@ function vaultSyncButton(err, compact = false) {
     id: 'sync', type: 'button', className: compact ? 'quiet' : '', title: vaultSyncTitle(),
     onclick: () => {
       button.textContent = t('syncing');
-      return run(button, err, syncAll).finally(() => {
+      return run(button, err, syncActive).finally(() => {
         button.textContent = label;
         button.title = vaultSyncTitle();
       });
     },
   }, label);
-  return button;
+  if (compact || unlocked().length < 2) return button;
+  const picker = h('select', { ariaLabel: t('vault'), onchange: () => run(picker, err, async () => {
+    await selectVault(picker.value);
+    button.title = vaultSyncTitle();
+  }) }, unlocked().map(a => h('option', { value: a.id, selected: a.id === activeVault()?.id }, a.label)));
+  return h('div', { className: 'inline' }, picker, button);
 }
 
 async function openCatalogItem(item, verified = false) {
@@ -85,6 +91,7 @@ export function catalogStorageChanged(changes) {
     if (!changes[prefix + 'index8']) redraw = true;
   }
   if (redraw && document.getElementById('search')) vaultView();
+  if (redraw && document.getElementById('codes-search')) refreshCodes();
 }
 
 function vaultView(restored) {

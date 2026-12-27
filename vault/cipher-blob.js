@@ -45,7 +45,19 @@ async function sealCipherBlob(content, key, encrypt, b64) {
   const id = random(16), nonce = random(12), cek = random(32);
   const headers = encode(new Map([[1, aesGcm], [3, paddedCbor], [4, id], [objectNamespace, 2], [contentNamespace, 1]]));
   const aad = encode(['Encrypt0', headers, new Uint8Array()]);
-  const bytes = encode({ version: '1', content });
+  // CipherBlobV1 and LoginDataV1 default these vectors to [] on read and
+  // omit them when empty on write. Keep the caller's editable model intact.
+  const wire = { ...content, typeData: { ...content.typeData } };
+  for (const field of ['fields', 'passwordHistory']) {
+    if (Array.isArray(wire[field]) && !wire[field].length) delete wire[field];
+  }
+  if (wire.typeData.type === 'login') {
+    wire.typeData.httpAuthenticationEnabled ??= false;
+    for (const field of ['uris', 'fido2Credentials']) {
+      if (Array.isArray(wire.typeData[field]) && !wire.typeData[field].length) delete wire.typeData[field];
+    }
+  }
+  const bytes = encode({ version: '1', content: wire });
   const plaintext = pad(bytes, 64);
   const encodedKey = encodeCoseKey(id, cek), paddedKey = pad(encodedKey, 65);
   try {

@@ -105,6 +105,9 @@ async function setKey(a, key, fields, expectedWrapper = a.protectedKey, matchesN
     if (!matchesNewVault && !existing) {
       throw new Error(t('vaultLockedForFill'));
     }
+    if (fields?.tokens && !validLoginSubject(a, existing, fields.tokens)) {
+      throw new Error(t('invalidIdentityToken'));
+    }
     if (unlockPassword !== undefined && await requiresPasswordChange(unlockPassword, existing.email, existing)) {
       throw Object.assign(new Error(t('passwordResetRequired')), { messageId: 'passwordResetRequired' });
     }
@@ -121,7 +124,7 @@ async function setKey(a, key, fields, expectedWrapper = a.protectedKey, matchesN
     if (matchesNewVault) {
       // Startup and background readers must never see a first sign-in as a locked account.
       await session.set({ [keySlot]: k });
-      try { await local.set({ accounts: next }); }
+      try { await local.set({ accounts: next, activeAccountId: row.id }); (popup.settings ??= {}).activeAccountId = row.id; }
       catch (error) {
         await session.remove(keySlot).catch(() => {});
         throw error;
@@ -142,6 +145,7 @@ async function setKey(a, key, fields, expectedWrapper = a.protectedKey, matchesN
     }
     if (popup.keys[a.id] && popup.keys[a.id] !== key) dropAccountKey(a.id);
     const changes = { accounts: next };
+    if (fields?.tokens) changes.activeAccountId = row.id;
     if (upgraded) {
       const slot = a.id + ':profile';
       const stored = (await local.get(slot))[slot];
@@ -150,6 +154,7 @@ async function setKey(a, key, fields, expectedWrapper = a.protectedKey, matchesN
       delete popup.lists[a.id];
     }
     await local.set(changes);
+    if (changes.activeAccountId) (popup.settings ??= {}).activeAccountId = row.id;
     adoptAccounts(next);
     await session.set({ [keySlot]: k });
     popup.keys[a.id] = key;
@@ -167,6 +172,17 @@ async function keyIsCurrent(id, key) {
   const a = acct(id);
   return popup.keys[id] === key && open[slot] === bw.b64(key) && !!a &&
     stored.accounts?.some(other => other.id === id && other.server === a.server && other.protectedKey === a.protectedKey);
+}
+
+// Compare the account seen at login with the latest one under the storage lock.
+// Both cloud and self-hosted sign-ins require a nonempty JWT subject.
+function validLoginSubject(draft, current, tokens) {
+  const subject = bw.accessTokenClaims(tokens.access)?.sub;
+  if (typeof subject !== 'string' || !subject) return false;
+  return [draft, current].every(account => {
+    const previous = account?.tokens?.access && bw.accessTokenClaims(account.tokens.access)?.sub;
+    return !previous || previous === subject;
+  });
 }
 
 export { accountTask, acct, adoptAccounts, byName, dropAccountKey, keyBytes, keyIsCurrent, locked, markUsed, migrate, newId, normalizedAccounts, rank, sess, setKey, unlocked, update, updateAccounts };

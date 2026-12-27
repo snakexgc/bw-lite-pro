@@ -16,8 +16,8 @@ function duoUrl(data) {
   } catch {}
 }
 
-export function availableLoginMethods(details, legacy) {
-  const ids = details && Object.keys(details).length ? Object.keys(details) : Array.isArray(legacy) ? legacy.map(String) : [];
+export function availableLoginMethods(details) {
+  const ids = Object.keys(details ?? {});
   return [...providers].filter(([method, id]) => {
     if (!ids.includes(id)) return false;
     if (method === 'webauthn') return (typeof window === 'undefined' || typeof PublicKeyCredential !== 'undefined') &&
@@ -35,7 +35,7 @@ export function verificationConnector(server, method, data, parent, locale, t) {
     const encoded = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
     url.search = new URLSearchParams({ data: encoded, parent: encodeURIComponent(parent),
       btnText: encodeURIComponent(t('readSecurityKey')), btnAwaitingInteractionText: encodeURIComponent(t('awaitingSecurityKey')),
-      v: '1', locale });
+      v: '1', locale: connectorLocale(locale) });
     return url;
   }
   const duo = duoUrl(data);
@@ -149,4 +149,16 @@ export async function receiveLoginDraft(name) {
     await chrome.tabs.update(tab.id, { active: true });
     return draft;
   } finally { clearTimeout(timer); port.disconnect(); }
+}
+
+// The Web Vault connector uses the browser client's translation locale. Its
+// accepted languages are independent of the catalogs bundled with this popup.
+const connectorLanguages = new Set((
+  'en ar az be bg bn bs ca cs cy da de el en-GB en-IN es et eu fa fi fil fr gl he hi hr hu id it ja ka km kn ko ' +
+  'lt lv ml mr my nb ne nl nn or pl pt-BR pt-PT ro ru si sk sl sr sv ta te th tr uk vi zh-CN zh-TW'
+).split(' '));
+function connectorLocale(locale) {
+  if (connectorLanguages.has(locale)) return locale;
+  const language = locale.slice(0, 2);
+  return connectorLanguages.has(language) ? language : 'en';
 }

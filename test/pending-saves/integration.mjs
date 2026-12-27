@@ -72,12 +72,14 @@ export async function integrationPendingReview(api, credentials, organizationId,
   const reassigned = await readback(created);
   assert.deepEqual(bw.cipherCollectionIds(reassigned), [pending.supported ? collection.id : collectionId]);
   if (!pending.supported) {
-    assert.equal(pending.reply.error.messageId, 'apiFailed');
-    assert.equal(pending.reply.error.messageArgs[2], 404);
+    assert.equal(pending.reply.error.messageId, 'loginCollectionsIncomplete');
+    assert.match(pending.reply.error.messageArgs[0], /404/);
     const slot = 'save:' + pending.id;
-    const receipt = (await mem.get(slot))[slot].commit;
-    assert.equal(receipt.raw.id, created.id);
-    assert.deepEqual(receipt.collections, [collection.id]);
+    const state = await mem.get([slot, 'saveQueue']);
+    assert.equal(state[slot], undefined, 'a completed edit cannot be replayed after assignment fails');
+    assert.ok(!state.saveQueue?.includes(pending.id));
+    const saved = (await disk.get('integration:c:' + created.id))['integration:c:' + created.id];
+    assert.equal(saved.revisionDate, reassigned.revisionDate, 'the first write remains in the local cache');
   }
   const item = await bw.decryptLogin(reassigned, currentProfile, key, 'review');
   assert.equal(item.notes, 'Updated notes');

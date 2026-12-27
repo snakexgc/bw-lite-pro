@@ -1,3 +1,4 @@
+import { accessFixture } from './auth-fixtures.mjs';
 import assert from 'node:assert/strict';
 import * as bw from '../platform/bitwarden.js';
 import { PASSWORD } from './environment.mjs';
@@ -39,7 +40,7 @@ import { passwordPolicyFromSync, requiresPasswordChange } from '../auth/master-p
     const { pathname } = new URL(url);
     paths.push(pathname);
     if (pathname.endsWith('/config')) return Response.json({});
-    return Response.json({ kdf: 0, kdfIterations: iterations }, { status: preloginStatus });
+    return Response.json({ kdfSettings: { kdfType: 0, iterations } }, { status: preloginStatus });
   };
   try {
     await assert.rejects(bw.prelogin('https://vault.example', 'login@example.test'), { messageId: 'preloginFailed' });
@@ -52,17 +53,22 @@ import { passwordPolicyFromSync, requiresPasswordChange } from '../auth/master-p
     preloginStatus = 200;
     iterations = 4999;
     await assert.rejects(bw.login('https://vault.example', 'login@example.test', PASSWORD, 'device'), { messageId: 'invalidPreloginKdf' });
-    assert.deepEqual(paths, ['/api/config', '/identity/accounts/prelogin/password'], 'a KDF downgrade sends no password grant');
+    assert.deepEqual(paths, ['/identity/accounts/prelogin/password'], 'a KDF downgrade sends no password grant');
   } finally { globalThis.fetch = oldFetch; }
 }
 
+// Run the broader matrix after the cold-start checks above. Both use the same
+// cloud API origin, which now shares one anonymous configuration across emails.
+await import('./auth-protocol.mjs');
+
 {
+  const fresh = accessFixture('fresh@example.test'), renewed = accessFixture('renewed@example.test');
   const account = { id: 'concurrent-refresh', server: 'https://vault.example', protectedKey: 'current',
-    tokens: { access: 'old', refresh: 'refresh-old', expires: 0 } };
+    tokens: { access: 'a.' + btoa(JSON.stringify({ sub: 'fixture-account', client_id: 'browser', exp: 0 })) + '.b', refresh: 'refresh-old', expires: 0 } };
   let accounts = [account], grants = 0, rejectReads = false;
   const calls = [];
   const local = {
-    get: async () => ({ accounts: structuredClone(accounts) }),
+    get: async () => ({ accounts: structuredClone(accounts), deviceId: 'test-device' }),
     set: async changed => { accounts = structuredClone(changed.accounts); },
   };
   const session = () => vaultApiSession(account, local, update => mutateAccounts(local, update));
@@ -70,33 +76,33 @@ import { passwordPolicyFromSync, requiresPasswordChange } from '../auth/master-p
     if (url.endsWith('/connect/token')) {
       grants++;
       assert.equal(new URLSearchParams(options.body).get('refresh_token'), grants === 1 ? 'refresh-old' : 'refresh-new');
-      return Response.json({ access_token: grants === 1 ? 'fresh' : 'renewed', token_type: 'Bearer', refresh_token: 'refresh-new', expires_in: 3600 });
+      return Response.json({ access_token: grants === 1 ? fresh : renewed, token_type: 'Bearer', refresh_token: 'refresh-new', expires_in: 3600 });
     }
     calls.push([options.method, options.headers.Authorization]);
-    const accepted = options.headers.Authorization === 'Bearer renewed' ||
-      (!rejectReads && options.headers.Authorization === 'Bearer fresh');
+    const accepted = options.headers.Authorization === 'Bearer ' + renewed ||
+      (!rejectReads && options.headers.Authorization === 'Bearer ' + fresh);
     return Response.json({}, { status: accepted ? 200 : 401 });
   };
   try {
     await Promise.all([bw.api(session(), '/sync'), bw.api(session(), '/sync')]);
     assert.equal(grants, 1, 'concurrent reads share one near-expiry token refresh');
     assert.equal(accounts[0].tokens.refresh, 'refresh-new');
-    assert.equal(calls.filter(([, auth]) => auth === 'Bearer fresh').length, 2);
+    assert.equal(calls.filter(([, auth]) => auth === 'Bearer ' + fresh).length, 2);
     rejectReads = true;
     await assert.rejects(bw.api(session(), '/sync'), { messageId: 'apiFailed' });
-    assert.deepEqual(calls.slice(-2), [['GET', 'Bearer fresh'], ['GET', 'Bearer fresh']],
+    assert.deepEqual(calls.slice(-2), [['GET', 'Bearer ' + fresh], ['GET', 'Bearer ' + fresh]],
       'an unauthorized read is retried with the normal expiration check');
     assert.equal(grants, 1);
     await assert.rejects(bw.api(session(), '/sends/file', 'POST', new FormData(), undefined, { sdk: true, expectJson: false }), { messageId: 'apiFailed' });
-    assert.deepEqual(calls.slice(-1), [['POST', 'Bearer fresh']]);
+    assert.deepEqual(calls.slice(-1), [['POST', 'Bearer ' + fresh]]);
     await assert.rejects(bw.api(session(), '/ciphers', 'POST', { type: 1 }, undefined, { sdk: true }), { messageId: 'apiFailed' });
-    assert.deepEqual(calls.slice(-2), [['POST', 'Bearer fresh'], ['POST', 'Bearer fresh']]);
+    assert.deepEqual(calls.slice(-2), [['POST', 'Bearer ' + fresh], ['POST', 'Bearer ' + fresh]]);
     assert.equal(grants, 1, 'the browser SDK returns 401 for client-managed tokens without replaying the write');
   } finally { globalThis.fetch = oldFetch; }
 }
 
 {
-  const server = 'https://vault.example';
+  const server = 'https://verification.example';
   const email = 'login@example.test';
   const deviceId = 'test-device';
   const kdf = { kdf: 0, kdfIterations: 5000 };
@@ -105,7 +111,7 @@ import { passwordPolicyFromSync, requiresPasswordChange } from '../auth/master-p
   globalThis.fetch = async (url, options) => {
     requests.push({ url, ...options });
     if (url.endsWith('/config')) return Response.json({ featureStates: { 'pm-27060-password-prelogin-from-sdk': false } });
-    if (url.endsWith('/accounts/prelogin/password')) return Response.json({ ...kdf, salt: 'ignored with the SDK flag off' });
+    if (url.endsWith('/accounts/prelogin/password')) return Response.json({ kdfSettings: { kdfType: 0, iterations: 5000 }, salt: 'ignored with the SDK flag off' });
     if (url.endsWith('/two-factor/send-email-login') || url.endsWith('/accounts/resend-new-device-otp'))
       return { ok: true, status: 204, json() { assert.fail('sending verification email does not use the response body'); } };
     return Response.json(challenge, { status: 400 });
@@ -148,9 +154,9 @@ import { passwordPolicyFromSync, requiresPasswordChange } from '../auth/master-p
       assert.equal(grant().get('twoFactorRemember'), '1');
     }
     challenge = { twoFactorProviders2: { '1': {} } };
-    await assert.rejects(login(), e => e.methods?.join() === 'email', 'offer email for accounts that only have email verification');
+    await assert.rejects(login(), e => !e.methods, 'the identity challenge discriminator is case-sensitive');
     challenge = { TwoFactorProviders: [0, '1', 7] };
-    await assert.rejects(login(), e => e.methods?.join() === '2fa,email', 'accept a provider list from older servers');
+    await assert.rejects(login(), e => !e.methods, 'the legacy provider list alone is not a challenge');
     challenge = { TwoFactorProviders2: { '7': {} } };
     await assert.rejects(login(), e => e.messageId === 'unsupportedTwoFactor', 'passkey-only accounts have no supported method');
     challenge = { ErrorModel: { Message: 'new device verification required' } };
@@ -178,7 +184,7 @@ import { passwordPolicyFromSync, requiresPasswordChange } from '../auth/master-p
 
 {
   const account = { id: 'subject', server: 'https://auth-revocation.example', protectedKey: 'wrapped',
-    tokens: { access: 'current', refresh: 'old', expires: Date.now() + 3600e3 } };
+    tokens: { access: accessFixture('current@example.test'), refresh: 'old', expires: Date.now() + 3600e3 } };
   const other = { ...account, id: 'other' };
   const store = initial => {
     const data = structuredClone(initial);

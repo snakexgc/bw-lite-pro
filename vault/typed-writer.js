@@ -1,12 +1,11 @@
 import { b64, clearKey, decStr, decrypt, encrypt, unb64, wrapVaultKey } from '../platform/crypto.js';
-import { api } from '../auth/session.js';
 import { cipherBlob, openCipherBlob, sealCipherBlob } from './cipher-blob.js';
 import { vaultKeyId } from '../platform/cose.js';
 import { fromBlob, mapContent, toBlob } from '../transfer/cipher-codec.js';
 import { hiddenFieldHistory } from './login-details.js';
-import { checkSyncKey, loginOrganizationKey, syncSecurityVersion } from './profile.js';
-import { submitCipher } from './cipher-request.js';
-import { rotateCipher } from './login-writer.js';
+import { loginOrganizationKey } from './profile.js';
+import { submitCipher, usesCipherBlob } from './cipher-request.js';
+import { rewrapAttachments, rotateCipher } from './login-writer.js';
 import { concealedItemField, linkedFields, secretFields, types } from './item-types.js';
 
 const issue = id => Object.assign(new Error(id), { messageId: id, messageArgs: [] });
@@ -88,19 +87,14 @@ export async function writeTypedCipher(server, userKey, raw, value, profile, aut
     const previous = structuredClone(plain);
     updateContent(plain, type, name, changes, review, raw?.viewPassword === false);
     if (raw && !raw.key) await rotateCipher(c, oldKey, key);
-    if (!c.key || changeOwner) c.key = await wrapVaultKey(key, ownerKey);
+    else if (raw && raw.viewPassword !== false) await rewrapAttachments(c.attachments, key);
+    c.key = await wrapVaultKey(key, ownerKey);
     c.organizationId = organizationId;
     c.encryptedByKeyId = await vaultKeyId(ownerKey);
     c.folderId = review.folderId ?? null;
     if (Object.hasOwn(review, 'favorite')) c.favorite = review.favorite;
     if (Object.hasOwn(review, 'reprompt')) c.reprompt = review.reprompt ? 1 : 0;
-    let version = profile?.securityVersion;
-    if (!organizationId && userKey.length !== 64 && !Number.isSafeInteger(version)) {
-      const sync = await api(server, '/sync', 'GET', undefined, () => authorize(false));
-      await checkSyncKey(sync, userKey);
-      version = await syncSecurityVersion(sync.profile, userKey);
-    }
-    const useBlob = !organizationId && userKey.length !== 64 && version >= 2;
+    const useBlob = await usesCipherBlob(profile, userKey, organizationId);
     if (raw && useBlob !== !!sealed) {
       const known = sealed ? ['type', ...(tag === 'sshKey' ? ['privateKey', 'publicKey', 'fingerprint'] : tag === 'secureNote' ? ['secureNoteType'] : names)]
         : tag === 'secureNote' ? ['type'] : names;
@@ -114,7 +108,8 @@ export async function writeTypedCipher(server, userKey, raw, value, profile, aut
     } else {
       delete c.data;
       const encoded = await mapContent({ ...plain, type }, text => encrypt(text, key), 'encrypt');
-      if (!raw || sealed) {
+      if (!raw || sealed || raw.viewPassword !== false) {
+        if (raw && !sealed) encoded[tag] = { ...withoutObject(c[tag]), ...encoded[tag] };
         Object.assign(c, encoded);
         if (!raw && !c.passwordHistory.length) delete c.passwordHistory;
       } else {

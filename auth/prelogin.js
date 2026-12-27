@@ -1,71 +1,63 @@
-import { post, responseValue, vaultFetch } from '../platform/transport.js';
+import { post, responseValue } from '../platform/transport.js';
 import { urls } from '../platform/environment.js';
 import { protocolError } from '../platform/crypto.js';
+import { anonymousConfig, sdkPreloginFlag } from '../platform/config-cache.js';
+import { sdkPasswordPrelogin } from '../platform/sdk.js';
 
 const kdfSalt = (kdf, email) => kdf.unlockSalt ?? email.trim().toLowerCase();
+const pendingPrelogins = new Map();
+const failed = () => protocolError('preloginFailed', 'Could not reach the server (prelogin failed)');
 
-const preloginFlags = new Map();
-
-const configCacheKey = (api, deviceId) => `prelogin-config:${encodeURIComponent(api)}:${deviceId ?? ''}`;
-
-const configRefreshInterval = 3600e3;
-
-async function sdkPasswordPrelogin(api, deviceId, storage) {
-  const key = configCacheKey(api, deviceId);
-  let state = preloginFlags.get(key);
-  if (!state) preloginFlags.set(key, state = { expires: 0, sdk: false });
-  if (Date.now() < state.expires) return state.sdk;
-  state.pending ??= (async () => {
-    const stored = storage ? (await storage.get(key).catch(() => ({})))[key] : null;
-    if (typeof stored?.sdk === 'boolean' && Number.isFinite(stored.expires) && stored.expires > state.expires) {
-      state.sdk = stored.sdk;
-      state.expires = stored.expires;
-      if (Date.now() < state.expires) return state.sdk;
-    }
-    const response = await vaultFetch(`${api}/config`, { method: 'GET', headers: {
-      Accept: 'application/json', ...(deviceId && { 'Device-Identifier': deviceId }),
-    } });
-    if (response.status !== 200 || !response.headers.get('content-type')?.includes('application/json')) return state.sdk;
-    const config = await response.json();
-    state.sdk = responseValue(config, 'FeatureStates')?.['pm-27060-password-prelogin-from-sdk'] === true;
-    state.expires = Date.now() + configRefreshInterval;
-    if (storage) await storage.set({ [key]: { sdk: state.sdk, expires: state.expires } }).catch(() => {});
-    return state.sdk;
-  })().catch(() => state.sdk).finally(() => { state.pending = undefined; });
-  // A slow config server does not hold up login. Keep the request in flight to refresh the cache.
-  let timeout;
-  const fallback = new Promise(resolve => { timeout = setTimeout(() => resolve(state.sdk), 800); });
-  try { return await Promise.race([state.pending, fallback]); }
-  finally { clearTimeout(timeout); }
-}
-
-function readKdf(response, settings, salt) {
+function readKdf(settings, salt) {
   const kdf = {
-    kdf: responseValue(settings, 'KdfType') ?? responseValue(response, 'Kdf'),
-    kdfIterations: responseValue(settings, 'Iterations') ?? responseValue(response, 'KdfIterations'),
-    kdfMemory: responseValue(settings, 'Memory') ?? responseValue(response, 'KdfMemory'),
-    kdfParallelism: responseValue(settings, 'Parallelism') ?? responseValue(response, 'KdfParallelism'),
+    kdf: responseValue(settings, 'KdfType'),
+    kdfIterations: responseValue(settings, 'Iterations'),
   };
-  if (typeof salt === 'string') kdf.unlockSalt = salt;
+  if (kdf.kdf === 1) {
+    kdf.kdfMemory = responseValue(settings, 'Memory');
+    kdf.kdfParallelism = responseValue(settings, 'Parallelism');
+  }
+  // Apply the same normalization when deriving the unlock and login keys.
+  if (typeof salt === 'string') kdf.unlockSalt = salt.trim().toLowerCase();
   return kdf;
 }
 
 async function prelogin(server, email, deviceId, storage) {
-  const { api, identity } = urls(server);
-  const sdk = await sdkPasswordPrelogin(api, deviceId, storage);
-  const request = { email: email.trim().toLowerCase() };
-  const result = await post(`${identity}/accounts/prelogin/password`, request, deviceId, true, sdk);
-  const failed = sdk ? result.status >= 400 : ![200, 201].includes(result.status);
-  if (failed || !result.json) throw protocolError('preloginFailed', 'Could not reach the server (prelogin failed)');
-  const { json } = result;
-  const salt = sdk ? responseValue(json, 'Salt') : undefined;
-  if (sdk && salt != null && typeof salt !== 'string') throw protocolError('preloginFailed', 'Invalid password derivation salt');
-  const kdf = readKdf(json, responseValue(json, 'KdfSettings'), salt);
-  const atLeast = (value, minimum) => Number.isSafeInteger(value) && value >= minimum;
+  // A login form can retain its resolved prefetch until password submission.
+  // Other callers share only the concurrent lookup for that server and device.
+  const normalized = email.trim().toLowerCase();
+  const key = JSON.stringify([urls(server).identity, deviceId, normalized]);
+  if (!pendingPrelogins.has(key)) {
+    pendingPrelogins.set(key, fetchPrelogin(server, normalized, deviceId, storage)
+      .finally(() => pendingPrelogins.delete(key)));
+  }
+  return pendingPrelogins.get(key);
+}
+
+async function fetchPrelogin(server, email, deviceId, storage) {
+  const config = await anonymousConfig(server, deviceId, storage);
+  const sdk = config?.features[sdkPreloginFlag] === true;
+  let kdf;
+  if (sdk) {
+    let model;
+    try { model = await sdkPasswordPrelogin(server, deviceId, email); }
+    catch { throw failed(); }
+    const { pBKDF2, argon2id } = model.kdf;
+    if ((!pBKDF2 && !argon2id) || typeof model.salt !== 'string') throw failed();
+    kdf = readKdf({ ...(pBKDF2 ?? argon2id), kdfType: pBKDF2 ? 0 : 1 }, model.salt);
+  } else {
+    const result = await post(`${urls(server).identity}/accounts/prelogin/password`, { email }, deviceId);
+    const settings = responseValue(result.json, 'KdfSettings');
+    if (![200, 201].includes(result.status) || !settings) throw failed();
+    kdf = readKdf(settings);
+  }
+  // The pinned Rust model casts signed i32 fields to u32. Reject an overflowing
+  // result before running any KDF, including a negative field reinterpreted as u32.
+  const atLeast = (value, minimum) => Number.isSafeInteger(value) && value >= minimum && (!sdk || value <= 0x7fffffff);
   if (kdf.kdf !== 0 && kdf.kdf !== 1) throw protocolError('unsupportedKdf', `Unsupported KDF ${kdf.kdf}`, kdf.kdf);
   if (!atLeast(kdf.kdfIterations, kdf.kdf === 0 ? 5000 : 2) ||
       (kdf.kdf === 1 && (!atLeast(kdf.kdfMemory, 16) || !atLeast(kdf.kdfParallelism, 1)))) {
-    throw protocolError('invalidPreloginKdf', 'The server returned weaker key derivation settings than Bitwarden allows');
+    throw protocolError('invalidPreloginKdf', 'The server returned invalid password derivation parameters');
   }
   return kdf;
 }

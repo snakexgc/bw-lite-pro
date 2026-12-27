@@ -31,7 +31,7 @@ try {
       window.lastCopied = value;
     };
   });
-  assert.deepEqual(await nav(popup).getByRole('button').allTextContents(), ['Vault', 'Generator', 'Send', 'Settings']);
+  assert.deepEqual(await nav(popup).getByRole('button').allTextContents(), ['Vault', 'Codes', 'Generator', 'Send', 'Settings']);
   assert.equal(await button(nav(popup), 'Vault').getAttribute('aria-current'), 'page');
   const cardBox = await popup.getByText('fixture-member', { exact: true }).boundingBox();
   const navBox = await nav(popup).boundingBox();

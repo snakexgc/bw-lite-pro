@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { button, nav, openGenerator } from './fixtures.mjs';
 
 export async function checkNavHover(page) {
-  const bar = nav(page), vault = button(bar, 'Vault'), generator = button(bar, 'Generator');
+  const bar = nav(page), vault = button(bar, 'Vault'), codes = button(bar, 'Codes'), generator = button(bar, 'Generator');
   const background = tab => tab.evaluate(el => getComputedStyle(el).backgroundColor);
   const bounds = await bar.boundingBox();
   for (const theme of ['dark', 'light']) {
-    for (const tab of [generator, vault]) {
+    for (const tab of [generator, codes, vault]) {
       await page.locator('.bar .brand').hover();
       const idle = await background(tab);
       await tab.hover();
@@ -37,9 +37,11 @@ export async function checkNavHover(page) {
     await vault.click();
   }
   await button(nav(page), 'Vault').focus();
-  await page.keyboard.press('Tab');
-  assert.ok(await generator.evaluate(el => el.matches(':focus-visible') &&
-    getComputedStyle(el).outlineStyle !== 'none'), 'keyboard navigation has a visible focus ring');
+  for (const tab of [codes, generator]) {
+    await page.keyboard.press('Tab');
+    assert.ok(await tab.evaluate(el => el.matches(':focus-visible') &&
+      getComputedStyle(el).outlineStyle !== 'none'), 'keyboard navigation has a visible focus ring');
+  }
   assert.equal(await button(nav(page), 'Vault').getAttribute('aria-current'), 'page');
 }
 
@@ -60,7 +62,7 @@ export async function checkToolbarLayout(driver) {
     return {
       width: w.innerWidth, height: w.innerHeight, pageTop: d.scrollingElement.scrollTop,
       brand: rect('.bar .brand'), lock: rect('[title="Lock all vaults"]'), nav: rect('.main-nav'),
-      vaultButton: rect('.nav-vault'), generatorButton: rect('.nav-generator'), settingsButton: rect('.nav-settings'),
+      vaultButton: rect('.nav-vault'), codesButton: rect('.nav-codes'), generatorButton: rect('.nav-generator'), settingsButton: rect('.nav-settings'),
     };
   });
   const checkShort = async popup => {
@@ -102,8 +104,9 @@ export async function checkToolbarLayout(driver) {
         permutations(tabs.filter(other => other !== id)).map(rest => [id, ...rest]));
       w.addEventListener('resize', check);
       try {
+        // Starting each order in Codes covers every pair of tabs in both directions in 24 rounds.
         for (const order of permutations(['vault', 'generator', 'send', 'settings'])) {
-          for (const id of order) {
+          for (const id of ['codes', ...order]) {
             tab(id).click();
             check();
             await frame();
@@ -125,6 +128,10 @@ export async function checkToolbarLayout(driver) {
   assert.equal(short.nav.width, short.width);
   assert.equal(short.nav.y + short.nav.height, short.height);
   await checkShort(popup);
+  await select(popup, '.nav-codes');
+  await ready(popup, '#codes-search');
+  await checkShort(popup);
+  assert.deepEqual(await measure(popup), short, 'an empty codes tab keeps the toolbar size and shared controls');
   await select(popup, '.nav-generator');
   await ready(popup, '.generator-result');
   assert.deepEqual(await measure(popup), short, 'generator keeps the toolbar size and shared control positions');

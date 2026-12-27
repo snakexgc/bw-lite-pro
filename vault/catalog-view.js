@@ -53,7 +53,7 @@ export function catalogFields(h, summary, detail, locations, current = async () 
   });
   for (const u of values.uris ?? []) fields.push(field(t('savedWebsites'), u.uri));
   for (const passkey of values.fido2Credentials ?? []) fields.push(field(t('passkey'), [passkey.rpId, passkey.userName].filter(Boolean).join(' · ')));
-  const collections = new Set(raw.sharedFolderIds ?? raw.collectionIds ?? []);
+  const collections = new Set(raw.collectionIds ?? raw.sharedFolderIds ?? []);
   fields.push(field(t('rvFolder'), locations.folders.find(f => f.id === raw.folderId)?.name),
     field(t('rvOrganization'), locations.organizations.find(o => o.id === raw.organizationId)?.name),
     field(t('rvCollections'), locations.collections.filter(c => collections.has(c.id)).map(c => c.myItems ? t('vaultMyItems') : c.name).join(', ')),

@@ -6,14 +6,41 @@ import { vaultKeyId } from '../platform/cose.js';
 import { mapContent, toBlob, types } from './cipher-codec.js';
 import { organizationOwnership, policies, restrictedItemTypes } from './policies.js';
 
+// The browser's TS CipherRequest serializes its nested BaseResponse instances
+// with response:null. SDK create/edit payloads do not use these models.
+function importContent(item, content) {
+  const detail = content[types[item.type]];
+  detail.response = null;
+  for (const row of content.fields) {
+    row.response = null;
+    if (row.linkedId == null) delete row.linkedId;
+  }
+  for (const row of content.passwordHistory) row.lastUsedDate = new Date(row.lastUsedDate).toISOString();
+  if (content.login) {
+    if (detail.autofillOnPageLoad == null) delete detail.autofillOnPageLoad;
+    if (item.login.httpAuthenticationEnabled == null) delete detail.httpAuthenticationEnabled;
+    if (detail.passwordRevisionDate) detail.passwordRevisionDate = new Date(detail.passwordRevisionDate).toISOString();
+    detail.uris = detail.uris.filter(row => row.uri != null);
+    for (const row of detail.uris) row.response = null;
+    if (!detail.fido2Credentials.length) delete detail.fido2Credentials;
+    else for (const credential of detail.fido2Credentials) {
+      credential.response = null;
+      credential.creationDate = new Date(credential.creationDate).toISOString();
+    }
+  }
+  return content;
+}
+
 async function encryptedItem(item, userKey, version, encryptedFor, encryptedByKeyId) {
   const key = crypto.getRandomValues(new Uint8Array(64));
   try {
-    const metadata = { ...pick(item, ['type', 'favorite', 'reprompt']), archivedDate: item.archivedDate ?? undefined,
+    const metadata = { ...pick(item, ['type', 'favorite', 'reprompt']),
+      archivedDate: item.archivedDate ? new Date(item.archivedDate).toISOString() : undefined, attachments: {}, attachments2: {},
       folderId: vaultFolderId(item.folderId), lastKnownRevisionDate: new Date(item.revisionDate ?? Date.now()).toISOString(),
       encryptedFor, encryptedByKeyId, key: await wrapVaultKey(key, userKey) };
     if (version >= 2) return { ...metadata, name: null, notes: null, data: await sealCipherBlob(toBlob(item, types[item.type]), key, wrapVaultKey, b64) };
-    return { ...metadata, ...await mapContent(item, value => encrypt(value, key), 'encrypt') };
+    const content = await mapContent(item, value => encrypt(value, key), 'encrypt');
+    return { ...metadata, ...importContent(item, content) };
   } finally { clearKey(key); }
 }
 

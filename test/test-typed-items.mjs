@@ -1,3 +1,4 @@
+import { accessFixture, routedResponse } from './auth-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { saveManualLogin } from '../vault/manual-login-save.js';
@@ -18,7 +19,7 @@ function store(initial) {
     remove: async keys => [keys].flat().forEach(key => delete data[key]),
   };
 }
-const account = { id: 'typed', server: 'https://vault.example', protectedKey: 'wrapped', tokens: { access: 'h.' + btoa('{"sub":"user"}') + '.s' } };
+const account = { id: 'typed', server: 'https://vault.example', protectedKey: 'wrapped', tokens: { access: accessFixture('test@example.test', 'user') } };
 const policy = { policies: [] }, prefix = account.id + ':';
 try {
   for (const [version, key] of [[1, crypto.getRandomValues(new Uint8Array(64))], [2, unb64(fixture.modern.key)]]) {
@@ -29,14 +30,14 @@ try {
       const body = JSON.parse(opts.body);
       const path = new URL(url).pathname, revisionDate = new Date().toISOString();
       requests.push({ path, method: opts.method, body });
-      const c = { ...(remote ?? {}), ...body, id, revisionDate, edit: true, viewPassword: true };
+      const c = { creationDate: revisionDate, ...(remote ?? {}), ...body, id, revisionDate, edit: true, viewPassword: true };
       if (path.endsWith('/partial')) Object.assign(c, { edit: false, viewPassword: remote.viewPassword, folderId: body.folderId ?? null });
       return Response.json(remote = c);
     };
     const commit = (value, item) => saveManualLogin(local, session, { accountId: account.id, protectedKey: account.protectedKey, server: account.server,
       ...(item && { item }), value });
     for (let type = 2; type <= 8; type++) {
-      id = 'item-' + type; remote = null;
+      id = crypto.randomUUID(); remote = null;
       const tag = types[type], fields = secretFields[tag] ?? [], changes = Object.fromEntries(fields.map(name => [name, 'value_' + name]));
       const slot = prefix + 'c:' + id;
       const created = await commit({ type, name: 'Title', changes, review: { notes: 'Note', fields: [{ type: 1, name: 'PIN', value: 'old secret' }] } });
@@ -55,6 +56,8 @@ try {
       assert.equal(updated.ok, true, JSON.stringify(updated));
       const edited = (await local.get(slot))[slot], data = await readItem(edited, key);
       assert.equal(data.name, 'Renamed');
+      assert.ok(edited.key !== raw.key, 'an edit rewraps the item key');
+      if (version === 1 && type === 3) assert.ok(edited.card.number !== raw.card.number, 'refresh unchanged protected fields');
       assert.deepEqual(data[tag], plain[tag]);
       assert.equal(data.passwordHistory[0].password, 'PIN: old secret');
       const count = requests.length;
@@ -83,7 +86,10 @@ try {
           const edit = await commit({ type, name: 'Forward compatible', changes: {} }, { id, stamp: await typedRevision(legacy) });
           assert.equal(edit.ok, true, JSON.stringify(edit));
           assert.equal(requests.at(-1).body.card.futureField, future);
-          assert.equal(await decStr(requests.at(-1).body.attachments2.attachment.fileName, itemKey), 'attachment.txt');
+          const rewrapped = requests.at(-1).body.attachments2.attachment;
+          assert.ok(rewrapped.fileName !== attach.fileName && rewrapped.key !== attach.key);
+          assert.equal(await decStr(rewrapped.fileName, itemKey), 'attachment.txt');
+          assert.equal(await decStr(rewrapped.key, itemKey), 'file-key');
         }
       }
     }
@@ -92,19 +98,20 @@ try {
     const key = unb64(fixture.modern.key), orgKey = crypto.getRandomValues(new Uint8Array(64));
     const rsa = await crypto.subtle.generateKey({ name: 'RSA-OAEP', hash: 'SHA-256', modulusLength: 2048,
       publicExponent: Uint8Array.of(1, 0, 1) }, true, ['encrypt', 'decrypt']);
+    const orgId = crypto.randomUUID(), teamId = crypto.randomUUID();
     const profile = { securityVersion: 2, privateKey: await encrypt(new Uint8Array(await crypto.subtle.exportKey('pkcs8', rsa.privateKey)), key),
-      organizations: [{ id: 'org', key: '3.' + b64(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsa.publicKey, orgKey)) }] };
-    const options = { allowPersonal: true, folders: [], organizations: [{ id: 'org' }], collections: [{ id: 'team', organizationId: 'org', readOnly: false }] };
+      organizations: [{ id: orgId, key: '3.' + b64(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsa.publicKey, orgKey)) }] };
+    const options = { allowPersonal: true, folders: [], organizations: [{ id: orgId }], collections: [{ id: teamId, organizationId: orgId, readOnly: false }] };
     const local = store({ accounts: [account], [prefix + 'profile']: profile, [prefix + 'loginOptions']: await encrypt(JSON.stringify(options), key),
       [prefix + 'transfer']: policy, [prefix + 'ids']: [], [prefix + 'catalogIds']: [] }), session = store({ [prefix + 'key']: b64(key) });
-    const id = 'future', slot = prefix + 'c:' + id, calls = [];
+    const id = crypto.randomUUID(), slot = prefix + 'c:' + id, calls = [];
     globalThis.fetch = async (url, opts) => {
-      const path = new URL(url).pathname;
+      const path = new URL(url.url ?? url).pathname;
       calls.push(path);
-      if (path.endsWith('/delete')) return new Response(null, { status: 200 });
+      if (path.endsWith('/delete')) return routedResponse(url, new Response(null, { status: 200 }));
       const body = JSON.parse(opts.body);
       return Response.json({ ...(body.cipher ?? body), collectionIds: body.collectionIds ?? [], id, edit: true, viewPassword: true,
-        permissions: { delete: true }, revisionDate: new Date().toISOString() });
+        permissions: { delete: true, restore: false }, creationDate: new Date().toISOString(), revisionDate: new Date().toISOString() });
     };
     const commit = (value, item) => saveManualLogin(local, session, { accountId: account.id, protectedKey: account.protectedKey,
       server: account.server, ...(item && { item }), value });
@@ -123,7 +130,7 @@ try {
     const preserved = await openCipherBlob(cipherBlob(modern, 'card'), itemKey, decrypt, unb64, 'card');
     assert.deepEqual(preserved.extension, content.extension);
     assert.equal(preserved.typeData.unknownField, 'extra');
-    const share = { ...basic, review: { organizationId: 'org', collectionIds: ['team'] } };
+    const share = { ...basic, review: { organizationId: orgId, collectionIds: [teamId] } };
     const before = calls.length;
     assert.equal((await commit(share, await guard(modern))).error.messageId, 'vaultUnsupportedEdit');
     assert.equal(calls.length, before);

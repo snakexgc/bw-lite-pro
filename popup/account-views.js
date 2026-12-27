@@ -2,7 +2,7 @@ import { acct, adoptAccounts, dropAccountKey, locked, normalizedAccounts, setKey
 import { brand, field, h, run, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
 import * as bw from '../platform/bitwarden.js';
-import { loadVaults, merge, refreshStale } from './vault-sync.js';
+import { activeVault, loadVaults, merge } from './vault-sync.js';
 import { openUnlockedView, showView } from './navigation.js';
 import { vaultView } from './vault-list.js';
 import { local, mode, popup, session, signingOut } from './state.js';
@@ -40,6 +40,11 @@ function unlockView() {
         if (needsChange) pw.value = '';
         if (!opened.includes(true)) throw new Error([...new Set(opened.map((e) => errorText(e)))].join('\n'));
         pw.value = '';
+        const active = activeVault();
+        if (active && active.id !== popup.settings.activeAccountId) {
+          await local.set({ activeAccountId: active.id });
+          popup.settings.activeAccountId = active.id;
+        }
         const problems = await loadVaults();
         if (needsChange) {
           skip.hidden = false;
@@ -47,7 +52,6 @@ function unlockView() {
         }
         await openUnlockedView();
         if (problems) status(problems);
-        refreshStale();
       });
     },
   },

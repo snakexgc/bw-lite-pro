@@ -71,6 +71,20 @@ await bridgeListeners.message({ source: bridgeWindow, data: {
 
 assert.deepEqual(bridgeRuntime.at(-1).options.authenticatorSelection, { authenticatorAttachment: 'cross-platform' }, 'unsupported requirements reach the authoritative validator');
 
+bridgeContext.chrome.runtime.sendMessage = async m => {
+  bridgeRuntime.push(m);
+  if (m.bwlitePasskeysEnabled) return true;
+  return m.bwliteDiscover ? [{ account: 'a', cipher: 'c', credential: 'p' }] : null;
+};
+await bridgeListeners.message({ source: bridgeWindow, data: { bwliteReq: 'conditional', kind: 'get', conditional: true,
+  options: { challenge: 'c' }, ceremonyId: 'page-controlled' } });
+const [choice] = await bridgeContext.bwlitePasskeyChoices();
+const discovery = bridgeRuntime.at(-1);
+assert.ok(discovery.ceremonyId && discovery.ceremonyId !== 'page-controlled');
+assert.equal(discovery.contextId, contextId);
+bridgeContext.bwliteChoosePasskey(choice);
+assert.equal(bridgeRuntime.at(-1).ceremonyId, discovery.ceremonyId);
+assert.equal(bridgeRuntime.at(-1).bwliteReq, discovery.bwliteReq);
 bridgeContext.chrome.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
 
 // extension reloaded under the page

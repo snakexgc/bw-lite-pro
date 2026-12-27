@@ -8,6 +8,8 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { b64, encrypt, makeMasterKey, stretch } from '../platform/bitwarden.js';
 import { mapContent, readItem } from '../transfer/cipher-codec.js';
+import { loadBitwardenSdk } from '../platform/sdk.js';
+import { accessFixture } from './auth-fixtures.mjs';
 
 const cases = [
   { type: 2, key: 'secureNote', values: {}, editField: 'notes' },
@@ -27,7 +29,8 @@ const profile = { id: crypto.randomUUID(), privateKey: await encrypt(new Uint8Ar
   organizations: [{ id: orgId, name: 'Organization fixture', status: 2, type: 2, enabled: true, usePolicies: true,
     key: '3.' + b64(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsa.publicKey, orgKey)) }] };
 const ciphers = new Map(), writes = [], unexpected = [];
-let allowEcdsa = false, configCalls = 0;
+const access = accessFixture('typed@example.test', profile.id);
+let sshFeatures = {}, configCalls = 0;
 const sync = { profile, folders: [{ id: folderId, name: await encrypt('Work folder', userKey) }],
   collections: [{ id: collectionId, organizationId: orgId, name: await encrypt('Team collection', orgKey), object: 'collectionDetails' }] };
 async function seed(name, type, content, overrides) {
@@ -35,7 +38,7 @@ async function seed(name, type, content, overrides) {
   const owner = overrides.organizationId ? orgKey : userKey;
   const id = crypto.randomUUID();
   const fields = await mapContent({ type, name, [key]: content }, value => encrypt(value, owner), 'encrypt');
-  ciphers.set(id, { ...fields, type, id, revisionDate: revision, edit: true, viewPassword: true, ...overrides });
+  ciphers.set(id, { ...fields, type, id, creationDate: revision, revisionDate: revision, edit: true, viewPassword: true, ...overrides });
   return id;
 }
 const org = { organizationId: orgId, collectionIds: [collectionId] };
@@ -53,10 +56,14 @@ const server = createServer(async (request, response) => {
     response.end(JSON.stringify(value));
   };
   try {
-    assert.equal(request.headers.authorization, 'Bearer fixture-access');
+    if (request.method === 'POST' && path === '/identity/connect/token') {
+      assert.equal(request.headers.authorization, undefined);
+      return json({ access_token: access, token_type: 'Bearer', refresh_token: 'fixture' });
+    }
+    assert.ok(request.headers.authorization === 'Bearer ' + access);
     if (request.method === 'GET' && path === '/api/config') {
       configCalls++;
-      return json({ featureStates: { 'ssh-ecdsa': allowEcdsa } });
+      return json({ featureStates: sshFeatures });
     }
     if (request.method === 'GET' && path === '/api/sync') return json({ ...sync, ciphers: [...ciphers.values()] });
     if (request.method === 'GET' && path === '/api/accounts/revision-date') return json(Date.now());
@@ -75,7 +82,7 @@ const server = createServer(async (request, response) => {
     }
     const body = JSON.parse(Buffer.concat(chunks)), cipherId = id ?? crypto.randomUUID();
     const existing = ciphers.get(cipherId);
-    const raw = { edit: true, viewPassword: true, ...existing, ...(body.cipher ?? body),
+    const raw = { creationDate: new Date().toISOString(), edit: true, viewPassword: true, ...existing, ...(body.cipher ?? body),
       ...(body.collectionIds && { collectionIds: body.collectionIds }), id: cipherId, revisionDate: new Date().toISOString() };
     ciphers.set(cipherId, raw);
     writes.push({ id: cipherId, method: request.method, path, body });
@@ -100,7 +107,7 @@ try {
   await page.goto(await worker.evaluate(extensionPopupUrl));
   await page.locator('#login-form').waitFor();
   const account = { id: 'typed-fixture', label: 'Typed fixture', email: 'typed@example.test', server: endpoint,
-    tokens: { access: 'fixture-access' }, kdf: { kdf: 0, kdfIterations: 5000 } };
+    tokens: { access, refresh: 'fixture' }, kdf: { kdf: 0, kdfIterations: 5000 } };
   account.protectedKey = await encrypt(userKey, await stretch(await makeMasterKey('fixture master', account.email, account.kdf)));
   await worker.evaluate(async ({ account, encoded }) => {
     await chrome.storage.local.set({ accounts: [account] });
@@ -258,22 +265,29 @@ try {
   await button('Back').click();
   const { privateKey: ec } = generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
   const ecPem = ec.export({ type: 'pkcs8', format: 'pem' });
-  for (const enabled of [false, true]) {
-    allowEcdsa = enabled;
+  const sdk = await loadBitwardenSdk();
+  const gated = [
+    ['ecdsa-sha2-nistp384', ecPem, 'ssh-ecdsa'],
+    ['ssh-mldsa44-ed25519', sdk.generate_ssh_key('MlDsa44Ed25519').privateKey, 'post-quantum-ssh-keys'],
+    ['ssh-mldsa87-p384', sdk.generate_ssh_key('MlDsa87P384').privateKey, 'post-quantum-ssh-keys'],
+  ];
+  for (const [algorithm, pem, flag] of gated) for (const enabled of [false, true]) {
+    sshFeatures = { 'ssh-ecdsa': !enabled, 'post-quantum-ssh-keys': !enabled, [flag]: enabled };
+    await worker.evaluate(() => chrome.storage.local.remove('typed-fixture:serverConfig'));
     await page.reload();
     await page.locator('#search').waitFor();
     await newForm(5);
     const generated = await page.locator('#typed-publicKey').inputValue();
-    await page.evaluate(pem => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => pem } }), ecPem);
+    await page.evaluate(pem => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => pem } }), pem);
     const calls = configCalls;
     await button('Import private key').click();
     if (enabled) {
-      await page.waitForFunction(() => document.querySelector('#typed-publicKey').value.startsWith('ecdsa-sha2-nistp384 '));
+      await page.waitForFunction(algorithm => document.querySelector('#typed-publicKey').value.startsWith(algorithm + ' '), algorithm);
     } else {
       await page.getByText('This SSH key type is unavailable.').waitFor();
       assert.equal(await page.locator('#typed-publicKey').inputValue(), generated);
     }
-    assert.equal(configCalls, calls + 1, 'one authenticated feature lookup for ECDSA');
+    assert.equal(configCalls, calls + 1, 'one authenticated feature lookup for ' + algorithm);
   }
   await page.reload();
   await page.locator('#search').waitFor();

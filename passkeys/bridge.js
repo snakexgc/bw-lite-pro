@@ -86,7 +86,7 @@ function dispatchPasskey(request, selection) {
   const { id, kind, options, frame } = request;
   const fallback = () => activePasskeys.has(id) && send({ bwliteRes: id, fallback: true }, id);
   try {
-    chrome.runtime.sendMessage({ bwliteReq: id, kind, options, contextId, ...frame, ...(selection && { selection }) })
+    chrome.runtime.sendMessage({ bwliteReq: id, kind, options, contextId, ...frame, ...(selection && { selection, ceremonyId: request.ceremonyId }) })
       .then(r => r && activePasskeys.has(id) && send(r, id), fallback);
   } catch { fallback(); }
 }
@@ -96,7 +96,8 @@ globalThis.bwliteHasPendingPasskey = () => !!conditionalPasskey && !conditionalP
 globalThis.bwlitePasskeyChoices = async () => {
   const request = conditionalPasskey;
   if (!request || request.selected) return [];
-  const rows = await chrome.runtime.sendMessage({ bwliteDiscover: true, options: request.options, ...request.frame }).catch(() => []);
+  const rows = await chrome.runtime.sendMessage({ bwliteDiscover: true, bwliteReq: request.id, contextId,
+    ceremonyId: request.ceremonyId, options: request.options, ...request.frame }).catch(() => []);
   return request === conditionalPasskey && Array.isArray(rows) ? rows.map(row => ({ ...row, requestId: request.id })) : [];
 };
 globalThis.bwliteChoosePasskey = row => {
@@ -137,6 +138,8 @@ addEventListener('message', async (e) => {
       abortRequest(previous);
       send({ bwliteRes: previous, fallback: true }, previous);
     }
+    // Page-provided request IDs can repeat. Only this isolated world mints ceremony IDs.
+    request.ceremonyId = crypto.randomUUID();
     conditionalPasskey = request;
     globalThis.bwliteRefreshPasskeys?.();
     chrome.runtime.sendMessage({ bwlitePasskeysEnabled: true }).catch(() => false).then(enabled => {

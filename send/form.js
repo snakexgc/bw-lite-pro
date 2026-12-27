@@ -1,6 +1,6 @@
 import { errorText, t } from '../i18n/messages.js';
 import { EMAIL } from './model.js';
-import { sendCreationError } from './policy.js';
+import { deletionPreset, hasSendPremium, sendCreationError } from './policy.js';
 import { catalogFields } from '../vault/catalog-view.js';
 const day = 86400000;
 
@@ -12,26 +12,25 @@ function localMinute(iso) {
 
 function dateValue(input, original) {
   if (!input.value) return null;
-  // Keep seconds, milliseconds and the original offset during unrelated edits.
-  return input.value === localMinute(original) ? original : new Date(input.value).toISOString();
+  return input.value === localMinute(original) ? deletionPreset(0, Date.parse(original)) : new Date(input.value).toISOString();
 }
 
 export function createSendForm({ h, btn, heading, row, checked, alert, status, display, confirmAction, showList,
   copyLink, showCreated, operations, policy, account }) {
   function showForm(type, item, mode = 'view') {
-    const copying = mode === 'copy', editing = mode === 'edit', recovery = mode === 'policyCopy', original = item;
-    const readOnly = !!item && !copying && !editing && !recovery;
+    const editing = mode === 'edit', recovery = mode === 'policyCopy', original = item;
+    const readOnly = !!item && !editing && !recovery;
     const permissions = policy();
     if (recovery) {
-      const { name, text, hidden, notes, maxAccessCount, hideEmail } = original;
-      item = { name, text, hidden, notes, maxAccessCount, hideEmail: !permissions.hideEmailDisabled && hideEmail };
+      const { name, text, hidden, notes, hasNotes, maxAccessCount, hideEmail } = original;
+      item = { name, text, hidden, notes, hasNotes, maxAccessCount, hideEmail: !permissions.hideEmailDisabled && hideEmail };
     }
     const isFile = type === 'file', isItem = type === 'item';
-    if (!item || copying || recovery) {
+    if (!item || recovery) {
       const blocked = sendCreationError(permissions, type);
       if (blocked) return showList(t(blocked));
     }
-    const title = t(readOnly ? 'sendView' : editing ? 'sendEdit' : copying || recovery ? 'sendNewLink' : isFile ? 'sendNewFileTitle' : 'sendNewTextTitle');
+    const title = t(readOnly ? 'sendView' : editing ? 'sendEdit' : recovery ? 'sendNewLink' : isFile ? 'sendNewFileTitle' : 'sendNewTextTitle');
     const back = btn(t('genBack'), () => editing ? showForm(type, item) : showList(), 'link');
     const name = h('input', { type: 'text', name: 'name', value: item?.name || '', required: true });
     const text = h('textarea', { name: 'text', rows: 5, value: item?.text || '', required: true });
@@ -40,33 +39,36 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
         alert.textContent = ''; if (!name.value.trim() && file.files[0]) name.value = file.files[0].name; } });
     const hidden = checked('hidden', 'sendHideText', item?.hidden);
     const now = Date.now();
-    const preset = !readOnly && !editing && permissions.deletionHours;
+    const preset = !readOnly && !editing && (permissions.deletionHours || 168);
+    let presetDate = preset ? deletionPreset(preset, now) : undefined;
     const deletion = h('input', { type: 'datetime-local', name: 'deletionDate', required: true,
-      value: localMinute(preset ? now + preset * 3600000 : item?.deletionDate || now + 7 * day), disabled: !!permissions.deletionHours, min: localMinute(now),
-      max: localMinute(copying ? item.deletionDate : now + 31 * day) });
-    const originalExpiry = copying && localMinute(item.expirationDate);
-    const expiryMax = () => originalExpiry && originalExpiry < deletion.value ? originalExpiry : deletion.value;
-    const expiry = h('input', { type: 'datetime-local', name: 'expirationDate', value: item && !recovery ? localMinute(item.expirationDate) : deletion.value,
-      required: !!originalExpiry, max: expiryMax() });
-    let sameExpiry = !item || item.deletionDate === item.expirationDate;
-    deletion.addEventListener('input', () => { expiry.max = expiryMax(); if (sameExpiry) expiry.value = deletion.value; });
-    expiry.addEventListener('input', () => { sameExpiry = expiry.value === deletion.value; });
-    const limit = copying && item.maxAccessCount != null ? item.maxAccessCount - item.accessCount : item?.maxAccessCount;
+      value: localMinute(presetDate ?? item?.deletionDate), disabled: !!permissions.deletionHours, min: localMinute(now),
+      max: localMinute(now + 31 * day) });
+    // Existing independent expiries can be shorter than the deletion date.
+    // Make extending one explicit before applying the browser's single date.
+    const confirmExpiry = checked('confirmExpiry', 'sendConfirmLinkedExpiry', false);
+    function updateExpiryNotice() {
+      const previous = editing && item.expirationDate;
+      const extended = !!previous && Date.parse(previous) < Date.parse(dateValue(deletion, item.deletionDate));
+      confirmExpiry.hidden = !extended;
+      confirmExpiry.control.required = extended;
+      confirmExpiry.control.checked = false;
+    }
+    updateExpiryNotice();
+    deletion.addEventListener('input', () => { presetDate = undefined; updateExpiryNotice(); });
     const maximum = h('input', { type: 'number', name: 'maxAccessCount', min: 1,
-      max: copying && limit != null ? limit : 2147483647, step: 1, required: copying && limit != null,
-      value: limit ?? '', placeholder: t('sendUnlimited') });
-    const auth = sendAuthFields({ h, row, btn, item, copying, editing, readOnly, permissions, generatePassword: operations.generatePassword });
+      max: 2147483647, step: 1, value: item?.maxAccessCount ?? '', placeholder: t('sendUnlimited') });
+    const auth = sendAuthFields({ h, row, btn, item, editing, readOnly, permissions, generatePassword: operations.generatePassword });
     const notes = h('textarea', { name: 'notes', rows: 2, value: item?.notes || '' });
+    let notesPresent = item?.hasNotes ?? !!item?.notes;
+    notes.addEventListener('input', () => { notesPresent = true; });
     const hideEmail = checked('hideEmail', 'sendHideEmail', item?.hideEmail);
     const disabled = checked('disabled', 'sendDisable', item?.disabled);
     if (permissions.hideEmailDisabled) hideEmail.hidden = true;
-    if (copying) {
-      hidden.control.disabled = item.hidden;
-      hideEmail.control.disabled = item.hideEmail;
-      disabled.control.disabled = item.disabled;
-    }
-    const options = h('details', { className: 'send-options', open: copying }, h('summary', {}, t('sendOptions')),
-      h('div', { className: 'send-fields' }, row(t('sendExpiration'), expiry), row(t('sendLimit'), maximum),
+    const options = h('details', { className: 'send-options' }, h('summary', {}, t('sendOptions')),
+      h('div', { className: 'send-fields' },
+        readOnly && row(t('sendExpiration'), h('input', { type: 'datetime-local', value: localMinute(item.expirationDate) })),
+        row(t('sendLimit'), maximum),
         row(t('sendPrivateNotes'), notes), hideEmail, disabled));
     const controls = h('fieldset', { className: 'send-fields', disabled: readOnly },
       !isItem && row(t('nameLabel'), name),
@@ -74,21 +76,20 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
         isFile ? (item ? h('div', { className: 'send-file-info' }, h('p', { className: 'send-filename' }, item.fileName),
           h('small', {}, item.fileSizeName || t('sendBytes', item.fileSize))) : row(t('sendFile'), file)) :
         [row(t('sendText'), text), hidden],
-      row(t('sendDeletion'), deletion), auth.element, options);
+      row(t('sendDeletion'), deletion), confirmExpiry, auth.element, options);
     const actions = h('fieldset', { className: 'send-actions' });
     const submit = h('button', { type: 'submit', className: 'primary' }, t(editing ? 'save' : 'sendCreate'));
     const form = h('form', { className: 'send-form', onsubmit: event => {
       event.preventDefault();
-      if (readOnly) return;
+      if (readOnly || (confirmExpiry.control.required && !confirmExpiry.control.checked)) return;
       run(async () => {
-        const draft = { type, name: name.value.trim(), notes: notes.value,
+        const draft = { type, name: name.value, notes: notesPresent || notes.value ? notes.value : undefined,
           text: isFile ? undefined : text.value, file: isFile && !item ? file.files[0] : undefined,
-          hidden: !isFile && hidden.control.checked, deletionDate: preset ? new Date(Date.now() + preset * 3600000).toISOString() :
-            dateValue(deletion, item?.deletionDate),
-          expirationDate: dateValue(expiry, item?.expirationDate), maxAccessCount: maximum.value ? maximum.valueAsNumber : null,
+          hidden: !isFile && hidden.control.checked, deletionDate: dateValue(deletion, presetDate ?? item?.deletionDate),
+          maxAccessCount: maximum.value ? maximum.valueAsNumber : null,
           ...auth.value(), disabled: disabled.control.checked, hideEmail: !permissions.hideEmailDisabled && hideEmail.control.checked };
-        if (sameExpiry) draft.expirationDate = draft.deletionDate;
-        const saved = editing ? await operations.edit(draft, item) : await operations.create(draft, copying || recovery ? original : undefined, recovery);
+        draft.expirationDate = draft.deletionDate;
+        const saved = editing ? await operations.edit(draft, item) : await operations.create(draft, recovery ? original : undefined);
         if (form.isConnected) {
           if (editing) { showForm(type, saved); status.textContent = t('sendUpdated'); }
           else showCreated(saved);
@@ -96,16 +97,23 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
       });
     } }, ...(isItem ? [h('h3', {}, item.sharedItem.data.name), catalogFields(h, { hidden: false }, item.sharedItem,
       { folders: [], organizations: [], collections: [] }),
-      h('p', { className: 'send-account' }, [item.sharedItem.organization, ...item.sharedItem.collections, item.sharedItem.folder].filter(Boolean).join(' · '))] : []),
+      h('p', { className: 'send-account' }, [item.sharedItem.organization, ...(item.sharedItem.collections ?? []), item.sharedItem.folder].filter(Boolean).join(' · '))] : []),
       controls, alert, status, actions);
     form.addEventListener('invalid', event => { if (options.contains(event.target)) options.open = true; }, true);
+    controls.addEventListener('input', event => {
+      if (!presetDate || options.contains(event.target)) return;
+      presetDate = deletionPreset(preset);
+      deletion.value = localMinute(presetDate);
+    });
 
     async function run(job) {
       if (actions.disabled) return;
       actions.disabled = controls.disabled = back.disabled = true;
       alert.textContent = '';
       status.textContent = isFile && !item ? t('sendUploading') : t('sendSaving');
-      try { await job(); } catch (error) { if (form.isConnected) alert.textContent = errorText(error); }
+      try { await job(); } catch (error) {
+        if (form.isConnected) alert.textContent = error?.sendCleanupFailed ? t('sendCleanupFailed') : errorText(error);
+      }
       finally {
         if (form.isConnected) {
           status.textContent = '';
@@ -121,21 +129,12 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
         try { await operations.openOriginal(item.itemId); }
         catch (error) { if (form.isConnected) alert.textContent = errorText(error); }
       }));
-      if (!permissions.disabled && !item.readOnly && !item.disabled && (!isItem || permissions.premium))
+      if (!permissions.disabled && !item.readOnly && !item.disabled && (!isItem || hasSendPremium(permissions)))
         actions.append(btn(t('edit'), () => showForm(type, item, 'edit'), 'primary'));
       if (type === 'text' && item.disabled && !item.readOnly && !sendCreationError(permissions, type)) {
         actions.append(btn(t('sendNewLink'), () => showForm(type, item, 'policyCopy')));
-      } else if (type === 'text' && !item.disabled && !item.readOnly && item.authType !== EMAIL && !sendCreationError(permissions, type) &&
-          !(item.hideEmail && permissions.hideEmailDisabled) && Date.parse(item.deletionDate) > now &&
-          (!item.expirationDate || Date.parse(item.expirationDate) > now) &&
-          (item.maxAccessCount == null || item.accessCount < item.maxAccessCount)) {
-        actions.append(btn(t('sendNewLink'), () => showForm(type, item, 'copy')));
       }
       const secondary = h('div', { className: 'send-secondary' });
-      secondary.append(btn(t('sendWebVault'), async () => {
-        try { await operations.openWebVault(); }
-        catch (error) { if (form.isConnected) alert.textContent = errorText(error); }
-      }, 'link'));
       secondary.append(btn(t('deleteButton'), () => confirmAction(actions, t('sendConfirmDelete', item.name), 'deleteButton', () => run(async () => {
         await operations.remove(item);
         if (form.isConnected) await showList(t('sendDeleted'));
@@ -145,7 +144,7 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
     display(heading(title, back), ...(account ? [h('p', { className: 'send-account' }, account.label)] : []),
       ...(readOnly && item.disabled ? [h('p', { className: 'send-account' },
         t(type === 'text' && !sendCreationError(permissions, type) ? 'sendDisabledCopyInfo' : 'sendDisabledExpiryInfo'))] : []),
-      ...(item?.readOnly || copying ? [h('p', { className: 'send-account' }, t(copying ? 'sendNewLinkHint' : 'sendUnsupportedAuth'))] : []), form);
+      ...(item?.readOnly ? [h('p', { className: 'send-account' }, t('sendUnsupportedAuth'))] : []), form);
     if (readOnly && !item.disabled) {
       const link = h('input', { type: 'text', readOnly: true });
       form.prepend(h('div', { className: 'send-control-action' }, row(t('sendShareLink'), link), copyLink(item)));
@@ -157,12 +156,11 @@ export function createSendForm({ h, btn, heading, row, checked, alert, status, d
 
   return showForm;
 }
-function sendAuthFields({ h, row, btn, item, copying, editing, readOnly, permissions, generatePassword }) {
+function sendAuthFields({ h, row, btn, item, editing, readOnly, permissions, generatePassword }) {
   const labels = ['sendEmailProtected', 'sendPasswordProtected', 'sendAnyone'];
   const policyAuth = permissions.whoCanAccess === 2 ? EMAIL : permissions.whoCanAccess === 1 ? 1 : 2;
-  const allowed = [2, 1, EMAIL].filter(auth => (item?.type !== 'item' || auth === EMAIL) && (auth !== EMAIL || permissions.premium) &&
-    (!permissions.whoCanAccess || auth === policyAuth || (editing && auth === item.authType)) &&
-    (!copying || !item.hasPassword || auth === 1));
+  const allowed = [2, 1, EMAIL].filter(auth => (item?.type !== 'item' || auth === EMAIL) && (auth !== EMAIL || hasSendPremium(permissions)) &&
+    (!permissions.whoCanAccess || auth === policyAuth || (editing && auth === item.authType)));
   const initial = item && (readOnly || allowed.includes(item.authType)) ? item.authType : allowed[0];
   const select = h('select', { name: 'authType' }, (readOnly ? [initial] : allowed).map(auth =>
     h('option', { value: String(auth), selected: auth === initial }, t(labels[auth] || 'sendUnsupportedAuth'))));

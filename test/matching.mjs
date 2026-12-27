@@ -1,3 +1,4 @@
+import { accessFixture } from './auth-fixtures.mjs';
 import assert from 'node:assert/strict';
 import * as bw from '../platform/bitwarden.js';
 import { mutateAccounts } from '../auth/account-state.js';
@@ -187,10 +188,12 @@ assert.deepEqual(bw.forSite(grouped, 'https://shared.example/', i => perVaultEq.
   let body;
   globalThis.fetch = async (_, options) => {
     body = JSON.parse(options.body);
-    return Response.json({});
+    const date = '2026-12-01T01:15:00Z';
+    return Response.json({ ...body, id: old.id, creationDate: date, revisionDate: date });
   };
-  const s = { server: 'https://vault.example', tokens: { access: `x.${btoa('{"sub":"u"}')}.y`, expires: Infinity } };
-  const old = { id: 'c', key: k, uris: ['https://old.example'], raw: { id: 'c', type: 1, login: { uris: [{ uri: '2.x', match: 3 }] } } };
+  const s = { server: 'https://vault.example', tokens: { access: accessFixture('test@example.test', 'u'), expires: Infinity } };
+  const id = crypto.randomUUID();
+  const old = { id, key: k, uris: ['https://old.example'], raw: { id, revisionDate: '2026-12-01T01:15:00Z', type: 1, login: { uris: [{ uri: '2.x', match: 3 }] } } };
   await bw.saveCipher(s, k, old, { name: 'n', uris: ['https://new.example'] }).finally(() => (globalThis.fetch = realFetch));
   assert.equal(body.login.uris[0].match, 3);
 }

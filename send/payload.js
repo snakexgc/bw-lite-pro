@@ -18,9 +18,11 @@ function validate(draft, original) {
   if (file?.size > 500 * 1024 * 1024) fail('sendFileTooLarge');
 }
 
-function itemDate(value) {
+// The browser supplies JS dates to the SDK. Chrono serializes UTC as +00:00
+// and omits a zero fractional part for Send requests.
+function sendDate(value) {
   const time = Date.parse(value);
-  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+  return Number.isFinite(time) ? new Date(time).toISOString().replace(/(?:\.000)?Z$/, '+00:00') : undefined;
 }
 
 export async function writePayload(userKey, draft, original) {
@@ -38,9 +40,9 @@ export async function writePayload(userKey, draft, original) {
     const request = {
       type: { text: 0, file: 1, item: 2 }[draft.type], authType: auth,
       key: await encrypt(seed, userKey), name: await encrypt(draft.name, key),
-      notes: draft.notes ? await encrypt(draft.notes, key) : undefined,
-      disabled: !!draft.disabled, hideEmail: !!draft.hideEmail, deletionDate: draft.deletionDate,
-      expirationDate: draft.expirationDate ?? undefined, maxAccessCount: draft.maxAccessCount ?? undefined,
+      notes: draft.notes == null ? undefined : await encrypt(draft.notes, key),
+      disabled: !!draft.disabled, hideEmail: !!draft.hideEmail, deletionDate: sendDate(draft.deletionDate),
+      expirationDate: sendDate(draft.expirationDate), maxAccessCount: draft.maxAccessCount ?? undefined,
     };
     if (auth === PASSWORD && draft.password) request.password = await passwordProof(draft.password, seed);
     if (auth === EMAIL) request.emails = draft.emails.join(',');
@@ -48,21 +50,20 @@ export async function writePayload(userKey, draft, original) {
       request.text = { text: await encrypt(draft.text, key), hidden: !!draft.hidden };
     } else if (draft.type === 'item') {
       if (auth !== EMAIL) fail('sendInvalidData');
-      if (original) request.data = original.encryptedItem;
-      else {
-        const item = draft.sharedItem, raw = item?.raw;
-        if (!validId(raw?.id) || raw.archivedDate || raw.deletedDate || raw.partialData != null || raw.type === 5 ||
-            !types[raw.type] || raw.viewPassword === false || !item.data) fail('sendInvalidData');
-        const content = { ...item.data, passwordHistory: [] };
-        if (raw.type === 1) content.login = { ...content.login, fido2Credentials: [] };
-        request.data = { encryptionVersion: 1, data: await sealCipherBlob(toBlob(content, types[raw.type]), key, wrapVaultKey, b64),
-          metadata: { itemId: raw.id, creationDate: itemDate(raw.creationDate), revisionDate: itemDate(raw.revisionDate),
-            folderName: item.folder ? await encrypt(item.folder, key) : undefined, organizationName: item.organization || undefined,
-            collectionNames: item.collections?.length ? await Promise.all(item.collections.map(name => encrypt(name, key))) : undefined } };
-      }
+      // Edits re-seal the saved snapshot, never the current vault item.
+      const item = original ? original.sharedItem : draft.sharedItem, raw = item?.raw;
+      if (!validId(raw?.id) || raw.archivedDate || raw.deletedDate || raw.partialData != null || raw.type === 5 ||
+          !types[raw.type] || raw.viewPassword === false || !item.data) fail('sendInvalidData');
+      const content = { ...item.data, passwordHistory: [] };
+      if (raw.type === 1) content.login = { ...content.login, fido2Credentials: [] };
+      request.data = { encryptionVersion: 1, data: await sealCipherBlob(toBlob(content, types[raw.type]), key, wrapVaultKey, b64),
+        metadata: { itemId: raw.id, creationDate: sendDate(raw.creationDate), revisionDate: sendDate(raw.revisionDate),
+          folderName: item.folder != null ? await encrypt(item.folder, key) : undefined, organizationName: item.organization ?? undefined,
+          collectionNames: item.collections == null ? undefined : await Promise.all(item.collections.map(name => encrypt(name, key))) } };
     } else if (original) {
-      request.file = { id: original.fileId, fileName: await encrypt(original.fileName, key),
-        size: String(original.fileSize), sizeName: original.fileSizeName };
+      if (!original.fileName) fail('sendInvalidData');
+      request.file = { id: original.fileId ?? undefined, fileName: await encrypt(original.fileName, key),
+        size: original.fileSizeWire?.toString(), sizeName: original.fileSizeName ?? undefined };
     } else {
       request.file = { fileName: await encrypt(draft.file.name, key) };
       const bytes = new Uint8Array(await draft.file.arrayBuffer());

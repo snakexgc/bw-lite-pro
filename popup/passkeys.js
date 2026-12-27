@@ -1,7 +1,7 @@
 import { app, local, modeKey, popup, session } from './state.js';
 import { h, run, title } from './dom.js';
 import { acct, keyIsCurrent, locked, markUsed, unlocked } from './accounts.js';
-import { itemIsCurrent, loadItem, saveItem } from './vault-actions.js';
+import { createPasskeyLogin, itemIsCurrent, loadItem, saveItem } from './vault-actions.js';
 import { repromptView } from './vault-editor.js';
 import { t } from '../i18n/messages.js';
 import * as bw from '../platform/bitwarden.js';
@@ -114,16 +114,17 @@ function passkeyView() {
       const counter = Number(credential.counter || 0);
       if (!Number.isSafeInteger(counter) || counter < 0 || counter >= 0xffffffff) throw new Error(t('passkeyCounterInvalid'));
       if (counter) {
-        await syncAccount(acct(i.a));
+        if (!request.checkedAccounts?.has(i.a)) await syncAccount(acct(i.a), { force: false });
         if (!await itemIsCurrent(i, key) || !await authorized(i.a, key)) throw new Error(t('loginChanged'));
         credential.counter = String(counter + 1);
-      }
-      const result = await bw.passkeyGet(credential, o, origin, verified, request);
-      if (counter) {
+        // The authenticator persists a positive counter before signing.
         const item = await loadItem(i, 'edit');
         if (!await saveItem(acct(i.a), item, { ...item, passkeyCounter: { index, value: counter + 1 } },
           () => authorized(i.a, key))) return answer(CANCEL);
-      } else if (!await itemIsCurrent(i, key)) return answer(CANCEL);
+        if (!await authorized(i.a, key)) return answer(CANCEL);
+      }
+      const result = await bw.passkeyGet(credential, o, origin, verified, request);
+      if (!counter && !await itemIsCurrent(i, key)) return answer(CANCEL);
       await markUsed(i);
       if (!await authorized(i.a, key)) return answer(CANCEL);
       await answer({ result });
@@ -143,12 +144,26 @@ function passkeyView() {
   // no auto-answer: the user may still want to add a security key next to it
   if (mine.some((m) => exclude.has(m.id))) return show(t('savePasskey'), t('passkeyExists'), []);
   const save = (a, summary) => confirm(a, summary, async (verified, key) => {
-    const item = summary ? await loadItem(summary, 'edit') : null;
+    if (!summary) {
+      // A failed or lost POST/PUT can still have committed. Do not repeat
+      // creation from the same ceremony. The saved login stays in the vault.
+      if (request.createDispatched) throw new Error(t('loginSaveUnconfirmed'));
+      summary = await createPasskeyLogin(a, { name: o.rp.name || rpId, username: o.user.name || '',
+        password: '', totp: '', notes: '', uris: [request.loginUrl || origin] }, async dispatch => {
+        if (!await authorized(a.id, key)) return false;
+        if (dispatch) {
+          if (request.createDispatched) return false;
+          request.createDispatched = true;
+        }
+        return true;
+      });
+      if (!summary || !await authorized(a.id, key)) return answer(CANCEL);
+    }
+    const item = await loadItem(summary, 'edit');
     const { passkey, result } = await bw.passkeyCreate(o, origin, rpId, verified);
-    const canSave = async () => await authorized(a.id, key) && (!summary || await itemIsCurrent(summary, key));
+    const canSave = async () => await authorized(a.id, key) && await itemIsCurrent(summary, key);
     if (!await canSave()) return answer(CANCEL);
-    const v = item ? { ...item, username: item.username || o.user.name, passkey }
-      : { name: o.rp.name || rpId, username: o.user.name || '', password: '', totp: '', notes: '', uris: [origin], passkey };
+    const v = { ...item, username: item.username || o.user.name, passkey };
     if (!await saveItem(a, item, v, canSave) || !await authorized(a.id, key)) return answer(CANCEL);
     await answer({ result });
   });

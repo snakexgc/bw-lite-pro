@@ -1,10 +1,10 @@
 export { b64, unb64, makeMasterKey, passwordHash, stretch, clearKey, decrypt, decStr, encrypt, wrapVaultKey, vaultKeyBytes, encryptFile, b64u } from './crypto.js';
-export { vaultServerUrl, urls } from './environment.js';
+export { cloudVaultDomain, vaultServerUrl, urls } from './environment.js';
 export { sdkFetch } from './transport.js';
 export { cipherCollectionIds, checkSyncKey, syncSecurityVersion, loginOrganizationKey, requiresUriChecksums } from '../vault/profile.js';
 export { prelogin } from '../auth/prelogin.js';
 export { login, passwordGrant, unlock } from '../auth/password-grant.js';
-export { refresh, api } from '../auth/session.js';
+export { accessTokenClaims, refresh, api } from '../auth/session.js';
 export { isVaultList, toVaultSummary } from '../vault/login-summary.js';
 export { uriSourceStamp, decryptLogin, listVault, decryptVault } from '../vault/login-reader.js';
 export { saveCipher, deleteCipher } from '../vault/login-writer.js';

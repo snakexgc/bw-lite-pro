@@ -112,7 +112,7 @@ export async function editTypedItem(summary, detail, type = summary?.type, accou
   const save = h('button', { type: 'submit', className: 'primary' }, t('save'));
   if (tag === 'sshKey') for (const row of rows) row.control.readOnly = true;
   const sshImport = tag === 'sshKey' && !filing && !hidden && sshImportControls({ rows, live, save, remember,
-    ecdsaEnabled: () => serverFeature(sess(account), key, 'ssh-ecdsa', live) });
+    featureEnabled: name => serverFeature(sess(account), key, name, live) });
   const cancel = h('button', { type: 'button', onclick: vaultView }, t('cancel'));
   const target = !raw && unlocked().length > 1 && h('select', { id: 'save-account', onchange: () =>
     editTypedItem(null, null, type, target.value).catch(e => { target.value = account.id; error.textContent = errorText(e); }) },

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac, hkdfSync, pbkdf2Sync } from 'node:crypto';
 import { api } from '../platform/bitwarden.js';
-import { listSends, readCachedSend, createSend, copyTextSend, deleteSend, editSend, removeSendAuth, sendLink } from '../send/operations.js';
+import { listSends, readCachedSend, createSend, deleteSend, editSend, removeSendAuth, sendLink } from '../send/operations.js';
 
 // The recipient has only the public link and an optional password. Use Node's
 // crypto independently of the extension to verify the on-the-wire format.
@@ -78,18 +78,6 @@ export async function sendIntegrationChecks({ session, userKey }) {
   assert.equal(firstRead.notes, undefined);
   assert.equal(firstRead.key, undefined);
 
-  const rows = await syncedRows();
-  const latest = await readCachedSend(rows, userKey, text);
-  const replacement = 'replacement recipient password';
-  const editedDraft = { ...textDraft, text: 'edited text', name: 'edited name', maxAccessCount: 1, password: replacement };
-  await assert.rejects(copyTextSend(session, userKey, rows, latest, { ...editedDraft, password: '' }), { messageId: 'sendCopyRestricted' });
-  const copy = await copyTextSend(session, userKey, rows, latest, editedDraft);
-  const copyReader = recipient(await sendLink(session.server, copy, userKey));
-  assert.notEqual(copy.id, text.id);
-  assert.equal((await (await copyReader.token(password)).json()).send_access_error_type, 'password_hash_b64_invalid');
-  const copyRead = await copyReader.access(await accessToken(copyReader, replacement));
-  assert.equal(copyReader.text(copyRead.text.text), editedDraft.text);
-  await deleteSend(session, copy.id);
   const lastRead = await reader.access(await accessToken(reader, password));
   assert.equal(reader.text(lastRead.text.text), textDraft.text, 'the original link keeps its content and password');
   assert.equal((await reader.token(password)).status, 404, 'the access limit is enforced server-side');

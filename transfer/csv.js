@@ -40,7 +40,12 @@ function readCsv(text) {
     if (c.collections) throw fail('transferPersonalOnly');
     const type = String(c.type).toLowerCase();
     const folder = c.folder?.trim() && c.folder.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (folder && !folders.has(folder)) folders.set(folder, { id: `csv-${folders.size}`, name: folder });
+    // processFolder appends each missing parent after its child. Keep these
+    // indexes stable even when a later row directly names a parent.
+    for (let name = folder; name; name = name.slice(0, Math.max(0, name.lastIndexOf('/')))) {
+      if (folders.has(name)) break;
+      folders.set(name, { id: `csv-${folders.size}`, name });
+    }
     const fields = (c.fields ?? '').split(/\r?\n/).flatMap(field => {
       if (!field) return [];
       const index = field.lastIndexOf(': ');
@@ -50,10 +55,11 @@ function readCsv(text) {
     const urls = type !== 'note' && csvRows(c.login_uri || c.uri || '')[0];
     const uris = (urls || []).map(uri => uri.trim()).filter(Boolean).map(uri =>
       ({ uri: (!uri.includes('://') && uri.includes('.') ? 'http://' + uri : uri).slice(0, 1000) }));
-    return { type: type === 'note' ? 2 : 1, folderId: folders.get(folder)?.id, name: c.name?.trim() ? c.name : '--',
-      notes: c.notes || null, fields, favorite: !!c.favorite && c.favorite !== '0', reprompt: Number(c.reprompt || 0),
-      archivedDate: c.archivedDate || null, ...(type === 'note' ? { secureNote: { type: 0 } } : { login: {
-        username: c.login_username || c.username, password: c.login_password || c.password, totp: c.login_totp || c.totp, uris,
+    const nonblank = value => value?.trim() ? value : null;
+    return { type: type === 'note' ? 2 : 1, folderId: folders.get(folder)?.id, name: nonblank(c.name) ?? '--',
+      notes: nonblank(c.notes), fields, favorite: (nonblank(c.favorite) ?? '0') !== '0', reprompt: parseInt(nonblank(c.reprompt) ?? '0', 10),
+      archivedDate: nonblank(c.archivedDate), ...(type === 'note' ? { secureNote: { type: 0 } } : { login: {
+        username: nonblank(c.login_username || c.username), password: nonblank(c.login_password || c.password), totp: nonblank(c.login_totp || c.totp), uris,
       } }) };
   });
   return { folders: [...folders.values()], items };

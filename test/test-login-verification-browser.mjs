@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { identityFixture, kdfFixture } from './auth-fixtures.mjs';
 import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -44,10 +45,12 @@ try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const popup = await worker.evaluate(extensionPopupUrl);
   let provider, grants, prelogins, enforcePolicy, kdf, wrapped;
-  await context.route(server + '/api/config', route => route.fulfill({ json: { featureStates: {} } }));
+  await context.route(server + '/api/config', route => route.fulfill({ json: {
+    featureStates: { 'pm-27060-password-prelogin-from-sdk': provider === '3' },
+  } }));
   await context.route(server + '/identity/accounts/prelogin/password', route => {
     prelogins++;
-    return route.fulfill({ json: kdf });
+    return route.fulfill({ json: { kdfSettings: kdfFixture(kdf) } });
   });
   await context.route(server + '/identity/connect/token', route => {
     const body = new URLSearchParams(route.request().postData());
@@ -55,11 +58,11 @@ try {
     if (!body.has('twoFactorProvider')) return route.fulfill({ status: 400, json: {
       TwoFactorProviders2: { [provider]: provider === '7' ? webauthn : provider === '3' ? {} : duo },
       ...(enforcePolicy && { MasterPasswordPolicy: { EnforceOnLogin: true, MinComplexity: 2 } }) } });
-    return route.fulfill({ json: { access_token: 'fixture', token_type: 'Bearer', expires_in: 3600, Key: wrapped, TwoFactorToken: 'trusted' } });
+    return route.fulfill({ json: { ...identityFixture(email, wrapped, kdf), TwoFactorToken: 'trusted' } });
   });
   const ownerPolicyOrg = { id: 'policy-org', type: 0, status: 2, enabled: true, usePolicies: true };
   await context.route(server + '/api/sync', route => route.fulfill({ json: {
-    profile: { securityStamp: 'initial', organizations: [ownerPolicyOrg] }, ciphers: [],
+    profile: { id: 'fixture-account', securityStamp: 'initial', organizations: [ownerPolicyOrg] }, ciphers: [],
     policiesNew: provider === '3' ? [{ type: 1, enabled: true, organizationId: 'policy-org', data: { enforceOnLogin: true, minLength: 45 } }] : [],
   } }));
   await context.route('**/*-connector.html*', route => route.fulfill({ contentType: 'text/html', body: '<title>Verification fixture</title>' }));
@@ -80,6 +83,14 @@ try {
     });
     await page.getByLabel('Server', { exact: true }).fill(server);
     await page.getByLabel('Email', { exact: true }).fill(email);
+    if (provider === '3') {
+      const lookup = page.waitForRequest(server + '/identity/accounts/prelogin/password');
+      await page.getByLabel('Email', { exact: true }).press('Enter');
+      const request = await lookup;
+      assert.equal(request.headers()['content-type'], 'application/json');
+      assert.equal(request.headers()['bitwarden-package-type'], undefined);
+      assert.equal(grants.length, 0, 'prefetch does not submit credentials');
+    }
     await page.getByLabel('Master password', { exact: true }).fill(enforcePolicy ? 'verification' : password);
     await page.getByRole('button', { name: 'Log in', exact: true }).click();
     if (provider === '3') {
@@ -98,6 +109,7 @@ try {
       await connector.waitForURL(connectorUrl, { waitUntil: 'domcontentloaded' });
       if (provider === '7') {
         const site = new URL(connectorUrl);
+        assert.equal(site.searchParams.get('locale'), 'en');
         assert.deepEqual(JSON.parse(Buffer.from(site.searchParams.get('data'), 'base64').toString()), webauthn);
         assert.equal(decodeURIComponent(site.searchParams.get('parent')), popup);
         const cdp = await context.newCDPSession(connector);

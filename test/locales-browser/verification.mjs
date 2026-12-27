@@ -5,7 +5,7 @@ export async function checkVerification(page, locale) {
   const server = 'https://vault.example.test';
   let logins = 0, emails = 0;
   await page.route(`${server}/api/config`, route => route.fulfill({ json: { featureStates: {} } }));
-  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdf: 0, kdfIterations: 5000 } }));
+  await page.route(`${server}/identity/accounts/prelogin/password`, route => route.fulfill({ json: { kdfSettings: { kdfType: 0, iterations: 5000 } } }));
   await page.route(`${server}/identity/connect/token`, route => {
     logins++;
     return route.fulfill({ status: 400, json: { TwoFactorProviders2: { '0': null, '1': {}, '7': {} } } });
@@ -50,6 +50,7 @@ export async function checkVerification(page, locale) {
   await switchMethod.click();
   await resend.waitFor();
   assert.equal(await emailCode.inputValue(), '', 'switching methods clears the previous code');
+  assert.equal(await rememberDevice.isChecked(), false, 'switching providers requires a new remember choice');
   assert.ok(await checkButtonPosition() < authenticatorPosition, 'the button follows the width of the current label');
   await checkWidth(page);
   const originalSize = page.viewportSize();

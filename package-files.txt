@@ -20,10 +20,7 @@ vendor/cborg.LICENSE
 vendor/noble-ciphers.LICENSE
 vendor/bitwarden-signature-deps.js
 vendor/bitwarden-signature-deps.LICENSE
-vendor/openssh-key.wasm
-vendor/openssh-key.LICENSE
-vendor/ssh-pkcs8-kdf.js
-vendor/ssh-pkcs8-kdf.LICENSE
+vendor/bitwarden-sdk
 vendor/zxcvbn.js
 vendor/zxcvbn.LICENSE
 vendor/eff-wordlist.js

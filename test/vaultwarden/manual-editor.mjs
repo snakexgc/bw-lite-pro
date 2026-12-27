@@ -142,9 +142,11 @@ async function checkManualEditor(context, popup, server, readVault, requireRepro
   assert.deepEqual(retained.m, [3, null, null], 'the existing rule moves with its address and a new address uses the default');
   assert.deepEqual(retained.fields, [{ type: 0, name: 'pin', value: '5678' }]);
   assert.equal(retained.raw.fields[1].linkedId, 101);
-  assert.deepEqual(retained.raw.login.fido2Credentials, legacy.raw.login.fido2Credentials,
-    'editing login fields preserves the stored passkey');
-  assert.equal(retained.totp, legacy.totp, 'unrelated changes preserve an existing unsupported TOTP seed');
+  assert.equal(legacy.passkeys.length, 1);
+  assert.deepEqual(retained.passkeys, legacy.passkeys, 'fresh encryption preserves all passkey fields');
+  assert.equal(Date.parse(retained.raw.login.fido2Credentials[0].creationDate),
+    Date.parse(legacy.raw.login.fido2Credentials[0].creationDate));
+  assert.equal(retained.totp, legacy.totp, 'unrelated changes preserve an existing Steam Guard key');
   await popup.locator('#sync').click();
   await popup.getByRole('button', { name: 'sync', exact: true }).waitFor();
   await popup.reload();

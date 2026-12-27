@@ -1,0 +1,104 @@
+.codes-filter {
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  padding-inline: 10px;
+  border-radius: 8px;
+}
+.codes-filter:focus-within { border-color: var(--muted); }
+.codes-filter::before { content: ''; flex: none; width: 15px; height: 15px; background: var(--muted); mask: url('../../icons/search.svg') center / contain no-repeat; }
+.codes-filter input { padding: 8px 2px; border: none; background: transparent; }
+.codes-filter input::placeholder { color: var(--muted); }
+.codes-filter .section-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+.codes-empty { margin: 22px auto; max-width: 36ch; text-align: center; color: var(--muted); text-wrap: pretty; }
+
+.code-card {
+  --fresh: #54d4ac;
+  --urgent: #ffc069;
+  --accent: var(--fresh);
+  --surface: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 12px 14px 6px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 85px;
+}
+:root[data-theme="light"] .code-card { --fresh: #087965; --urgent: #a54807; --surface: #fafafa; }
+.code-card + .code-card { margin-top: 8px; }
+.code-card.expiring { --accent: var(--urgent); }
+.code-track { position: absolute; inset: 0 0 auto; height: 3px; background: var(--line); }
+.code-progress { height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.code-identity { display: flex; align-items: center; gap: 10px; }
+.code-identity b { font-size: 14px; line-height: 18px; }
+.code-identity small, .code-identity .vault { font-size: 12px; }
+.code-identity .vault { max-width: 30%; color: var(--muted); white-space: nowrap; }
+.code-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: hsl(var(--hue) 60% 55% / 18%);
+  color: hsl(var(--hue) 75% 78%);
+  font: 600 18px/1 system-ui, sans-serif;
+}
+:root[data-theme="light"] .code-icon { color: hsl(var(--hue) 75% 26%); }
+.code-time { flex: none; color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.code-pair { display: grid; grid-template-columns: 56fr 44fr; gap: 8px; margin-top: 3px; }
+.code-pair button {
+  flex-direction: column;
+  gap: 1px;
+  min-height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.code-pair .code-current { align-items: flex-start; }
+.code-pair .code-next { align-items: flex-end; }
+.code-pair .code-current::after { content: ''; position: absolute; inset: 0; }
+.code-next { position: relative; }
+.code-label { font-size: 12px; line-height: 16px; color: var(--muted); }
+.code-value { font-size: clamp(20px, 7cqi, 28px); font-weight: 700; line-height: 29px; letter-spacing: .02em; }
+.code-next .code-value { font-size: clamp(16px, 5cqi, 20px); color: color-mix(in srgb, var(--fg) 72%, var(--bg)); font-weight: 500; }
+.code-long .code-value { font-size: min(6.4cqi, 26px); }
+.code-long .code-next .code-value { font-size: min(5cqi, 19px); }
+.code-pair .code-reveal { grid-column: 1 / -1; border: 1px solid var(--line); white-space: normal; }
+.code-pair button:hover:not(:disabled), .code-pair button:focus-visible {
+  background: color-mix(in srgb, var(--fg) 7%, var(--surface));
+  color: var(--fg);
+}
+.code-pair button:hover:not(:disabled) .code-label { text-decoration: underline; text-underline-offset: 2px; }
+.code-pair button:focus-visible { outline: 2px solid var(--accent); }
+.code-error { display: flex; align-items: center; min-height: 46px; margin-top: 3px; }
+.code-feedback:not(:empty) {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 66px;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: 90%;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: var(--fg);
+  color: var(--bg);
+  pointer-events: none;
+}
+@container (width < 340px) {
+  .code-card { padding-inline: 10px; }
+  .code-identity { gap: 6px; }
+  .codes-filter input::placeholder { font-size: 11px; }
+}
+@container (width < 268px) {
+  .code-pair { grid-template-columns: 1fr; }
+  .code-pair .code-next { align-items: flex-start; }
+}
+@media (forced-colors: active) {
+  .codes-filter::before { forced-color-adjust: none; background: CanvasText; }
+  .code-progress { forced-color-adjust: none; background: Highlight; }
+}

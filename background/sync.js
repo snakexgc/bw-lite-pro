@@ -2,24 +2,23 @@ import { syncVaultAccount } from '../vault/sync.js';
 import { accountId, local, session } from './platform.js';
 
 const alarm = 'bwlite:vault-sync';
-async function syncSignedInVaults() {
-  const { accounts } = await local.get('accounts');
+export async function syncActiveVault() {
+  const { accounts, activeAccountId } = await local.get(['accounts', 'activeAccountId']);
   const signedIn = Array.isArray(accounts) ? accounts.filter(a => accountId(a?.id) && a.tokens?.access) : [];
-  await Promise.allSettled(signedIn.map(account => syncVaultAccount(local, session, account, { force: false, scheduled: true })));
+  const active = signedIn.find(a => a.id === activeAccountId) ?? signedIn[0];
+  if (active) await syncVaultAccount(local, session, active, { force: false, scheduled: true });
 }
 
 async function start() {
   const existing = await chrome.alarms.get(alarm);
   if (existing?.periodInMinutes !== 5) await chrome.alarms.create(alarm, { periodInMinutes: 5 });
-  await syncSignedInVaults();
+  await syncActiveVault();
 }
 
 export function registerVaultSync() {
   if (!chrome.alarms) return;
   chrome.alarms.onAlarm.addListener(event => {
-    if (event.name === alarm) void syncSignedInVaults().catch(() => {});
+    if (event.name === alarm) void syncActiveVault().catch(() => {});
   });
-  chrome.runtime.onStartup?.addListener(() => { void start().catch(() => {}); });
-  chrome.runtime.onInstalled?.addListener(() => { void start().catch(() => {}); });
-  void start().catch(() => {});
+  setTimeout(() => { void start().catch(() => {}); }, 500);
 }

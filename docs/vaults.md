@@ -36,6 +36,14 @@ Both Bitwarden's field-level encryption and Cipher Blob v1 work for existing log
 
 When an organization hides passwords, the editor keeps the password and TOTP secret hidden and preserves both when you edit other fields. After upgrading an older offline cache, you can search and manually select entries immediately. For saved addresses without a URI checksum, matching resumes only if a sync confirms the account supports those legacy addresses.
 
+## Use verification codes
+
+Open **Codes** to see all active logins with an authenticator key across unlocked vaults. Search by login name, username or website. Archived and deleted logins stay out of this list. Each login has its own card, even when two accounts use the same website.
+
+Click the card to copy the current code or click **Next** to copy the code for the next interval. Wait for the countdown to restart before using the next code. Spaces between digits are for readability and are omitted when copying. The timer and bar follow each login’s own period.
+
+If a login requires a master password re-prompt, verify it to reveal that card. It hides again when you scroll it out of view, change the search or leave **Codes**. Codes are generated locally from the saved key. The display also supports imported Steam Guard keys and custom TOTP lengths from 1 to 10 digits.
+
 ## Use a website passkey
 
 When a website offers to create a passkey, choose **Save here** beside a matching login or **Save as new login**. The passkey syncs through your vault and can also be used in Bitwarden’s official apps. The next time the site asks for it, select the account in the extension. Choose **Use device or security key** to use your browser’s passkey options, including a phone or hardware key.

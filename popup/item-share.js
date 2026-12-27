@@ -10,7 +10,7 @@ import { readLoginOptions } from '../vault/login-options.js';
 import { createSend, deleteSend, sendLink } from '../send/operations.js';
 import { readSend } from '../send/model.js';
 import { sendDraftError } from '../send/policy.js';
-import { accountPremium, canShareItem, itemSharingEnabled, premiumConfirmed, shareSnapshot } from '../vault/item-share.js';
+import { cachedItemSharing, canShareItem, itemSharingEnabled, shareSnapshot } from '../vault/item-share.js';
 import { allowedItemType } from '../vault/item-types.js';
 import { vaultResponse } from '../vault/sync-response.js';
 import { organizationKeySource } from '../vault/profile.js';
@@ -18,7 +18,6 @@ import { b64 } from '../platform/bitwarden.js';
 
 const changed = () => new Error(t('loginChanged'));
 const unconfirmed = () => new Error(t('shareCheckFailed'));
-const featureRequests = new WeakMap();
 
 function storedShareSource(item, stored, expected) {
   const p = item.a + ':', slot = p + 'c:' + item.id;
@@ -39,35 +38,18 @@ async function shareSource(item, key, expected) {
   return await keyIsCurrent(item.a, key) ? storedShareSource(item, stored, expected) : null;
 }
 
-// Sharing needs the server's feature flag and an account view that confirms Premium. Both answers are
-// reused across popup opens. The access token is read every time because it is refreshed while unlocked.
+// Cache only the feature flag. storedShareSource rechecks the latest synced Premium
+// entitlement and item permissions before displaying a control or sending a request.
 function shareEligibility(account, key, cached) {
-  const { id, server, email, protectedKey } = account;
-  const eligible = (enabled, view) => view && (enabled === true && premiumConfirmed(account.tokens?.access, view));
-  if (cached?.server === server && cached.email === email && cached.protectedKey === protectedKey &&
-      typeof cached.premium === 'boolean' && cached.expires > Date.now()) return eligible(cached.enabled, cached);
-  let request = featureRequests.get(key);
-  if (!request) {
-    const client = sess(account), current = () => keyIsCurrent(id, key);
-    let expires, answer;
-    // The flag reports a denial and an unreachable server alike, so its callback marks a real answer.
-    request = Promise.all([
-      itemSharingEnabled(client, key, current, (_enabled, until) => { expires = until; }),
-      accountPremium(client, key, current),
-    ]).then(async ([enabled, view]) => {
-      if (expires && view) {
-        answer = { server, email, protectedKey, enabled, premium: view.premium, fromOrganization: view.fromOrganization, expires };
-        if (await current()) await session.set({ [id + ':itemShareFeature']: answer }).catch(() => {});
-      }
-      return answer ? eligible(enabled, answer) : undefined;
-    }, () => undefined).finally(() => featureRequests.delete(key));
-    featureRequests.set(key, request);
-  }
-  return request;
+  const enabled = cachedItemSharing(cached, account);
+  if (enabled !== undefined) return enabled;
+  let confirmed;
+  return itemSharingEnabled(sess(account), key, () => keyIsCurrent(account.id, key), value => { confirmed = value; })
+    .then(() => confirmed);
 }
 
 // Resolve a batch from the current encrypted records before its rows enter the DOM.
-// Only the authenticated server answers are reused across popup opens. Item access is read afresh.
+// Only the authenticated config is reused across popup opens. Item access is read afresh.
 export function prepareItemShares(items) {
   const candidates = [...new Set(items)].filter(item => {
     const a = acct(item.a);
@@ -78,15 +60,15 @@ export function prepareItemShares(items) {
   const ids = [...new Set(candidates.map(item => item.a))];
   const keys = new Map(ids.map(id => [id, popup.keys[id]]));
   return Promise.all([
-    local.get(['accounts', ...ids.flatMap(id => [id + ':profile', id + ':transfer']), ...candidates.map(i => i.a + ':c:' + i.id)]),
-    session.get(ids.flatMap(id => [id + ':key', id + ':itemShareFeature'])),
+    local.get(['accounts', ...ids.flatMap(id => [id + ':profile', id + ':transfer', id + ':serverConfig']), ...candidates.map(i => i.a + ':c:' + i.id)]),
+    session.get(ids.map(id => id + ':key')),
   ]).then(([stored, memory]) => {
     const features = new Map(), result = new Map();
     for (const item of candidates) {
       const id = item.a, key = keys.get(id), account = acct(id), source = storedShareSource(item, stored);
       if (!source || !account || account.server !== source.account.server || account.protectedKey !== source.account.protectedKey ||
           key !== popup.keys[id] || b64(key) !== memory[id + ':key']) continue;
-      if (!features.has(id)) features.set(id, shareEligibility(source.account, key, memory[id + ':itemShareFeature']));
+      if (!features.has(id)) features.set(id, shareEligibility(source.account, key, stored[id + ':serverConfig']));
       result.set(item, features.get(id));
     }
     return result;
@@ -144,10 +126,8 @@ async function showShare(item, key) {
       notice.textContent = '';
       const latest = await current();
       if (!latest) throw changed();
-      // Ask again: the server may have changed its answer and the token may have been refreshed since the form opened.
-      const [enabled, view] = await Promise.all([itemSharingEnabled(client, key, authorize), accountPremium(client, key, authorize)]);
-      if (!enabled) throw changed();
-      if (premiumConfirmed(latest.account.tokens?.access, view) !== true) throw view ? changed() : unconfirmed();
+      const enabled = await shareEligibility(latest.account, key);
+      if (enabled !== true) throw enabled === undefined ? unconfirmed() : changed();
       const when = new Date(Date.now() + Number(latest.policy.deletionHours ?? expiry.value) * 3600000).toISOString();
       const draft = { type: 'item', name: t('shareItemTitle', item.name), authType: 0, emails: emails.value.split(',').map(v => v.trim()).filter(Boolean),
         deletionDate: when, expirationDate: when, maxAccessCount: one.checked ? 1 : null };
@@ -157,7 +137,13 @@ async function showShare(item, key) {
       const send = await createSend(client, key, draft, async () => {
         const state = await current();
         return !!state && !sendDraftError(state.policy, draft) && state.policy.deletionHours === latest.policy.deletionHours;
-      }, row => updateCachedSend(account, row.id, row));
+      }, {
+        put: row => updateCachedSend(account, row.id, row),
+        get: async sendId => {
+          const slot = item.a + ':sends';
+          return (await local.get(slot))[slot]?.find(row => row.id === sendId);
+        },
+      });
       if (!await authorize()) return;
       emails.value = '';
       await drawLinks();

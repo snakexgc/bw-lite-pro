@@ -15,6 +15,8 @@ Logins in the same vault with the same name and saved website addresses share on
 
 The toolbar icon flashes yellow when there’s a new login to review. Open the extension to stop the reminder, then choose a bubble under **Pending logins** at the top of the vault. You can edit, save or discard each login in any order, even after the site redirects you.
 
+Open **Codes** to see the current and next verification codes for logins across your unlocked vaults. Click either code to copy it.
+
 Open **Generator** to create a password, passphrase or username. Its history keeps the last 50 generated values and shows each result’s copy status.
 
 Open **Send** to share encrypted text or a file, copy its link, and manage access. [Using Send](docs/send.md)

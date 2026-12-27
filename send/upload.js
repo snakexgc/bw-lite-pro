@@ -1,27 +1,34 @@
-import { api, sdkFetch } from '../platform/bitwarden.js';
-import { checkAccess, fail, pathFor, validId } from './model.js';
+import { sdkOperation } from '../auth/session.js';
+import { sdkFetch } from '../platform/bitwarden.js';
+import { checkAccess, fail } from './model.js';
 
-async function putAzure(session, url, body, headers, authorize) {
-  const target = new URL(url);
+async function putAzure(session, url, body, authorize) {
+  let target;
+  try { target = new URL(url); }
+  catch { fail('sendInvalidResponse'); }
   if (target.protocol !== 'https:' || target.username || target.password) fail('sendInvalidResponse');
-  // Azure authorizes this request with the SAS URL.
+  if (session.currentTokens) await session.currentTokens();
+  // Never return browser errors containing a signed upload URL to the UI.
   const deviceId = await session.getDeviceId?.();
   await checkAccess(authorize);
-  return sdkFetch(deviceId, target, { method: 'PUT', headers, body });
+  const version = target.searchParams.get('sv');
+  const headers = {
+    'Content-Type': 'application/octet-stream', 'x-ms-blob-type': 'BlockBlob',
+    ...(version !== null && { 'x-ms-version': version }),
+  };
+  let result;
+  try { result = await sdkFetch(deviceId, target, { method: 'PUT', headers, body }); }
+  catch { fail('sendUploadFailed'); }
+  if (result.status >= 400 && result.status < 600) fail('sendUploadFailed');
 }
 
 async function azureUpload(session, url, data, renewUrl, authorize) {
-  async function put(target) {
-    const version = new URL(target).searchParams.get('sv');
-    const result = await putAzure(session, target, data, {
-      'Content-Type': 'application/octet-stream', 'x-ms-blob-type': 'BlockBlob',
-      ...(version !== null && { 'x-ms-version': version }),
-    }, authorize);
-    if (!result.ok) fail('sendUploadFailed');
-  }
+  const put = target => putAzure(session, target, data, authorize);
   try { await put(url); }
   catch (error) {
-    if (error.messageId === 'vaultClosedDuringSave' || error.messageId === 'sendInvalidResponse') throw error;
+    if (error.messageId === 'vaultClosedDuringSave') throw error;
+    // Invalid storage targets stay blocked, but a fresh URL from our own
+    // authenticated API may still point at an acceptable destination.
     await checkAccess(authorize);
     await put(await renewUrl());
   }
@@ -29,15 +36,23 @@ async function azureUpload(session, url, data, renewUrl, authorize) {
 
 export async function uploadFile(session, reservation, data, authorize) {
   const row = reservation.sendResponse;
-  if (!validId(row.file?.id)) fail('sendInvalidResponse');
-  const path = pathFor(row.id) + '/file/' + row.file.id;
+  const fileId = row.file?.id;
+  if (typeof fileId !== 'string') fail('sendInvalidResponse');
+  const storageApi = method => {
+    if (!fileId || fileId === '.' || fileId === '..') fail('sendInvalidResponse');
+    return sdkOperation(session, authorize, async client => {
+      const sends = client.sends();
+      try {
+        if (method === 'GET') return await sends.renew_file_upload_url(row.id, fileId);
+        const bytes = new Uint8Array(await data.arrayBuffer());
+        return await sends.upload_send_file(row.id, fileId, row.file.fileName, 0, reservation.url, bytes);
+      } finally { sends.free(); }
+    }, method, '/sends/{id}/file/{fileId}');
+  };
   if (reservation.fileUploadType === 0) {
-    const form = new FormData();
-    form.append('data', data, row.file.fileName);
-    await api(session, path, 'POST', form, authorize, { expectJson: false, sdk: true });
+    await storageApi('POST');
   } else if (reservation.fileUploadType === 1) {
-    const renewUrl = async () => (await api(session, path, 'GET', undefined, authorize, { sdk: true })).url;
-    await azureUpload(session, reservation.url, data, renewUrl, authorize);
+    await azureUpload(session, reservation.url, data, () => storageApi('GET'), authorize);
   } else fail('sendInvalidResponse');
 }
 

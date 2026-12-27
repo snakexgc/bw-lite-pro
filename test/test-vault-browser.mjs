@@ -1,14 +1,16 @@
 // Run independently with node test/test-vault-browser.mjs.
 import { popupUrl as extensionPopupUrl } from '../platform/extension.js';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { checkVaultCards } from './vault-browser/cards.mjs';
 import { checkSiteAutofill } from './vault-browser/autofill.mjs';
 import { checkLargeVault } from './vault-browser/large-vault.mjs';
+import { checkCodes } from './vault-browser/codes.mjs';
 import { checkBlobEditor } from './vault-browser/blob-editor.mjs';
 import { checkPopupResume } from './vault-browser/popup-resume.mjs';
 
-const extension = fileURLToPath(new URL('../', import.meta.url));
+const extension = import.meta.main && process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL('../', import.meta.url));
 const context = await chromium.launchPersistentContext('', {
   channel: 'chromium', headless: true, locale: 'en-US', viewport: { width: 380, height: 580 },
   env: { ...process.env, LANGUAGE: 'en_US' },
@@ -21,8 +23,9 @@ try {
   await checkSiteAutofill(context, worker);
   await checkLargeVault(context, popupUrl);
   await checkBlobEditor(context, popupUrl);
+  await checkCodes(context, popupUrl);
   await checkPopupResume(context, worker, popupUrl);
 } finally {
   await context.close();
 }
-console.log('Chromium vault card and website navigation checks ok');
+console.log('Chromium vault cards, verification codes and website navigation checks ok');

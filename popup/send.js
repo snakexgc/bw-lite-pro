@@ -4,7 +4,6 @@ import { h } from './dom.js';
 import { showMainTab } from './navigation.js';
 import * as bw from '../platform/bitwarden.js';
 import { withStateLock } from '../auth/account-state.js';
-import { syncAccount } from './vault-sync.js';
 import { canRemoveSendAuth, sendDraftError } from '../send/policy.js';
 import { errorText, t } from '../i18n/messages.js';
 import { openEdit } from './vault-editor.js';
@@ -44,11 +43,14 @@ async function sendView(accountId = popup.sendAccountId, initialType) {
   const updateSends = (sendId, row) => updateCachedSend({ id, server, protectedKey }, sendId, row).catch(() => {});
   try {
     const [api, { createSendView }, generator] = await Promise.all([import('../send/operations.js'), import('../send/view.js'), import('../generator/generate.js')]);
-    if (!acct(id)?.sendPolicy && current()) await syncAccount(account);
     if (!panel.isConnected || !current()) return;
     const policy = () => acct(id)?.sendPolicy;
     const latestPolicy = async () => (await local.get('accounts')).accounts?.find(a => a.id === id && a.server === server)?.sendPolicy;
-    const onSaved = row => updateSends(row.id, row);
+    const onSaved = {
+      put: row => updateCachedSend({ id, server, protectedKey }, row.id, row),
+      get: async sendId => (await cachedSends())?.find(row => row.id === sendId),
+      remove: sendId => updateSends(sendId),
+    };
     const guardDraft = async (draft, original) => {
       const reason = sendDraftError(await latestPolicy(), draft, original);
       if (reason) throw new Error(t(reason));
@@ -71,13 +73,10 @@ async function sendView(accountId = popup.sendAccountId, initialType) {
       } : undefined,
       operations: {
         generatePassword: () => generator.generate(generator.requiredPasswordType(account.generatorPolicies) || 'password', {}, account.generatorPolicies ?? []),
-        list: async refresh => {
-          let rows = await cachedSends();
-          if (refresh || rows === undefined) {
-            if (!await authorize()) throw new Error(t('vaultClosedDuringSave'));
-            await syncAccount(account);
-            rows = await cachedSends();
-          }
+        list: async () => {
+          if (!await authorize()) throw new Error(t('vaultClosedDuringSave'));
+          const rows = await cachedSends();
+          if (!policy() || !Array.isArray(rows)) throw new Error(t('syncSnapshotRequired'));
           const items = await api.listSends(rows, key, server);
           if (!await authorize()) throw new Error(t('vaultClosedDuringSave'));
           return items;
@@ -91,17 +90,15 @@ async function sendView(accountId = popup.sendAccountId, initialType) {
           if (!original || !await authorize()) throw new Error(t('loginChanged'));
           return openCatalogItem(original);
         },
-        create: async (draft, source, copyDisabled = false) => {
-          let leaving = false;
-          const onLeave = () => { leaving = true; };
+        create: async (draft, source) => {
+          const controller = new AbortController();
+          const onLeave = () => controller.abort();
           window.addEventListener('pagehide', onLeave);
-          const allowed = () => !leaving && authorize();
           try {
             const sendSession = sess(account);
             await guardDraft(draft);
-            if (!source) return await api.createSend(sendSession, key, draft, allowed, onSaved);
-            const copy = copyDisabled ? api.copyDisabledSend : api.copyTextSend;
-            return await copy(sendSession, key, await cachedSends(), source, draft, allowed, onSaved);
+            if (!source) return await api.createSend(sendSession, key, draft, authorize, onSaved, controller.signal);
+            return await api.copyDisabledSend(sendSession, key, await cachedSends(), source, draft, authorize, onSaved);
           }
           finally { window.removeEventListener('pagehide', onLeave); }
         },
@@ -118,7 +115,6 @@ async function sendView(accountId = popup.sendAccountId, initialType) {
           await api.deleteSend(sess(account), item.id, authorize);
           await updateSends(item.id);
         },
-        openWebVault: () => chrome.tabs.create({ url: api.sendManagementUrl(server) }),
         link,
       },
     }));

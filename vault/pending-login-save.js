@@ -39,7 +39,7 @@ async function submit(local, session, request) {
       return open[slot];
     };
     const server = vaultApiSession(account, local, mutate => mutateAccounts(local, mutate), undefined, session);
-    let receipt = offer.commit;
+    let receipt = offer.commit, assignment;
     if (!receipt) {
       let guard;
       if (offer.kind === 'update') {
@@ -52,7 +52,8 @@ async function submit(local, session, request) {
         if (guard.reprompt) await verifyWrappedKey(request.verificationKey, account.protectedKey, encoded);
         item = await readVaultItem(local, guard, key, 'review');
       }
-      const { location, profile, validate, assignment } = await prepareLoginLocation(local, a, key, item, draft);
+      const { location, profile, validate, assignment: requested } = await prepareLoginLocation(local, a, key, item, draft);
+      assignment = requested;
       let dispatched = false;
       // The marker is written immediately before the mutating fetch, after all
       // encryption, token refreshes and preflight checks. A lost response can
@@ -87,47 +88,52 @@ async function submit(local, session, request) {
         throw error;
       }
       if (!raw?.id || (item && raw.id !== item.id)) throw issue('pendingSaveUnconfirmed');
-      receipt = { accountId: a, raw, ...(guard && { guard }), ...assignment };
+      receipt = { accountId: a, raw, ...(guard && { guard }), ...(assignment && { collectionsPending: true }) };
     }
-    if (receipt.collections) {
-      // Bitwarden changes an existing organization's collection assignments with
-      // a separate, idempotent PUT. Record the first successful write before
-      // starting the second, so the same assignment can be repeated after an error.
-      await withStateLock(async () => {
+
+    // Persist only cache-recovery receipts. Restoring a popup must never
+    // authorize a second network write, including receipts from older versions.
+    async function publish(result) {
+      return withStateLock(async () => {
         const active = await currentOffer();
-        if (!active) throw issue('loginChanged');
-        await session.set({ [slot]: { ...active, commit: receipt } });
+        if (!active) return false;
+        if (!active.commit?.raw || active.commit.collectionsPending || active.commit.collections) {
+          try { await session.set({ [slot]: { ...active, commit: result } }); }
+          catch { /* A dispatch marker still prevents duplicate creation if the receipt exceeds quota. */ }
+        }
+        if (result.inaccessible || result.raw.partialData != null) {
+          await removeInaccessibleCipher(local, session, a, result.raw.id);
+          return false;
+        }
+        const cipher = a + ':c:' + result.raw.id, cached = vaultResponse((await local.get(cipher))[cipher]);
+        if ((!result.guard && !cached) || (result.guard && await vaultItemIsCurrent(local, result.guard))) {
+          await cacheSavedCipher(local, session, a, key, result.raw);
+          return true;
+        }
+        return false; // A newer revision or access change wins.
       });
-      const authorize = async () => {
-        if (!await currentOffer()) return false;
-        const cipherSlot = a + ':c:' + receipt.raw.id, cached = vaultResponse((await local.get(cipherSlot))[cipherSlot]);
-        if (!cached || cached.edit === false || cached.viewPassword === false || cached.partialData != null ||
-            cached.organizationId !== receipt.raw.organizationId || (cached.revisionDate !== receipt.raw.revisionDate &&
-            !await vaultItemIsCurrent(local, receipt.guard))) return false;
-        return true;
-      };
-      Object.assign(receipt, await applyLoginCollections({ local, accountId: a, key, server, raw: receipt.raw, assignment: receipt, authorize }));
-      delete receipt.collections;
-      delete receipt.originalCollections;
     }
-    // The returned cipher is already encrypted. Keep a receipt so a cache or
-    // index failure can be retried without issuing another remote write.
-    await withStateLock(async () => {
-      const active = await currentOffer();
-      if (!active) return;
-      if (!active.commit?.raw || active.commit.collections) {
-        try { await session.set({ [slot]: { ...active, commit: receipt } }); }
-        catch { /* The dispatch marker still prevents a duplicate if the receipt exceeds quota. */ }
+
+    // As in the browser form, publish the first save before assigning collections.
+    const published = await publish(receipt);
+    if (assignment) {
+      const { raw } = receipt;
+      const guard = { a, id: raw.id, rev: raw.revisionDate, raw: { edit: raw.edit }, reprompt: raw.reprompt === 1,
+        viewPassword: raw.viewPassword, placement: cipherPlacement(raw) };
+      const authorize = async () => published && !!await currentOffer() && await vaultItemIsCurrent(local, guard);
+      let result;
+      try {
+        if (!published) throw issue('loginChanged');
+        result = await applyLoginCollections({ local, accountId: a, key, server, raw, assignment, authorize });
+      } catch (error) {
+        await removePendingSave(session, id);
+        throw Object.assign(issue('loginCollectionsIncomplete'), { messageArgs: [error.message] });
       }
-      const cipher = a + ':c:' + receipt.raw.id, cached = vaultResponse((await local.get(cipher))[cipher]);
-      // A sync or edit in a second window can reach a newer generation while
-      // this request is in flight. Keep that newer data.
-      if (receipt.inaccessible) await removeInaccessibleCipher(local, session, a, receipt.raw.id);
-      else if ((!receipt.guard && !cached) || (receipt.guard && await vaultItemIsCurrent(local, receipt.guard)) ||
-        (receipt.previousAssignmentRev && cached?.revisionDate === receipt.previousAssignmentRev &&
-         cached.edit === receipt.raw.edit && cached.viewPassword === receipt.raw.viewPassword && cached.partialData == null))
-        await cacheSavedCipher(local, session, a, key, receipt.raw);
-    });
+      await publish({ accountId: a, guard, ...result });
+    } else if (receipt.collectionsPending || receipt.collections) {
+      await removePendingSave(session, id);
+      throw Object.assign(issue('loginCollectionsIncomplete'), { messageArgs: [''] });
+    }
     await removePendingSave(session, id);
   } finally {
     if (item?.key && item.key !== key) bw.clearKey(item.key);

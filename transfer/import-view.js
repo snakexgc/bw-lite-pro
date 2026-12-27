@@ -1,5 +1,6 @@
 import { errorText, t } from '../i18n/messages.js';
 import { readVaultFile } from './file-reader.js';
+import { serverFeature } from '../platform/server-features.js';
 import { destinationFolders, importVault, reviewImport } from './import.js';
 
 const maxFileSize = 32 * 1024 * 1024;
@@ -89,7 +90,11 @@ export function buildImportForm({ h, field, hint, password, option, form, inputs
           throw new Error(t('transferFileTooLarge'));
         const context = contextFor();
         try {
-          const draft = await readVaultFile(selected ? await selected.text() : text, format.value, { password: filePassword.value, userKey: context.key });
+          let sshFlag;
+          const draft = await readVaultFile(selected ? await selected.text() : text, format.value, {
+            password: filePassword.value, userKey: context.key,
+            ecdsaEnabled: () => sshFlag ??= serverFeature(context.session, context.key, 'ssh-ecdsa', context.authorize),
+          });
           const snapshot = await context.snapshot(false);
           const reviewed = reviewImport(snapshot, draft);
           if (!await context.authorize()) return;
@@ -109,6 +114,7 @@ export function buildImportForm({ h, field, hint, password, option, form, inputs
         revealPassword(false);
         review.textContent = t('transferReviewText', selected?.name ?? t('transferPastedContents'), prepared.draft.items.length, prepared.draft.folders.length);
         if (prepared.reviewed.skipped) review.textContent += ' ' + t('transferSkippedItems', prepared.reviewed.skipped);
+        if (prepared.draft.skippedSsh) review.textContent += ' ' + t('transferSkippedSsh', prepared.draft.skippedSsh);
         review.hidden = reset.hidden = false;
         submit.textContent = label;
         review.focus();
@@ -148,12 +154,10 @@ export function buildImportForm({ h, field, hint, password, option, form, inputs
       pasted.value = '';
       review.hidden = submit.hidden = true;
       reset.textContent = t('transferImportAnother');
-      try {
-        await context.sync();
-        message.textContent = t('transferImported', result.items, result.folders);
-      } catch {
-        message.textContent = t('transferImportedSyncError', result.items, result.folders);
-      }
+      message.textContent = t('transferImported', result.items, result.folders);
+      void context.sync().catch(() => {
+        if (confirmed && !prepared) message.textContent = t('transferImportedSyncError', result.items, result.folders);
+      });
     }, () => !!prepared || confirmed || attempted).finally(() => {
       reset.disabled = false;
       if (confirmed) reset.focus();

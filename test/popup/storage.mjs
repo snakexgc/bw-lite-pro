@@ -37,24 +37,20 @@ import { findButton, findById, popupSummary, textOf } from './fixtures.mjs';
   assert.equal(popup.local.data.has(a.id + ':index8'), false, 'the owner can remove the old vault locally');
 }
 
-for (const [lastSync, expectSync] of [[Date.now() - 6 * 3600e3, true], [Date.now() - 60e3, false]]) {
-  let syncCalls = 0;
-  const fresh = [{ id: 'fresh-item', name: 'Login', username: 'fresh-user', hasPassword: true, uris: ['https://example.com'] }];
+for (const lastSync of [Date.now() - 6 * 3600e3, Date.now() - 60e3]) {
+  const accounts = ['one', 'two'].map(id => ({ ...popupAccount(id, id), lastSync }));
+  const calls = [];
   const popup = await makePopup('', {
-    local: { accounts: [{ ...popupAccount('acct', 'Vault'), lastSync }] },
-    session: { 'acct:key': popupKey, 'acct:summary8': popupSummary(popupList('acct')) },
-  }, { bw: { api: async (_, path) => (path === '/sync' && syncCalls++, { ciphers: [], profile: {}, domains: {} }), listVault: async () => fresh } });
+    local: { accounts, activeAccountId: 'two' },
+    session: Object.fromEntries(accounts.flatMap(a => [[a.id + ':key', popupKey], [a.id + ':summary8', popupSummary(popupList(a.id))]])),
+  }, { bw: { api: async (client, path) => {
+    calls.push([client.configStore.id, path]);
+    return { ciphers: [], profile: {}, domains: {} };
+  }, listVault: async () => [] } });
   await popup.api.start();
-  const search = findById(popup.app, 'search');
-  search.value = 'fresh'; search.listeners.input(); // typing while the sync runs
-  popup.context.document.activeElement = search;
-  for (let i = 0; i < 20 && !textOf(popup.app).includes('fresh-user'); i++) await new Promise((r) => setTimeout(r, 5));
-  assert.equal(syncCalls, expectSync ? 1 : 0, expectSync ? 'a stale vault syncs when the popup opens' : 'a recent vault does not sync on open');
-  assert.equal(textOf(popup.app).includes('fresh-user'), expectSync, 'the list shows what the background sync brought');
-  if (expectSync) {
-    const redrawn = findById(popup.app, 'search');
-    assert.ok(redrawn !== search && redrawn.focused && redrawn.value === 'fresh', 'the redraw keeps the search text and focus');
-  }
+  assert.deepEqual(calls, [], 'opening a popup with a cache does not launch a second scheduler');
+  await findById(popup.app, 'sync').onclick();
+  assert.deepEqual(calls.filter(([, path]) => path === '/sync'), [['two', '/sync']]);
 }
 
 {

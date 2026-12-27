@@ -42,6 +42,10 @@ jobs:
         run: node test/test.mjs --integration --browser
       - name: Build
         run: ./pack.sh
+      - name: Check bundled Bitwarden SDK in Chromium
+        run: node test/test-sdk-browser.mjs dist/bw-lite-pro
+      - name: Check overlapping worker and popup sync in Chromium
+        run: node test/audit/sync-overlap.mjs dist/bw-lite-pro
       - name: Check vault transfer in the packaged extension
         run: node test/test-vault-transfer-browser.mjs dist/bw-lite-pro
       - name: Check vault catalog in the packaged extension

@@ -1,3 +1,4 @@
+import { accessFixture } from './auth-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -88,12 +89,14 @@ export async function vaultSummaryChecks() {
   const url = 'https://example.test/login';
   const checksum = await e(bw.b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url)))));
   const raw = {
-    type: 1, id: 'selected', revisionDate: '1', key: await bw.encrypt(cipherKey, key),
+    type: 1, id: crypto.randomUUID(), revisionDate: '2026-12-01T01:15:00Z', key: await bw.encrypt(cipherKey, key),
     name: await e('Portal'), notes: await e('private note'), reprompt: 1, viewPassword: false,
     login: { username: await e('alice'), password: await e('private password'), totp: await e('private seed'),
       uris: [{ uri: await e(url), uriChecksum: checksum, match: 3 }], fido2Credentials: [{
         rpId: await e('example.test'), credentialId: await e('credential'), userName: await e('alice'),
         keyValue: await e('private signing key'), userHandle: await e('private handle'),
+        keyType: await e('public-key'), keyAlgorithm: await e('ECDSA'), keyCurve: await e('P-256'),
+        counter: await e('0'), discoverable: await e('true'), creationDate: '2026-01-01T00:00:00+00:00',
       }] },
     fields: [{ type: 1, name: await e('pin'), value: await e('private custom field') }],
   };
@@ -102,8 +105,9 @@ export async function vaultSummaryChecks() {
   const edit = await bw.decryptLogin(raw, profile, key, 'review');
   assert.equal(edit.fields[0].value, '');
   assert.equal(edit.password, undefined);
-  const testSession = { server: 'https://vault.example.test', tokens: { access: 'test.' + btoa('{"sub":"test"}') + '.test' } };
-  const fetch = mock.method(globalThis, 'fetch', async (_url, options) => Response.json(JSON.parse(options.body)));
+  const testSession = { server: 'https://vault.example.test', tokens: { access: accessFixture('test@example.test', 'test') } };
+  const fetch = mock.method(globalThis, 'fetch', async (_url, options) => Response.json({ ...JSON.parse(options.body),
+    id: raw.id, edit: true, creationDate: '2026-01-01T00:00:00Z', revisionDate: '2026-02-02T00:00:00Z' }));
   try {
     for (const review of [{ fields: [] }, { removePasskey: true }]) {
       await assert.rejects(bw.saveCipher(testSession, key, edit, { ...edit, review }),
@@ -168,9 +172,9 @@ export async function vaultSummaryChecks() {
     'a retained revision cannot override changed URI security inputs');
   assert.ok(bw.isVaultList([summary]));
   assert.deepEqual(JSON.parse(JSON.stringify(summary)), {
-    id: raw.id, rev: '1', name: 'Portal', username: 'alice', uris: [url], m: [3], uriStamp: summary.uriStamp,
+    id: raw.id, rev: raw.revisionDate, name: 'Portal', username: 'alice', uris: [url], m: [3], uriStamp: summary.uriStamp,
     hasPassword: true, hasTotp: true, hasFields: true, note: true, reprompt: true, viewPassword: false, favorite: false,
-    passkeys: [{ rpId: 'example.test', credentialId: 'credential', userName: 'alice', discoverable: '' }],
+    passkeys: [{ rpId: 'example.test', credentialId: 'credential', userName: 'alice', discoverable: 'true' }],
   });
   assert.equal(bw.isVaultList([{ ...summary, fields: [] }]), false);
   const archived = { ...raw, archivedDate: '2026-12-01T10:00:00Z' };
