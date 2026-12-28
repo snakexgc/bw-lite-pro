@@ -22,6 +22,14 @@ document.documentElement.lang = t('interfaceLanguage');
 
 async function start() {
   if (window !== top || (mode && mode !== 'pk')) return window.close();
+  const ticket = !mode && location.search && new URLSearchParams(location.search).get('totpScan');
+  if (ticket) {
+    const scan = await chrome.runtime.sendMessage({ bwliteTakeTotpScan: ticket }).catch(() => null);
+    history.replaceState(null, '', popupUrl());
+    popup.totpScan = scan || { error: 'codesQrFailed' };
+    // A locked vault may need a moment to unlock. Expire an unused setup key.
+    setTimeout(() => { if (popup.totpScan) popup.totpScan = { error: 'codesQrFailed' }; }, 120000);
+  }
   if (toolbar) {
     void chrome.runtime.sendMessage({ bwliteReviewOpened: true }).catch(() => {});
   }

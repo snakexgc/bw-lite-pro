@@ -5,6 +5,7 @@ import { activeTab } from '../platform/extension.js';
 
 const formScripts = [
   'autofill/content/form-fields.js', 'autofill/content/form-purpose.js', 'autofill/content/kee-forms.js',
+  'autofill/content/field-map.js', 'autofill/content/qr-target.js',
 ];
 const fillScripts = ['autofill/content/inpage.js', 'autofill/content/field-menu.js'];
 
@@ -15,9 +16,14 @@ export async function findFillSites(tab) {
   const top = { frameId: 0, href: tab.url, focused: false };
   const target = { tabId: tab.id, allFrames: true };
   try {
-    await chrome.scripting.executeScript({ target, files: formScripts });
-    const frames = await chrome.scripting.executeScript({ target, func: () => {
+    await chrome.scripting.executeScript({ target, files: [...formScripts, 'autofill/content/inpage.js'] });
+    const frames = await chrome.scripting.executeScript({ target, func: async () => {
       if (globalThis.origin === 'null' || !/^https?:$/.test(location.protocol)) return null;
+      const marked = await globalThis.bwliteFieldMap.resolve();
+      if (marked) {
+        return [{ href: location.href, marked: true, focused: !!marked.focused && document.hasFocus(), score: 0,
+          fields: { username: !!marked.username, password: !!marked.password } }];
+      }
       const groups = globalThis.bwliteForms.analyze(null, { loose: true, allForms: true, focusFallback: true, accept: g => !!g.fillTargets });
       return groups.map(({ focused, score, kind, focusFallback, fillTargets: { user, passwords, otp } }) => ({
         href: location.href, focused: focused && document.hasFocus(), score,
@@ -53,15 +59,16 @@ export function loginsBySite(items, sites, equiv, rank, used, mode) {
 const probeFill = (target, item, hasOtp, manualSelection = false) => chrome.scripting.executeScript({
   target,
   args: [!!item.username, !!(item.hasPassword || item.password), !!hasOtp, !!(item.hasFields || item.fields?.length), manualSelection],
-  func: (...flags) => globalThis.bwliteProbeFill(...flags),
+  func: async (...flags) => globalThis.bwliteProbeFill(...flags, await globalThis.bwliteFieldMap.resolve()),
 });
 
-function writePrepared({ tabId, frameId, documentId, href, token }, item, code) {
+function writePrepared({ tabId, frameId, documentId, href, token, marked }, item, code) {
   // Where document IDs aren't available, the token belongs only to this document's isolated world.
   const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, frameIds: [frameId] };
   return chrome.scripting.executeScript({
     target,
-    args: [href, token, item.username || '', item.password || '', code, item.fields || []],
+    args: [href, token, marked && !marked.username ? '' : item.username || '',
+      marked && !marked.password ? '' : item.password || '', marked ? null : code, marked ? [] : item.fields || []],
     func: (href, token, user, pass, otp, fields) => location.href === href
       && globalThis.bwliteFillPrepared(token, user, pass, otp, fields),
   }).then(results => results[0]?.result || false, () => false); // The filled form's kind, or false if it changed.
@@ -94,6 +101,7 @@ export async function fillTab(tab, item, equiv, code = null, guard = async () =>
   if (!await guard()) return false;
   const results = await probeFill(all, item, code);
   const [best] = results.filter(({ result: r, frameId, documentId }) => r && /^https?:/.test(r.href)
+    && (!site?.marked || r.marked)
     && (frameId !== 0 || r.href === topUrl)
     && (site?.frameId == null ? allowsFillTransport(item, r.href, equiv)
       : frameId === site.frameId && r.href === site.href && (!site.documentId || documentId === site.documentId))
@@ -101,8 +109,8 @@ export async function fillTab(tab, item, equiv, code = null, guard = async () =>
     .sort((a, b) => Number(b.result.focused) - Number(a.result.focused) || b.result.score - a.result.score
       || a.frameId - b.frameId);
   if (!best) return false;
-  const { frameId, documentId, result: { href, token } } = best;
-  return writeCurrent({ tabId, windowId, topUrl, frameId, documentId, href, token }, item, code, guard);
+  const { frameId, documentId, result: { href, token, marked } } = best;
+  return writeCurrent({ tabId, windowId, topUrl, frameId, documentId, href, token, marked }, item, code, guard);
 }
 
 // A popup owns its in-memory selections. Each confirmation can authorize one item and one prepared form.
@@ -120,7 +128,7 @@ export async function prepareManualFill(tab, site, item) {
     if (frame?.frameId !== 0 || frame.result?.manualSelection !== true || frame.result.href !== href || !frame.result.token
       || (site.documentId && frame.documentId !== site.documentId) || (tab.documentId && frame.documentId !== tab.documentId)) return null;
     const selection = Object.freeze({ tabId, windowId, topUrl: href, frameId: 0, href, documentId: frame.documentId, token: frame.result.token,
-      accountId: item.a, itemId: item.id });
+      marked: frame.result.marked, accountId: item.a, itemId: item.id });
     manualSelections.add(selection);
     return selection;
   } catch { return null; } // Restricted pages and navigating tabs can reject injection.

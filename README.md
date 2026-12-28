@@ -13,9 +13,11 @@ Open **Vault** to see suggestions for the site you’re on. If the account you w
 
 Logins in the same vault with the same name and saved website addresses share one card, with a divider between accounts.
 
+If the site matches but the form is missed, right-click each login field and use **bw lite+ → Set as username field** or **Set as password field**. Then choose the account in the popup or press **Ctrl+Shift+L**. [How field assignments work](docs/autofill.md#assign-login-fields)
+
 The toolbar icon flashes yellow when there’s a new login to review. Open the extension to stop the reminder, then choose a bubble under **Pending logins** at the top of the vault. You can edit, save or discard each login in any order, even after the site redirects you.
 
-Open **Codes** to see the current and next verification codes for logins across your unlocked vaults. Click either code to copy it.
+Open **Codes** to see the current and next verification codes for logins across your unlocked vaults. Click either code to copy it. Choose **Add TOTP** to enter a setup key or import a QR image. You can also right-click a QR code on a website and choose **Scan QR code to add TOTP**. Confirm the suggested login, search your unlocked vaults, or choose **New login** to open the full editor with the setup key and website prefilled when available. [Add verification codes](docs/vaults.md#add-a-verification-code)
 
 Open **Generator** to create a password, passphrase or username. Its history keeps the last 50 generated values and shows each result’s copy status.
 

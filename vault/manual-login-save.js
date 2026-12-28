@@ -2,10 +2,16 @@ import { mutateAccounts, vaultApiSession, withStateLock } from '../auth/account-
 import { commitTypedItem } from './typed-commit.js';
 import { issue, matchesSavedLogin, sameAccount } from './login-write-confirmation.js';
 import * as bw from '../platform/bitwarden.js';
+import { parseTotpInput } from '../platform/totp-import.js';
 import { cacheSavedCipher, cipherPlacement, readVaultItem, removeInaccessibleCipher, vaultItemIsCurrent } from './cache.js';
 import { applyLoginCollections, prepareLoginLocation, readLoginOptions, saveLoginFiling } from './login-options.js';
 import { vaultResponse } from './sync-response.js';
 import { isCipherRevisionConflict } from '../platform/http-errors.js';
+
+function canonicalTotpInput(value) {
+  try { return parseTotpInput(value).totp === value; }
+  catch { return false; }
+}
 
 // The worker owns a confirmed toolbar edit through the server response and
 // cache write, including when the browser destroys the sending popup.
@@ -14,18 +20,22 @@ async function saveManualLogin(local, session, request) {
   if (typeof accountId !== 'string' || !/^[\w-]{1,64}$/.test(accountId)) {
     return { ok: false, error: { messageId: 'loginUnavailable', messageArgs: [] } };
   }
-  return withStateLock(() => request.value?.type > 1
+  return withStateLock(() => request.value?.type > 1 && request.value.addTotp !== true
     ? commitTypedItem(local, session, request)
     : writeManualLogin(local, session, request), 'bwlite:manual:' + accountId);
 }
 
 async function writeManualLogin(local, session, request) {
   const { accountId: a, value, item: selected } = request;
+  const addingCode = value?.addTotp === true;
   const keySlot = a + ':key';
   let key, item, account, dispatched = false, stage = 'prepare';
   try {
     const filingOnly = value?.partial === true;
-    if (!filingOnly && (!value || typeof value.name !== 'string' || !value.name.trim() || !Array.isArray(value.uris) ||
+    if (addingCode) {
+      if (!selected || typeof selected !== 'object' || Object.keys(value).some(field => field !== 'addTotp' && field !== 'totp'))
+        throw issue('loginUnavailable');
+    } else if (!filingOnly && (!value || typeof value.name !== 'string' || !value.name.trim() || !Array.isArray(value.uris) ||
         !value.uris.every(uri => typeof uri === 'string'))) throw issue('loginUnavailable');
     const guard = selected && { ...selected, a };
     if (guard && (typeof guard.id !== 'string' || !guard.id || !guard.raw || !guard.uriStamp || !guard.placement)) throw issue('loginChanged');
@@ -41,9 +51,22 @@ async function writeManualLogin(local, session, request) {
     };
     item = guard && await readVaultItem(local, guard, key, 'review');
     if ((item?.raw.edit === false) !== filingOnly) throw issue('readOnlyLogin');
+    // Codes can only add a secret. Never trust popup copies of other login data.
+    if (addingCode && item.viewPassword === false) throw issue('readOnlyLogin');
+    if (addingCode && item.totp) throw issue('codesAlreadySet');
+    // A legacy cipher's URI stamp does not cover its TOTP field. Check the
+    // encrypted snapshot again at dispatch and when publishing the response.
+    const expectedRaw = addingCode ? item.raw : undefined;
+    const totp = addingCode ? parseTotpInput(value.totp).totp : value.totp;
     // Existing secrets can use generators this client does not implement.
-    if (value.totp && value.totp !== item?.totp) await bw.totp(value.totp);
-    const review = value.review || {};
+    if (!addingCode && totp && totp !== item?.totp) {
+      try { await bw.totp(totp); }
+      catch (error) {
+        // A new login opened from Codes can carry a canonical Steam or custom-length key.
+        if (item || !['invalidTotpSecret', 'unsupportedTotpDigits'].includes(error.messageId) || !canonicalTotpInput(totp)) throw error;
+      }
+    }
+    const review = addingCode ? {} : value.review || {};
     const checkFiling = async () => {
       if (typeof review.favorite !== 'boolean' || (review.folderId !== null && typeof review.folderId !== 'string') ||
           Object.keys(review).some(field => !['folderId', 'favorite'].includes(field))) throw issue('readOnlyLogin');
@@ -55,19 +78,21 @@ async function writeManualLogin(local, session, request) {
     const server = vaultApiSession(account, local, mutate => mutateAccounts(local, mutate), undefined, session);
     const authorize = dispatch => withStateLock(async () => {
       await checkAccount();
-      if (guard && !await vaultItemIsCurrent(local, guard)) throw issue('loginChanged');
+      if (guard && !await vaultItemIsCurrent(local, guard, expectedRaw)) throw issue('loginChanged');
       await validate();
       if (dispatch) dispatched = true;
       return true;
     });
     const confirm = (response, sent) => {
       const id = item?.id ?? response?.id;
-      if (matchesSavedLogin(response, sent, id, item, review)) return response;
+      if (matchesSavedLogin(response, sent, id, item, addingCode ? { fields: true, uris: true } : review)) return response;
       throw issue('loginSaveUnconfirmed');
     };
+    const data = addingCode ? { addTotp: true, uris: item.uris } : !filingOnly && {
+      name: value.name.trim(), username: value.username, password: value.password, notes: value.notes, uris: value.uris,
+    };
     const raw = filingOnly ? await saveLoginFiling(server, item.raw, review.folderId, review.favorite, authorize)
-      : await bw.saveCipher(server, key, item, { name: value.name.trim(), username: value.username,
-      password: value.password, notes: value.notes, totp: value.totp, uris: value.uris, review: { ...review, ...location }, profile }, authorize, confirm);
+      : await bw.saveCipher(server, key, item, { ...data, totp, review: { ...review, ...location }, profile }, authorize, confirm);
 
     async function publish(cipher, expected, inaccessible = false) {
       return withStateLock(async () => {
@@ -75,7 +100,7 @@ async function writeManualLogin(local, session, request) {
         const slot = a + ':c:' + cipher.id, cached = vaultResponse((await local.get(slot))[slot]);
         const next = { a, id: cipher.id, rev: cipher.revisionDate, raw: { edit: cipher.edit },
           reprompt: cipher.reprompt === 1, viewPassword: cipher.viewPassword, placement: cipherPlacement(cipher) };
-        if (expected ? !await vaultItemIsCurrent(local, expected) : !!cached) {
+        if (expected ? !await vaultItemIsCurrent(local, expected, expectedRaw) : !!cached) {
           // A sync can publish the server's response while the request is in flight.
           // Keep newer local revisions or policy changes from another operation.
           if (inaccessible && !cached) return;

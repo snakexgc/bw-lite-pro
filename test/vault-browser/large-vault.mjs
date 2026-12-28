@@ -56,5 +56,77 @@ export async function checkLargeVault(context, popupUrl) {
   assert.equal(await page.evaluate(() => window.copiedValue), items[0].username);
   await lastCard.getByTitle('Edit', { exact: true }).click();
   assert.equal(await page.getByLabel('Username', { exact: true }).inputValue(), items[0].username);
+  // A detached popup uses the real toolbar draft cache. A plain extension tab
+  // would never exercise popupView, even if an editor leaked the setup key.
+  await page.goto(popupUrl + '?popout=1');
+  await page.locator('.nav-codes').click();
+  await page.waitForFunction(async () => (await chrome.storage.session.get('popupView')).popupView?.screen === 'codes');
+  await page.evaluate(secret => {
+    window.exposedSetupKey = false;
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'session' && JSON.stringify(changes.popupView ?? {}).includes(secret)) window.exposedSetupKey = true;
+    });
+  }, seed);
+  await page.locator('#codes-add').click();
+  const lookup = page.locator('#totp-search'), save = page.locator('#totp-add-form [type=submit]');
+  const selected = page.locator('#totp-selected'), create = page.locator('#totp-new');
+  const results = page.locator('#totp-results button[data-id]');
+  await lookup.waitFor();
+  assert.ok(await selected.isHidden());
+  assert.ok(await page.locator('#totp-new-hint').isVisible());
+  assert.ok(await save.isHidden());
+  for (const text of ['Account 385', 'user-385', 'site-385.test', 'SITE-385 user-385']) {
+    await lookup.fill(text);
+    await results.filter({ hasText: 'user-385' }).waitFor();
+    assert.equal(await results.count(), 1, 'all vault entries remain searchable by name, username and URL');
+    assert.ok(await selected.isHidden(), 'a single manual search result still needs an explicit choice');
+  }
+  await lookup.press('Enter');
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute('data-id'), '385');
+  assert.equal(await selected.getAttribute('data-account'), 'personal');
+  assert.ok(await save.isVisible());
+  await page.locator('#totp-change').click();
+  await lookup.fill('Account 000');
+  assert.ok(await results.filter({ hasText: 'user-000' }).isDisabled());
+  await lookup.fill('not-a-login');
+  await lookup.press('Enter');
+  assert.ok(await page.locator('#totp-new-hint').isVisible());
+  assert.ok(await save.isHidden());
+  await create.click();
+  const editor = page.locator('#edit-login');
+  await editor.waitFor();
+  const totp = editor.locator('#save-totp');
+  assert.equal(await totp.inputValue(), '');
+  assert.ok(await totp.evaluate(input => input.required && input.validity.valueMissing));
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await lookup.waitFor();
+  assert.equal(await lookup.inputValue(), 'not-a-login');
+  const key = page.locator('#totp-key');
+  await key.fill('https://invalid.example/');
+  await create.click();
+  await page.locator('#totp-error:not(:empty)').waitFor();
+  assert.ok(await editor.isHidden(), 'a malformed key must be corrected before creating a login');
+  await key.fill(seed);
+  await create.click();
+  await editor.waitFor();
+  assert.equal(await editor.locator('#save-url').inputValue(), '', 'a detached setup has no website to invent');
+  assert.equal(await totp.inputValue(), seed);
+  await editor.locator('#save-account').selectOption('personal');
+  await editor.locator('#save-name').fill('New login');
+  await editor.locator('#save-username').fill('new-user');
+  await editor.locator('#save-password').fill('fixture password');
+  await editor.locator('#save-notes').fill('unsaved note');
+  assert.equal(await page.evaluate(async secret =>
+    JSON.stringify(await chrome.storage.session.get('popupView')).includes(secret), seed), false);
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await lookup.waitFor();
+  assert.equal(await key.inputValue(), seed);
+  assert.equal(await lookup.inputValue(), 'not-a-login');
+  assert.ok(await save.isHidden());
+  assert.equal(await page.evaluate(() => window.exposedSetupKey), false, 'the editor must never put the setup key in a session draft');
+  await page.locator('#totp-cancel').click();
+  await page.locator('.nav-vault').click();
+  await page.waitForFunction(async () => (await chrome.storage.session.get('popupView')).popupView?.screen === 'vault');
   await page.close();
 }

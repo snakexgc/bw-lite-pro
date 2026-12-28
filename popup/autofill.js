@@ -25,7 +25,7 @@ async function fill(item, write, failureMessage = 'noLoginForm', verified = fals
     if (!kind) return status(t(failureMessage));
     if (!await guard()) return status(t('vaultLockedDuringFill'));
     await markUsed(item);
-    if (code && kind !== 'register' && await guard()) await navigator.clipboard.writeText(code);
+    if (code && kind !== 'register' && kind !== 'marked' && await guard()) await navigator.clipboard.writeText(code);
     window.close();
   } catch (error) { status(errorText(error)); }
 }

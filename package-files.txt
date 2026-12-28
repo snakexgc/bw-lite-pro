@@ -14,6 +14,8 @@ i18n
 _locales
 vendor/argon2.umd.min.js
 vendor/hash-wasm.LICENSE
+vendor/jsqr.js
+vendor/jsqr.LICENSE
 vendor/public_suffix_list.js
 vendor/bitwarden-blob-deps.js
 vendor/cborg.LICENSE

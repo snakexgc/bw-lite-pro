@@ -6,7 +6,7 @@ import { editorSection } from './editor-layout.js';
 // The captured form and the vault item have different lifetimes. Return only
 // changed vault fields so an unrelated edit never copies a saved secret to a draft.
 export function loginReviewFields({ h, field: wrapField, t, item, values, capturedUrl, options,
-  remember = () => {}, manual = false, cipherType = 1 }) {
+  remember = () => {}, manual = false, cipherType = 1, requireTotp = false }) {
   const field = (label, control) => {
     control.ariaLabel = label;
     return wrapField(label, control);
@@ -74,6 +74,7 @@ export function loginReviewFields({ h, field: wrapField, t, item, values, captur
   const filingOnly = manual && item?.raw?.edit === false;
   const totp = input('save-totp', saved('totp', ''), 'password');
   totp.disabled = hidden;
+  totp.required = requireTotp;
   totp.placeholder = t(hidden ? 'orgHidden' : 'totpPlaceholder');
   const showTotp = action(t('show'), () => {
     totp.type = totp.type === 'password' ? 'text' : 'password';

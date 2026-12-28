@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { checkVaultCards } from './vault-browser/cards.mjs';
 import { checkSiteAutofill } from './vault-browser/autofill.mjs';
+import { checkFieldMenus } from './vault-browser/field-menus.mjs';
+import { checkTotpScan } from './vault-browser/totp-scan.mjs';
 import { checkLargeVault } from './vault-browser/large-vault.mjs';
 import { checkCodes } from './vault-browser/codes.mjs';
 import { checkBlobEditor } from './vault-browser/blob-editor.mjs';
@@ -21,6 +23,8 @@ try {
   const popupUrl = await worker.evaluate(extensionPopupUrl);
   await checkVaultCards(context, popupUrl);
   await checkSiteAutofill(context, worker);
+  await checkFieldMenus(context, worker);
+  await checkTotpScan(context, worker, popupUrl);
   await checkLargeVault(context, popupUrl);
   await checkBlobEditor(context, popupUrl);
   await checkCodes(context, popupUrl);

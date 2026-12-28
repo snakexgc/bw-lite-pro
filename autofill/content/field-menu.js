@@ -14,7 +14,7 @@
     menu = menuFor = null;
   };
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-  function showMenu(field, logins, expectedRoot, kind, otp, expectedFallbackPassword) {
+  function showMenu(field, logins, expectedRoot, kind, otp, expectedFallbackPassword, binding) {
     const r = field.getBoundingClientRect(), href = location.href;
     const viewport = window.visualViewport;
     const viewLeft = viewport?.offsetLeft ?? 0, viewTop = viewport?.offsetTop ?? 0;
@@ -111,6 +111,13 @@
           return;
         }
         closeMenu();
+        if (binding) {
+          if (href !== location.href || !await globalThis.bwliteFieldMap.current(binding)) return;
+          const marked = { username: !!binding.username, password: !!binding.password };
+          const c = await chrome.runtime.sendMessage({ bwliteFillKey: l.k, marked, href, documentToken: globalThis.bwliteFillDocument }).catch(() => null);
+          if (c) await globalThis.bwliteFillMarked(binding, c.username, c.password);
+          return;
+        }
         const group = forms.analyze(field, { focusFallback: true });
         if (href !== location.href || group?.root !== expectedRoot || group.kind !== kind || !globalThis.bwliteSafeAction(group)) return;
         if (expectedFallbackPassword !== (group.focusFallback ? group.pw : null)) return;
@@ -175,25 +182,30 @@
     if (!refresh && f === menuFor) return;
     if (f !== menuFor) closeMenu();
     if (globalThis.origin === 'null' || !(f instanceof HTMLInputElement)) return;
+    const request = ++menuRequest, href = location.href;
+    const mapping = await globalThis.bwliteFieldMap.resolve();
+    if (request !== menuRequest || href !== location.href || !f.isConnected || f.getRootNode().activeElement !== f) return;
+    const binding = mapping && (f === mapping.username || f === mapping.password) ? mapping : null;
     const group = forms.analyze(f, { focusFallback: true });
     const targets = group?.fillTargets;
-    const isOtp = targets?.otps.includes(f);
+    const isOtp = !binding && targets?.otps.includes(f);
     if (isOtp && document.hidden) return closeMenu();
     const otp = isOtp && (targets.otps.length > 1 ? targets.otps.length : f.maxLength >= 6 && f.maxLength < 8 ? 6 : true);
-    const passwords = targets && globalThis.bwliteSafeAction(group) && (f === targets.user || targets.passwords.includes(f) || isOtp);
+    const passwords = binding || (targets && globalThis.bwliteSafeAction(group) &&
+      (isOtp || (!mapping && (f === targets.user || targets.passwords.includes(f)))));
     const passkeyHint = f.autocomplete?.toLowerCase().trim().split(/\s+/).at(-1) === 'webauthn';
-    const loginField = passwords && (group.kind === 'login' || (group.kind === 'username' && group.autoFillable));
+    const loginField = binding || (passwords && (group.kind === 'login' || (group.kind === 'username' && group.autoFillable)));
     const webauthn = !isOtp && (passkeyHint || loginField) && globalThis.bwlitePasskeyChoices;
     if (!passwords && !webauthn) return closeMenu();
-    const username = group?.focusFallback ? '' : targets?.user?.value || (group?.fixedUsers.length === 1 ? group.fixedUsers[0].value : '');
-    const request = ++menuRequest, href = location.href;
+    const username = binding ? binding.username?.value || '' : group?.focusFallback ? '' :
+      targets?.user?.value || (group?.fixedUsers.length === 1 ? group.fixedUsers[0].value : '');
     const [passkeys, logins] = await Promise.all([webauthn ? webauthn().catch(() => []) : [],
       passwords ? chrome.runtime.sendMessage({ bwliteMenu: true, otp, href, documentToken: globalThis.bwliteFillDocument, username: username.slice(0, 512) }).catch(() => []) : []]);
     if (href !== location.href || !f.isConnected || f.getRootNode().activeElement !== f || request !== menuRequest) return;
     const rows = [...passkeys, ...(logins || [])];
     if (!rows.length) return closeMenu();
     closeMenu();
-    showMenu(f, rows, group?.root, group?.kind, otp, group?.focusFallback ? group.pw : null);
+    showMenu(f, rows, group?.root, group?.kind, otp, group?.focusFallback ? group.pw : null, binding);
   }
   globalThis.bwliteRefreshPasskeys = () => {
     let f = document.activeElement;

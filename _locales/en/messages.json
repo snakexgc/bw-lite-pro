@@ -302,6 +302,17 @@
   "autofillCommand": {
     "message": "Fill the top login for this site"
   },
+  "fieldMarkUsername": { "message": "Set as username field" },
+  "fieldMarkPassword": { "message": "Set as password field" },
+  "fieldMarkClear": { "message": "Clear field assignments for this page" },
+  "fieldMarkedUsername": { "message": "Username field set. You can also set the password field or fill using the extension." },
+  "fieldMarkedPassword": { "message": "Password field set. You can also set the username field or fill using the extension." },
+  "fieldMarksCleared": { "message": "Field assignments cleared for this page." },
+  "fieldMarkInvalid": { "message": "Right-click a visible, editable login field and try again." },
+  "fieldMarkPasswordOnly": { "message": "Choose a password field. If the password is visible, hide it first." },
+  "fieldMarkUsernameOnly": { "message": "Choose a username field. A password field can’t be used for a username." },
+  "fieldMarkAmbiguous": { "message": "Several fields look the same. Choose a field that can be identified uniquely." },
+  "fieldMarkFailed": { "message": "Could not save the field settings for this page. Check your browser storage and try again." },
   "vault": {
     "message": "Vault"
   },
@@ -337,7 +348,27 @@
   },
   "navCodes": { "message": "Codes" },
   "codesSearch": { "message": "Search names, usernames or websites" },
-  "codesEmpty": { "message": "No codes yet. Edit a login in Vault and add an authenticator key to see its codes here." },
+  "codesEmpty": { "message": "No codes yet. Choose Add TOTP to enter a key or right-click a QR code on a website." },
+  "scanTotpQr": { "message": "Scan QR code to add TOTP" },
+  "codesAdd": { "message": "Add TOTP" },
+  "codesKey": { "message": "Authenticator key" },
+  "codesKeyHint": { "message": "Enter a key or otpauth link, or paste a QR image" },
+  "codesChooseQr": { "message": "Choose QR image" },
+  "codesQrFailed": { "message": "No valid TOTP QR code found. Make sure the whole code is visible, choose an image or enter the key." },
+  "codesNew": { "message": "New login" },
+  "codesExisting": { "message": "Use an existing login" },
+  "codesPickLogin": { "message": "Choose an existing login or create a new one." },
+  "codesChange": { "message": "Change" },
+  "codesSelected": { "message": "Selected login" },
+  "codesRecommended": { "message": "Suggested for this site" },
+  "codesSiteMatches": { "message": "Logins for this site" },
+  "codesNewHint": { "message": "No login selected. You can create one." },
+  "codesMore": { "message": "Show more logins" },
+  "codesUnavailableLogin": { "message": "Unavailable" },
+  "codesBind": { "message": "Link code" },
+  "codesConfigured": { "message": "Already configured" },
+  "codesAlreadySet": { "message": "This login already has a key. Edit the login in Vault to replace it." },
+  "codesAdded": { "message": "Verification code added" },
   "codesCurrent": { "message": "Current" },
   "codesNext": { "message": "Next" },
   "codesCopyCurrent": { "message": "Copy current code" },
@@ -668,7 +699,7 @@
     "message": "Vault locked; unlock it before filling"
   },
   "noLoginForm": {
-    "message": "No compatible form with a safe destination was found"
+    "message": "No safe matching form found. Right-click the login fields to set or clear their assignments."
   },
   "vaultLockedDuringFill": {
     "message": "Vault locked before filling finished"

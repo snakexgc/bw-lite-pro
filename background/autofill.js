@@ -3,6 +3,7 @@ import { fillTab, findFillSites, loginsBySite } from '../autofill/inject.js';
 import { http, https, local, session } from './platform.js';
 import { autoFillSettings, forSite, markUsed, readSelected, sameAutoFillPolicy, stateVersion, vault } from './vault.js';
 import { vaultItemIsCurrent } from '../vault/cache.js';
+import { getFieldRule } from './field-menus.js';
 
 function hasSavedOrigin(item, url) {
   const origin = new URL(url).origin;
@@ -39,7 +40,7 @@ async function autoLogin(sender, request) {
   const href = await fillLocation(sender, request.href, request.documentToken);
   if (!href) return null;
   const v = await vault(), version = v.version;
-  if (!v.autoFill) return null;
+  if (!v.autoFill || await getFieldRule(href, true)) return null;
   const page = new URL(href);
   const candidates = v.items.filter(item => bw.matchesAutoFill(item, page, v.autoFillMatch));
   if (candidates.length !== 1 || candidates[0].reprompt) return null;
@@ -109,7 +110,7 @@ async function menu(sender, username, otp) {
   return rows.slice(0, 8);
 }
 
-async function fillFromMenu(k, sender, otp) {
+async function fillFromMenu(k, sender, otp, marked) {
   const v = await vault();
   const version = v.version;
   const item = v.items.find((i) => `${i.a}:${i.id}` === k);
@@ -120,6 +121,13 @@ async function fillFromMenu(k, sender, otp) {
     const value = await selectedOtp(item, v, otp);
     if (!value || !await markUsed(item, version) || !await value.current()) return null;
     return { code: value.code };
+  }
+  if (marked) {
+    const selected = marked.password ? await readSelected(item, 'password', v) : null;
+    if ((marked.password && !selected) || !await markUsed(item, version)) return null;
+    if (selected ? !await selected.current() : !await vaultItemIsCurrent(local, item)) return null;
+    if (version !== stateVersion) return null;
+    return { username: marked.username ? item.username : '', password: selected?.data.password || '' };
   }
   const selected = await readSelected(item, 'fill', v);
   if (!selected) return null;

@@ -10,6 +10,8 @@ import { clearPasskeys, passkey, passkeysEnabled } from './passkeys.js';
 import { inTab, submitted } from './login-capture.js';
 import { validPasskeyOptions } from './passkey-options.js';
 import { generatorHistory } from './generator-history.js';
+import { getFieldRule } from './field-menus.js';
+import { deliverTotpScan } from './totp-scan.js';
 import { autoLogin, fillFromMenu, fillLocation, menu } from './autofill.js';
 import { saveWithPopupView, storePopupView } from './popup-view.js';
 
@@ -19,6 +21,10 @@ const documentPasskeyPolicy = chrome.runtime.getManifest?.().permissions.include
 // A toolbar popup goes away as soon as it loses focus. Its messages enter the
 // shared account lock here so an accepted write can finish after the popup closes.
 export function handleMessage(m, sender, reply) {
+  if (m?.bwliteTakeTotpScan) {
+    deliverTotpScan(m, sender, reply);
+    return false;
+  }
   const senderOrigin = (() => {
     if (!sender?.tab || !Number.isInteger(sender.tab.id) || typeof sender.origin !== 'string' || typeof sender.url !== 'string') return false;
     try { return new URL(sender.url).origin === sender.origin; } catch { return false; }
@@ -46,8 +52,10 @@ export function handleMessage(m, sender, reply) {
     : m?.bwliteCommitPending && toolbarSender(sender) ? commitPendingSave(local, session, m.bwliteCommitPending)
     : m?.bwlitePendingDraft && toolbarSender(sender) ? updatePendingDraft(session, m.bwlitePendingDraft.id, m.bwlitePendingDraft.draft).then(ok => ({ ok }))
     : m?.bwliteAuto && webSender ? inTab(sender.tab.id, () => autoLogin(sender, m.bwliteAuto))
+    : (m?.bwliteFields === true || Array.isArray(m?.bwliteFields)) && webSender && typeof m.href === 'string'
+      ? fillLocation(sender, m.href, m.documentToken).then(href => href ? getFieldRule(href, m.bwliteFields) : { username: -1 })
     : m?.bwliteMenu === true && webSender ? fillLocation(sender, m.href, m.documentToken).then(href => href ? menu({ ...sender, url: href }, m.username, m.otp) : [])
-    : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && webSender ? fillLocation(sender, m.href, m.documentToken).then(href => href ? fillFromMenu(m.bwliteFillKey, { ...sender, url: href }, m.otp) : null)
+    : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && webSender ? fillLocation(sender, m.href, m.documentToken).then(href => href ? fillFromMenu(m.bwliteFillKey, { ...sender, url: href }, m.otp, m.marked) : null)
     : m?.bwliteSubmit && webSender ? inTab(sender.tab.id, () => submitted(sender, m.bwliteSubmit, m.href)).then(() => null)
     : m?.bwliteUsed && typeof m.bwliteUsed.a === 'string' && m.bwliteUsed.a.length < 65
       && typeof m.bwliteUsed.id === 'string' && m.bwliteUsed.id.length < 200 ? markUsed(m.bwliteUsed)

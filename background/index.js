@@ -1,6 +1,7 @@
 import { setBrowserAutofillOverride } from '../autofill/browser-settings.js';
 import { restorePendingSaves } from '../vault/pending-saves.js';
 import { handleAutofillCommand } from './autofill.js';
+import { registerFieldMenus } from './field-menus.js';
 import { inTab } from './login-capture.js';
 import { handleMessage } from './messages.js';
 import { clearPasskeys } from './passkeys.js';
@@ -11,10 +12,11 @@ import { badge, reconcileSaveReminder, refreshSaveReminder } from './toolbar.js'
 import { clearOldSession } from './vault.js';
 
 registerVaultSync();
+registerFieldMenus();
 
 // Only extension pages and the worker need access to the account and vault stores.
-for (const store of [local, session]) {
-  store.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => {});
+for (const store of [local, session, chrome.storage.sync]) {
+  store?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => {});
 }
 
 // A vault read retries any transient storage failure.

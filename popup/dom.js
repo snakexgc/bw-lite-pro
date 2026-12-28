@@ -15,7 +15,8 @@ const field = (label, el) => h('label', {}, label, el);
 
 const brand = () => h('span', { className: 'brand' }, 'bw lite+');
 
-const title = (text) => h('h1', {}, text, h('span', { className: 'inline' }, themeButton(), openInWindowButton(h)));
+const title = (text, allowPopout = true) => h('h1', {}, text,
+  h('span', { className: 'inline' }, themeButton(), allowPopout && openInWindowButton(h)));
 
 // Night (default) / day toggle; the choice is a per-browser convenience, so localStorage is enough.
 const currentTheme = () => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';

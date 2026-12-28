@@ -5,6 +5,12 @@ import { vaultView } from './vault-list.js';
 
 const pageUrl = tab => /^https?:\/\//i.test(tab?.url) && !tab.pendingUrl ? tab.url : null;
 
+// A scan opens its own window. Its source is a matching hint for this draft
+// only, never an autofill target. Manual setup uses the toolbar's current page.
+export function totpPageUrl(draft = {}) {
+  return Object.hasOwn(draft, 'pageUrl') ? draft.pageUrl : popup.pageUrl ?? null;
+}
+
 export function setTab(tab, sites = []) {
   const url = pageUrl(tab);
   const changed = popup.tab?.id !== tab?.id || popup.tab?.windowId !== tab?.windowId ||

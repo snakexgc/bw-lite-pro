@@ -44,6 +44,22 @@ Click the card to copy the current code or click **Next** to copy the code for t
 
 If a login requires a master password re-prompt, verify it to reveal that card. It hides again when you scroll it out of view, change the search or leave **Codes**. Codes are generated locally from the saved key. The display also supports imported Steam Guard keys and custom TOTP lengths from 1 to 10 digits.
 
+### Add a verification code
+
+Right-click the setup QR code on a website and choose **Scan QR code to add TOTP**. Keep the entire code visible. The extension opens a review window and fills in the service and account when available. Unlock the vault if prompted.
+
+You can also open **Codes → Add TOTP**. Enter the Base32 setup key or an `otpauth://totp/` link, choose a QR image (PNG, JPEG or WebP), or paste an image into the form. The key field also accepts Steam Guard keys with the `steam://` prefix. QR scanning accepts individual TOTP setup links. Other links, counter-based HOTP codes and bulk transfer QR codes are rejected.
+
+1. Review the code and login. A single matching login for the current website is suggested automatically. With several matches, the extension preselects a login only if its username uniquely matches the account in the QR code or setup link. Check the vault and username, then choose **Link code** to confirm.
+2. To choose another login, click **Change**. If none was selected, search directly by name, username or website across unlocked vaults. Choose a result and click **Link code**. Logins that already have a code cannot be overwritten here. To replace a key, edit the login in **Vault**.
+3. If you have no matching login, choose **New login**. The full vault editor opens with the service name, username and authenticator key from the setup code when available. Enter the key here if you skipped it earlier. You can fill in or generate a password, edit websites, choose a vault and folder, add notes or custom fields, and set the usual login options. Choose **Save** to create the login and return to **Codes**. **Cancel** returns to the original search and setup key without saving the editor changes.
+
+The website defaults to the original page address and path, excluding URL credentials, query strings and fragments, just like a captured login. If setup runs without a source page, the website is blank. Review this address and add the sign-in page if it differs from the setup page. The extension keeps this editor in memory only. Closing the popup discards the unsaved setup.
+
+Complete any master password prompt. The saved key travels with the encrypted vault item. Confirm the current code with the website to finish setup.
+
+If a site blocks its context menu, the image is partially hidden, or an embedded frame prevents scanning, use the setup key or choose an image instead.
+
 ## Use a website passkey
 
 When a website offers to create a passkey, choose **Save here** beside a matching login or **Save as new login**. The passkey syncs through your vault and can also be used in Bitwarden’s official apps. The next time the site asks for it, select the account in the extension. Choose **Use device or security key** to use your browser’s passkey options, including a phone or hardware key.

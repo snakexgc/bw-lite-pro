@@ -84,7 +84,8 @@ async function saveEditedLogin(a, item, value, key) {
   if (item) item.pendingManualSave = pending;
   try {
     const reply = await chrome.runtime.sendMessage({ bwliteSaveLogin: { accountId: a.id, server, protectedKey, viewId: currentViewId(),
-      item: guard, value: value.partial ? { partial: true, review } : { name, username, password, notes, totp, uris, review } } }).catch(() => null);
+      item: guard, value: value.addTotp ? { addTotp: true, totp }
+        : value.partial ? { partial: true, review } : { name, username, password, notes, totp, uris, review } } }).catch(() => null);
     let current = false;
     if (reply?.ok || reply?.savedLogin || pending.changed) {
       try {

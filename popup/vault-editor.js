@@ -2,7 +2,8 @@ import { brand, field, h, run, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
 import { deleteItem, itemIsCurrent, loadItem, saveEditedLogin, saveItem } from './vault-actions.js';
 import { local, mode, popup } from './state.js';
-import { showEditorView, showRememberedView } from './navigation.js';
+import { showEditorView, showRememberedView, showView } from './navigation.js';
+import { parseTotpInput } from '../platform/totp-import.js';
 import { editorAccount } from './view-session.js';
 import { acct, keyIsCurrent, unlocked } from './accounts.js';
 import * as bw from '../platform/bitwarden.js';
@@ -62,7 +63,7 @@ function repromptView(i, next, label = t('masterPasswordFor', i.name || t('thisL
   }, mode === 'pk' ? () => answer(CANCEL) : cancel, route);
 }
 
-async function editView(item, accountId, resume) {
+async function editView(item, accountId, resume, totpSetup) {
   const target = !item && unlocked().length > 1 && h('select', { id: 'save-account' }, unlocked().map(a => h('option', { value: a.id }, a.label)));
   if (target && accountId) target.value = accountId;
   const owner = () => acct(item?.a || (target ? target.value : unlocked()[0]?.id));
@@ -78,22 +79,23 @@ async function editView(item, accountId, resume) {
   if (resume?.stamp !== undefined && resume.stamp !== stamp) throw new Error(t('loginChanged'));
   if (item && !await itemIsCurrent(item, initialKey)) throw new Error(t('loginChanged'));
   if (!await keyIsCurrent(account.id, initialKey) || before !== popup.viewVersion) return;
-  if (!item && metadata && !allowedItemType(metadata, 1)) {
+  const blocked = !item && metadata && !allowedItemType(metadata, 1);
+  if (blocked && !totpSetup) {
     const alternate = types.findIndex((_, type) => type > 1 && allowedItemType(metadata, type));
     if (alternate < 0) throw new Error(t('vaultTypeUnavailable'));
     return (await import('./typed-editor.js')).editTypedItem(null, null, alternate, account.id);
   }
   const initial = { name: item ? item.name : resume?.host ?? (popup.host || ''), username: item?.username || '', password: item?.password || '' };
-  const draft = resume?.draft || {};
+  const draft = totpSetup ? { name: totpSetup.name, username: totpSetup.username, review: { totp: totpSetup.totp } } : resume?.draft || {};
   const name = h('input', { id: 'save-name', value: draft.name ?? initial.name, required: true });
   const user = h('input', { id: 'save-username', value: draft.username ?? initial.username, spellcheck: false });
   const hidden = item?.viewPassword === false;
   const pass = h('input', { id: 'save-password', type: 'password', disabled: hidden, value: draft.password ?? initial.password, placeholder: hidden ? t('orgHidden') : null });
   const readOnly = item?.raw.edit === false;
-  const site = resume?.site ?? (popup.host ? new URL(popup.tab.url).origin : '');
+  const site = totpSetup?.site ?? resume?.site ?? (popup.host ? new URL(popup.tab.url).origin : '');
   const remember = () => form.dispatchEvent(new Event('draftchange'));
   const extra = loginReviewFields({ h, field, t, item, values: draft.review || {}, capturedUrl: site, options,
-    manual: true, remember });
+    manual: true, requireTotp: !!totpSetup, remember });
   const { credentials, favorite, personalFiling, placement, sections } = extra.editor;
   let generatedFor = draft.generatedFor, unconfirmed = false;
   let selection = 0;
@@ -115,9 +117,14 @@ async function editView(item, accountId, resume) {
       const [options, state] = await Promise.all([readLoginOptions(local, a.id, key), local.get(slot)]);
       if (!target.isConnected || order !== selection || owner() !== a || popup.keys[a.id] !== key) return;
       const metadata = state[slot];
-      if (metadata && !allowedItemType(metadata, 1)) return editView(null, a.id);
-      const next = (await import('./typed-editor.js')).itemTypePicker(1, () => owner()?.id, metadata, message => { err.textContent = message; });
-      form.querySelector('#save-type')?.closest('label')?.replaceWith(next);
+      if (metadata && !allowedItemType(metadata, 1)) {
+        if (totpSetup) throw new Error(t('vaultTypeUnavailable'));
+        return editView(null, a.id);
+      }
+      if (!totpSetup) {
+        const next = (await import('./typed-editor.js')).itemTypePicker(1, () => owner()?.id, metadata, message => { err.textContent = message; });
+        form.querySelector('#save-type')?.closest('label')?.replaceWith(next);
+      }
       extra.setOptions(options);
       btn.disabled = unconfirmed;
       remember();
@@ -125,13 +132,17 @@ async function editView(item, accountId, resume) {
   });
   const btn = h('button', { type: 'submit', className: 'primary' }, t('save'));
   const err = h('p', { id: 'edit-login-error', className: 'err', role: 'alert' });
+  if (blocked) {
+    btn.disabled = true;
+    err.textContent = t('vaultTypeUnavailable');
+  }
   // second click confirms; the item goes to the server's trash
   const del = h('button', {
     type: 'button', className: 'danger', title: t('deleteHint'),
     onclick: () => (del.textContent === t('confirmAction') ? run(del, err, () => deleteItem(item)) : (del.textContent = t('confirmAction'))),
   }, t('deleteButton'));
   const controls = h('fieldset', { className: 'review-advanced' });
-  const cancel = h('button', { type: 'button', onclick: vaultView }, t('cancel'));
+  const cancel = h('button', { type: 'button', onclick: totpSetup?.onCancel ?? vaultView }, t('cancel'));
   const form = h('form', { id: 'edit-login', className: 'vault-editor', autocomplete: 'off',
     onsubmit: (e) => {
       e.preventDefault();
@@ -150,12 +161,13 @@ async function editView(item, accountId, resume) {
         const value = { name: name.value.trim(), username: user.value, password: pass.value,
           notes: review.notes ?? item?.notes ?? '', totp: review.totp?.trim() ?? item?.totp ?? '', review };
         if (!value.name) throw new Error(t('nameRequired'));
+        if (totpSetup) value.totp = review.totp = parseTotpInput(value.totp).totp;
         if (review.uris) review.uris = review.uris.map(row => ({ ...row, uri: row.uri.trim() })).filter(row => row.uri);
         value.uris = review.uris?.map(row => row.uri) ?? item?.uris ?? (site ? [site] : []);
         controls.disabled = cancel.disabled = del.disabled = true;
         try {
           if (!await saveItem(a, item, value)) throw new Error(t('vaultClosedDuringSave'));
-          if (form.isConnected) await vaultView();
+          if (form.isConnected) await (totpSetup?.onSaved ?? vaultView)();
         } catch (error) {
           if (error.unconfirmed) unconfirmed = true;
           if (!error.savedLogin) throw error;
@@ -169,7 +181,10 @@ async function editView(item, accountId, resume) {
     pass.type = pass.type === 'password' ? 'text' : 'password';
     show.textContent = t(pass.type === 'password' ? 'show' : 'hidePassword');
   } }, t('show'));
-  const typePicker = !item && (await import('./typed-editor.js')).itemTypePicker(1, () => owner()?.id, metadata, message => { err.textContent = message; });
+  // Only login items can store an authenticator key.
+  const typePicker = totpSetup
+    ? field(t('vaultItemType'), h('select', { id: 'save-type', disabled: true }, h('option', { value: '1' }, t('loginItem'))))
+    : !item && (await import('./typed-editor.js')).itemTypePicker(1, () => owner()?.id, metadata, message => { err.textContent = message; });
   if (popup.viewVersion !== before) return;
   const itemDetails = editorSection(t('editorItemDetails'), favorite, typePicker, field(t('nameLabel'), name),
     target && field(t('vault'), target), placement);
@@ -207,9 +222,11 @@ async function editView(item, accountId, resume) {
   }
   const history = item ? loginHistoryView(item, async () => (await loadItem(item, 'history')).history) : [];
   const accountTag = item && popup.accounts.length > 1 && h('p', { className: 'muted' }, vaultTag(item.a));
-  form.append(editorBody(title(item ? t('editLogin') : t('addLogin')), [personalFiling, controls, ...history], accountTag),
+  form.append(editorBody(title(item ? t('editLogin') : t('addLogin'), !totpSetup), [personalFiling, controls, ...history], accountTag),
     editorActions(err, btn, cancel, item && itemShareButton(item, shares?.get(item), true), item && canDeleteLogin(item.raw) && del));
-  showEditorView(form, () => {
+  // A setup key passed in from Codes must never enter the resumable editor cache.
+  if (totpSetup) showView(form);
+  else showEditorView(form, () => {
     const values = { name: name.value, username: user.value, password: pass.value };
     const draft = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== initial[key]));
     return { screen: 'editor', type: 1, account: editorAccount(owner()), itemId: item?.id, rev: item?.rev, uriStamp: item?.uriStamp, stamp,

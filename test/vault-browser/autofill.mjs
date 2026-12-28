@@ -125,14 +125,14 @@ async function checkPortalAutofill(context, worker) {
   const storeAccess = await worker.evaluate(async href => {
     const [tab] = await chrome.tabs.query({ url: href });
     const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: async () => {
-      return Promise.all(['local', 'session'].map(async area => {
+      return Promise.all(['local', 'session', 'sync'].map(async area => {
         try { await chrome.storage[area].get('non-sensitive-test-key'); return true; }
         catch { return false; }
       }));
     } });
     return frame.result;
   }, portal);
-  assert.deepEqual(storeAccess, [false, false], 'ordinary content scripts cannot read either extension vault store');
+  assert.deepEqual(storeAccess, [false, false, false], 'content scripts cannot read vault stores or synced field rules directly');
   const fillPopup = await openSitePopup(context, worker);
   const suggestions = region(fillPopup, 'Autofill suggestions');
   const all = region(fillPopup, 'All items');

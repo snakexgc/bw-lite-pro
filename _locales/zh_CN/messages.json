@@ -302,6 +302,17 @@
   "autofillCommand": {
     "message": "填充此网站的首选登录项"
   },
+  "fieldMarkUsername": { "message": "指定为用户名框" },
+  "fieldMarkPassword": { "message": "指定为密码框" },
+  "fieldMarkClear": { "message": "清除此页指定" },
+  "fieldMarkedUsername": { "message": "已指定用户名框。你可以继续指定密码框，或使用扩展填充。" },
+  "fieldMarkedPassword": { "message": "已指定密码框。你可以继续指定用户名框，或使用扩展填充。" },
+  "fieldMarksCleared": { "message": "已清除此页的输入框指定。" },
+  "fieldMarkInvalid": { "message": "请右键点击可见、可编辑的登录输入框后重试。" },
+  "fieldMarkPasswordOnly": { "message": "请选择密码输入框。如果密码已显示，请先隐藏密码。" },
+  "fieldMarkUsernameOnly": { "message": "请选择用户名输入框。密码框不能指定为用户名框。" },
+  "fieldMarkAmbiguous": { "message": "页面上有多个相似的输入框，无法唯一识别。请选择其他输入框。" },
+  "fieldMarkFailed": { "message": "无法保存此页的输入框设置。请检查浏览器存储空间后重试。" },
   "vault": {
     "message": "密码库"
   },
@@ -337,7 +348,27 @@
   },
   "navCodes": { "message": "验证码" },
   "codesSearch": { "message": "搜索名称、用户名或网站" },
-  "codesEmpty": { "message": "暂无验证码。在密码库中编辑登录项，添加验证器密钥后，验证码就会显示在这里。" },
+  "codesEmpty": { "message": "暂无验证码。点击“添加 TOTP”输入密钥，也可以右键扫描网页上的二维码。" },
+  "scanTotpQr": { "message": "扫描二维码添加 TOTP" },
+  "codesAdd": { "message": "添加 TOTP" },
+  "codesKey": { "message": "验证器密钥" },
+  "codesKeyHint": { "message": "输入密钥、otpauth 链接，或粘贴二维码图片" },
+  "codesChooseQr": { "message": "选择二维码图片" },
+  "codesQrFailed": { "message": "未识别到有效的 TOTP 二维码。请确保二维码完整可见，或选择图片、手动输入密钥。" },
+  "codesNew": { "message": "新建登录项" },
+  "codesExisting": { "message": "绑定已有登录项" },
+  "codesPickLogin": { "message": "请选择要绑定的登录项，或新建登录项。" },
+  "codesChange": { "message": "更换" },
+  "codesSelected": { "message": "已选登录项" },
+  "codesRecommended": { "message": "当前网站推荐" },
+  "codesSiteMatches": { "message": "匹配当前网站的登录项" },
+  "codesNewHint": { "message": "未选中登录项，可新建后保存。" },
+  "codesMore": { "message": "显示更多登录项" },
+  "codesUnavailableLogin": { "message": "无法绑定" },
+  "codesBind": { "message": "确认绑定" },
+  "codesConfigured": { "message": "已有验证码" },
+  "codesAlreadySet": { "message": "该登录项已有验证器密钥。如需更换，请在密码库中编辑该登录项。" },
+  "codesAdded": { "message": "已添加验证码" },
   "codesCurrent": { "message": "当前" },
   "codesNext": { "message": "下一个" },
   "codesCopyCurrent": { "message": "复制当前验证码" },
@@ -668,7 +699,7 @@
     "message": "密码库已锁定，请先解锁再填充"
   },
   "noLoginForm": {
-    "message": "当前页面没有提交目标安全且适合此登录项的表单"
+    "message": "未找到可安全填充的表单。右键点击登录输入框，可指定用户名框、密码框或清除此页指定。"
   },
   "vaultLockedDuringFill": {
     "message": "填充完成前密码库已锁定"

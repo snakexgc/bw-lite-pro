@@ -1,5 +1,5 @@
 import { loginTypeAllowed } from './item-types.js';
-import { b64, clearKey, decrypt, encrypt, protocolError, unb64, wrapVaultKey } from '../platform/crypto.js';
+import { b64, clearKey, decrypt, encrypt, protocolError, sha256, unb64, wrapVaultKey } from '../platform/crypto.js';
 import { activeLogin } from './login-details.js';
 import { cipherBlob, openCipherBlob, sealCipherBlob } from './cipher-blob.js';
 import { vaultKeyId } from '../platform/cose.js';
@@ -49,10 +49,14 @@ async function saveCipher(s, userKey, item, v, authorize, confirm) {
   if (!v || !Array.isArray(v.uris)) throw protocolError('invalidLoginUrls', 'Login URLs are invalid');
   const c = item ? structuredClone(item.raw) : { type: 1, organizationId: null, folderId: null, favorite: false, reprompt: 0, login: {} };
   const org = v.review?.organizationId, changeOwner = !!org && !c.organizationId;
+  const addTotp = !!item && v.addTotp === true;
+  if (addTotp && (c.viewPassword === false || changeOwner)) throw protocolError('readOnlyLogin', 'This login is read-only');
   if (org && c.organizationId && c.organizationId !== org) throw protocolError('invalidLoginLocation', 'The selected owner is unavailable');
   let key = item?.key || userKey, generated, ownerKey;
   try {
     const blob = sealed && await openCipherBlob(sealed, key, decrypt, unb64, 'login');
+    if (addTotp && (blob ? blob.typeData.totp : c.login?.totp))
+      throw protocolError('codesAlreadySet', 'This login already has an authenticator key');
     const organizationId = org || c.organizationId;
     if (changeOwner && c.attachments?.some(a => !a.key)) throw protocolError('legacyAttachmentShare', 'This attachment must be migrated before sharing');
     if (organizationId) ownerKey = await loginOrganizationKey(v.profile, userKey, organizationId);
@@ -61,7 +65,7 @@ async function saveCipher(s, userKey, item, v, authorize, confirm) {
       generated = crypto.getRandomValues(new Uint8Array(64));
       if (item) await rotateCipher(c, key, generated);
       key = generated;
-    } else if (c.viewPassword !== false) {
+    } else if (!addTotp && c.viewPassword !== false) {
       await rewrapAttachments(c.attachments, key);
       if (!sealed) {
         if (!v.review?.fields) await rotateCipher(c.fields, key, key);
@@ -69,15 +73,29 @@ async function saveCipher(s, userKey, item, v, authorize, confirm) {
         if (!v.passkey && !v.review?.removePasskey) await rotateCipher(c.login?.fido2Credentials, key, key);
       }
     }
-    c.key = await wrapVaultKey(key, ownerKey ?? userKey);
+    if (!addTotp || generated) c.key = await wrapVaultKey(key, ownerKey ?? userKey);
     c.organizationId = organizationId;
     c.encryptedByKeyId = await vaultKeyId(ownerKey ?? userKey);
 
-    if (blob) updateLoginBlob(blob, c, item, v);
+    if (addTotp) {
+      if (blob) blob.typeData.totp = v.totp;
+      else {
+        // Preserve ciphertext on keyed logins. A keyless login is rotated above
+        // and now needs checksums for every URI. Never sign an unverified URI.
+        if (!c.login || (c.login.uri && !c.login.uris?.length) ||
+            ((generated || useBlob) && (c.login.uris?.length ?? 0) !== item.uris.length))
+          throw protocolError('vaultUnsupportedEdit', 'Login URLs cannot be preserved');
+        c.login.totp = await encrypt(v.totp, key);
+        if (generated && !useBlob) await Promise.all(item.uris.map(async (uri, index) => {
+          c.login.uris[index].uriChecksum = await encrypt(b64(await sha256(uri)), key);
+        }));
+      }
+    } else if (blob) updateLoginBlob(blob, c, item, v);
     else await writeLoginFields(key, item, v, c, !!generated);
     delete c.data; // Cloud can echo a serialized legacy mirror in the response.
     if (useBlob) {
-      const content = blob || await loginFieldsToBlob(c, key, item, v);
+      // Preserve positional match rules even when two identical URLs have different rules.
+      const content = blob || await loginFieldsToBlob(c, key, item, addTotp ? { uris: item.uris, review: { uris: c.login.uris } } : v);
       c.data = await sealCipherBlob(content, key, wrapVaultKey, b64);
       for (const field of ['name', 'notes', 'login', 'fields', 'passwordHistory']) delete c[field];
     } else if (blob) await writeLegacyBlobFields(c, blob, key);

@@ -31,9 +31,16 @@
   // Keep a DOM anchor in the isolated world. A second request supersedes it, and another document
   // cannot inherit it, including on browsers which only accept a frameId as an injection target.
   let prepared;
-  globalThis.bwliteProbeFill = (user, pass, otp, custom, manualSelection = false) => {
+  globalThis.bwliteProbeFill = (user, pass, otp, custom, manualSelection = false, binding) => {
     prepared = null;
     if (globalThis.origin === 'null' || (manualSelection && (window !== top || document.hidden))) return null;
+    if (binding) {
+      if (!globalThis.bwliteFieldMap.valid(binding) || !(user && binding.username || pass && binding.password)) return null;
+      const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      prepared = { token, binding };
+      return { token, href: location.href, score: 0, focused: binding.focused, manualSelection,
+        marked: { username: !!binding.username, password: !!binding.password } };
+    }
     const compatibility = ({ fillTargets: f }) => Number(!!f.user && user) + Number(f.passwords.length > 0 && pass) + Number(!!f.otp && otp);
     const accept = g => eligible(g, false) && (compatibility(g) > 0 || (custom && g.kind === 'login' && !g.focusFallback && fillAnchor(g.fillTargets)))
       && globalThis.bwliteSafeAction(g);
@@ -48,6 +55,11 @@
   };
   globalThis.bwliteFillPrepared = (token, username, password, code, fields) => {
     if (!prepared || token !== prepared.token) return false;
+    if (prepared.binding) {
+      const { binding } = prepared;
+      prepared = null;
+      return globalThis.bwliteFillMarked(binding, username, password).then(ok => ok && 'marked');
+    }
     const { anchor, root, kind, manualSelection, fallbackPassword } = prepared;
     prepared = null;
     const target = anchor.deref(), formRoot = root.deref(), expectedFallbackPassword = fallbackPassword?.deref() ?? null;
@@ -76,6 +88,21 @@
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
   }
+
+  // The page may replace a control or change the destination in an input handler.
+  // Never resolve a replacement node midway through a write.
+  globalThis.bwliteFillMarked = async (binding, username, password) => {
+    const map = globalThis.bwliteFieldMap;
+    if (!await map.current(binding)) return false;
+    let filled = false;
+    for (const [el, value] of [[binding.username, username], [binding.password, password]]) {
+      if (!el || !value) continue;
+      if (!map.valid(binding)) return false;
+      writeField(el, value);
+      filled = true;
+    }
+    return filled && map.valid(binding);
+  };
 
   globalThis.bwliteFill = (username, password, code, target, { automatic = false, fields = [], root, kind, manualSelection = false, otpOnly = false, expectedFallbackPassword } = {}) => {
     if (globalThis.origin === 'null' || (target && !target.isConnected)) return false;

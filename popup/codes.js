@@ -94,7 +94,7 @@ export function refreshCodes() {
   if (search) codesView({ query: search.value, scroll: document.getElementById('codes-list').scrollTop });
 }
 
-export function codesView(restored, verifiedItem) {
+export function codesView(restored, verifiedItem, message) {
   const items = popup.vault.filter(item => item.hasTotp);
   const mixed = items.some(item => item.a !== items[0].a);
   const list = h('section', { id: 'codes-list', className: 'main-scroll', ariaLabel: t('navCodes') });
@@ -144,9 +144,14 @@ export function codesView(restored, verifiedItem) {
     append();
   };
   const stillLocked = locked().length;
+  const add = h('button', { id: 'codes-add', type: 'button', className: 'primary', onclick: async () => {
+    const { addTotpView } = await import('./add-totp.js');
+    if (add.isConnected) addTotpView({}, { ...read(), scroll: list.scrollTop });
+  } }, t('codesAdd'));
   const viewId = showMainTab('codes', [vaultSyncButton(result, true)], read,
-    h('header', { className: 'codes-filter' }, search, count), result, list, feedback,
+    h('div', { className: 'codes-tools' }, h('header', { className: 'codes-filter' }, search, count), add), result, list, feedback,
     ...(stillLocked ? [h('footer', {}, h('button', { className: 'link', onclick: unlockView }, t('lockedCount', stillLocked)))] : []));
   draw(verifiedItem, restored?.scroll);
+  if (message) notify(message);
   search.focus();
 }

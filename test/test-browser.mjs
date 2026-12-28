@@ -8,6 +8,7 @@ import { checkGooglePasskeyOptions } from './vaultwarden/google-passkey.mjs';
 import { checkWebsitePasskey } from './test-passkeys-browser.mjs';
 import { sendBrowserChecks } from './test-send-browser.mjs';
 import { checkVaultTransfer } from './vaultwarden/transfer.mjs';
+import { checkTotpSetup } from './vaultwarden/totp.mjs';
 
 const fixtureUser = 'fixture-user@example.test';
 
@@ -247,6 +248,7 @@ async function browserChecks({ server, email, secondEmail, masterPassword, readV
     console.log('unpacked extension: registration, sibling-site isolation, change and protected update verified against Vaultwarden');
     await checkGooglePasskeyOptions(context, masterPassword);
     await checkWebsitePasskey(context, masterPassword);
+    await checkTotpSetup(context, worker, await worker.evaluate(extensionPopupUrl), readVault, requireReprompt, masterPassword);
     const sendPopup = await context.newPage();
     await sendPopup.goto(await worker.evaluate(extensionPopupUrl));
     await sendPopup.locator('#search').waitFor();

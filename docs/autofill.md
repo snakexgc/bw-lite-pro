@@ -33,6 +33,20 @@ The popup, field menu and keyboard shortcut check the form’s submission destin
 
 On an HTTP page, you can select a matching login saved for HTTPS in the popup or field menu. The popup shows the HTTP destination. For these logins, the keyboard shortcut opens the picker and the field menu hides verification codes until you choose an account.
 
+## Assign login fields
+
+If a matching login fills the wrong fields or the form goes unrecognized, you can choose the inputs yourself.
+
+1. Right-click the username input and choose **bw lite+ → Set as username field**.
+2. Right-click the masked password input and choose **Set as password field**. If the site is showing the password, hide it first.
+3. Choose a suggested login in the field menu or the popup, or press **Ctrl+Shift+L** (**Cmd+Shift+L** on macOS).
+
+Assigning just one input fills only that input. Assign both on the same form to fill them together. The extension waits for your choice on this page, even if page-load autofill is enabled. This fill leaves custom fields and verification codes alone. The normal site, form destination and unlock checks still apply.
+
+Assignments belong to the page or embedded frame's origin and path. A different query string or regular anchor keeps them. Routes beginning with `#/` or `#!/` have separate assignments. If a site changes the form or several fields look identical, the extension may be unable to match the fields safely. Right-click an editable field, select **Clear field assignments for this page**, then assign the fields again.
+
+The browser can sync assignments to the same extension in other profiles connected to the same browser account with extension sync enabled. Chrome and Firefox use separate sync services. The assignments apply across your vaults in that profile. Syncing your Bitwarden vault does not transfer them.
+
 ## Fill a website verification code
 
 Focus the website’s authenticator code field to see the matching logins that have an authenticator key. Each suggestion shows the account, its current code and the seconds remaining. The code refreshes when the countdown ends. Click an account, or use the arrow keys and press **Enter**, to fill just the verification code. This works with one input or a row of six or eight digit boxes. For a login that requires your master password again, choose it from the extension popup.

@@ -166,10 +166,17 @@ async function selectedCipher(local, summary) {
   return { raw, profile };
 }
 
-export async function vaultItemIsCurrent(local, summary) {
+// The Codes page only needs a guard for the worker, not decrypted login fields.
+export async function totpTarget(local, summary) {
+  const { raw, profile } = await selectedCipher(local, summary);
+  if (raw.edit === false || raw.viewPassword === false) throw issue('readOnlyLogin');
+  return { ...summary, raw, uriStamp: summary.uriStamp || await bw.uriSourceStamp(raw, profile) };
+}
+
+export async function vaultItemIsCurrent(local, summary, expectedRaw) {
   try {
-    await selectedCipher(local, summary);
-    return true;
+    const { raw } = await selectedCipher(local, summary);
+    return !expectedRaw || JSON.stringify(raw) === JSON.stringify(expectedRaw);
   }
   catch { return false; }
 }

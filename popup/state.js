@@ -24,6 +24,7 @@ const popup = {
   cancelSearch: undefined,
   fileSendRequest: !mode && location.search && new URLSearchParams(location.search).get('sendFile'),
   passkeyRequest: undefined,
+  totpScan: undefined,
   saveOffer: undefined,
   tabSites: [],
   reviewRead: 0,

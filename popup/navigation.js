@@ -65,6 +65,14 @@ function showMainTab(active, actions, route, ...nodes) {
 }
 
 async function openUnlockedView() {
+  if (popup.totpScan) {
+    const draft = popup.totpScan;
+    popup.totpScan = undefined;
+    const before = popup.viewVersion;
+    const { addTotpView } = await import('./add-totp.js');
+    if (before === popup.viewVersion && unlocked().length) addTotpView(draft);
+    return;
+  }
   const id = popup.fileSendRequest;
   popup.fileSendRequest = null;
   if (id && popup.keys[id]) return sendView(id, 'file');
