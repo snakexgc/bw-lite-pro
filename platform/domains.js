@@ -47,6 +47,12 @@ function isPublicSuffix(host) {
   return !!host && !ipHost(host) && host.split('.').length === suffixLength(host);
 }
 
+// Unlike suffixLength's implicit wildcard, this excludes unknown and local suffixes.
+export function hasKnownTld(host) {
+  const tld = host.slice(host.lastIndexOf('.') + 1);
+  return psl.exact.has(tld) || psl.wildcard.has(tld);
+}
+
 // WebAuthn related origins (L3 5.11.1): may `origin` use an rpId whose /.well-known/webauthn returned `json`?
 // Like Chrome, only the first 5 distinct registrable-domain labels in the list count.
 function relatedOrigin(json, origin) {

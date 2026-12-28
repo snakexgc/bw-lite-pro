@@ -133,11 +133,13 @@ function autofillSettingsView() {
 }
 
 function appearanceSettingsView() {
+  const err = h('p', { className: 'err', role: 'alert' });
   const theme = h('select', { id: 'setting-theme', onchange: () => setTheme(theme.value) },
     h('option', { value: 'dark' }, t('themeDark')), h('option', { value: 'light' }, t('themeLight')));
   theme.value = currentTheme();
   showSettingsPage('settingsAppearance', () => settingsView('appearance-settings'),
-    h('div', { className: 'settings-theme' }, h('label', { htmlFor: theme.id }, t('settingsTheme')), theme));
+    h('div', { className: 'settings-theme' }, h('label', { htmlFor: theme.id }, t('settingsTheme')), theme),
+    ...settingToggle('showCodeIcons', t('showCodeIcons'), err, showCodeIcons => local.set({ showCodeIcons }), t('showCodeIconsHint')), err);
 }
 
 function vaultSettingsView(focusId) {

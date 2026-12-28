@@ -9,6 +9,7 @@ import { checkFieldMenus } from './vault-browser/field-menus.mjs';
 import { checkTotpScan } from './vault-browser/totp-scan.mjs';
 import { checkLargeVault } from './vault-browser/large-vault.mjs';
 import { checkCodes } from './vault-browser/codes.mjs';
+import { checkCodeIcons } from './vault-browser/code-icons.mjs';
 import { checkBlobEditor } from './vault-browser/blob-editor.mjs';
 import { checkPopupResume } from './vault-browser/popup-resume.mjs';
 
@@ -28,6 +29,7 @@ try {
   await checkLargeVault(context, popupUrl);
   await checkBlobEditor(context, popupUrl);
   await checkCodes(context, popupUrl);
+  await checkCodeIcons(context, popupUrl);
   await checkPopupResume(context, worker, popupUrl);
 } finally {
   await context.close();

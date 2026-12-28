@@ -431,6 +431,12 @@
   "themeLight": {
     "message": "浅色"
   },
+  "showCodeIcons": {
+    "message": "在验证码页显示网站图标"
+  },
+  "showCodeIconsHint": {
+    "message": "加载图标时会将网站域名发送给密码库的图标服务。"
+  },
   "manageVaults": {
     "message": "管理密码库"
   },

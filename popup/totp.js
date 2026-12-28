@@ -62,10 +62,18 @@ export function watchTotp(row, item, includeNext, render, conceal) {
     }
   };
   row._tick = async () => {
-    if (!visible.has(row) || document.hidden || pending || Date.now() < retryAt) return;
-    if (!valid(value)) {
-      if (value) render(null, 0, 'refresh');
-      value = undefined;
+    if (!visible.has(row) || document.hidden || Date.now() < retryAt) return;
+    const now = seconds();
+    if (!valid(value, now)) {
+      if (value) {
+        // The displayed preview is already valid for the adjacent interval.
+        // Promote it while storage is read, but never after a skipped interval or clock rewind.
+        const { next, period, expires } = value;
+        value = next && now >= expires && now < expires + period
+          ? { code: next, period, expires: expires + period } : undefined;
+        render(value || null, value ? value.expires - now : 0, 'refresh');
+      }
+      if (pending) return;
       const before = generation;
       pending = true;
       try {
@@ -74,6 +82,7 @@ export function watchTotp(row, item, includeNext, render, conceal) {
         value = fresh;
       } catch {
         if (before === generation && row.isConnected) {
+          value = undefined;
           render(null, 0, 'error');
           retryAt = Date.now() + 30000;
         }

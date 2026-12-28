@@ -46,12 +46,13 @@ export function handleStorageChange(changes, area) {
         (sharingChanges.length && document.getElementById('search') && !Object.keys(changes).some(k => k.endsWith(':index8')))) vaultView();
   }
   if (area === 'local' && popup.settings) {
-    for (const key of ['autoFill', 'neverLock', 'enablePasskeys']) {
+    for (const key of ['autoFill', 'neverLock', 'enablePasskeys', 'showCodeIcons']) {
       if (!changes[key]) continue;
       popup.settings[key] = changes[key].newValue;
       const input = document.getElementById(`setting-${key}`);
       if (input && !input.disabled) input.checked = settingEnabled(key);
     }
+    if (changes.showCodeIcons && app.dataset.mainTab === 'codes') refreshCodes();
     if (changes.autoFillMatch) {
       popup.settings.autoFillMatch = changes.autoFillMatch.newValue;
       const select = document.getElementById('setting-autoFillMatch');

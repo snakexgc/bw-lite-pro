@@ -48,6 +48,34 @@ async function expectCodes(card, current, next, seconds) {
   await card.locator('.code-time').filter({ hasText: new RegExp('^' + seconds + '\\D*$') }).waitFor();
 }
 
+async function checkCodeLayout(card) {
+  const [left, right] = await card.locator('.code-value').evaluateAll(values => values.map(value => {
+    const style = getComputedStyle(value), button = value.parentElement;
+    return {
+      size: style.fontSize, weight: style.fontWeight, color: style.color,
+      width: button.offsetWidth, height: button.offsetHeight, fits: value.offsetWidth <= button.offsetWidth,
+    };
+  }));
+  assert.notEqual(left.color, right.color);
+  assert.ok(left.fits && right.fits);
+  assert.deepEqual(left, { ...right, color: left.color }, 'both codes have equal typography and copy targets');
+}
+
+async function checkCountdown(card) {
+  const [start, middle] = await card.evaluate(row => {
+    const bar = row.querySelector('.code-progress'), ring = row.querySelector('.code-time');
+    const animations = [bar, ring].map(el => el.getAnimations()[0]);
+    // Sample two positions within the very same second, independent of the test runner's speed.
+    return [3000, 3500].map(elapsed => {
+      for (const animation of animations) animation.currentTime = elapsed;
+      return [new DOMMatrix(getComputedStyle(bar).transform).a,
+        parseFloat(getComputedStyle(ring).getPropertyValue('--code-sweep')) / 360];
+    });
+  });
+  for (const [bar, ring] of [start, middle]) assert.ok(Math.abs(bar - ring) < 0.001);
+  assert.ok(Math.abs(start[0] - middle[0] - 0.5 / 7) < 0.001, 'the seven-second bar and ring move continuously');
+}
+
 export async function checkCodes(context, popupUrl) {
   const page = await context.newPage();
   try {
@@ -63,6 +91,9 @@ export async function checkCodes(context, popupUrl) {
     assert.equal(await card('no-key').count(), 0);
     await expectCodes(alice, '287082', '359152', 1);
     await expectCodes(bob, '45349119', '69332375', 4);
+    await checkCodeLayout(alice);
+    await checkCodeLayout(bob);
+    await checkCountdown(bob);
     assert.equal(await rendered(tail).count(), 0, 'offscreen cards have no codes');
     assert.ok(await page.locator('.main-scroll').evaluate(area => area.scrollWidth <= area.clientWidth));
     for (const [button, value] of [['.code-current', '287082'], ['.code-next', '359152']]) {
@@ -70,14 +101,40 @@ export async function checkCodes(context, popupUrl) {
       await page.waitForFunction(value => window.copiedCode === value, value);
     }
     // Click in the same task as the clock jump, before the next display tick.
-    await alice.locator('.code-next').evaluate(button => {
+    const transition = await alice.evaluate(async row => {
+      const button = row.querySelector('.code-next');
+      const [current, next] = row.querySelectorAll('.code-value');
+      const target = next.getBoundingClientRect().x;
       Date.now = () => 60_000;
       button.click();
+      // Take a snapshot before the asynchronous vault read can finish.
+      const refresh = row._tick();
+      const snapshot = {
+        promoted: current.textContent,
+        fromRight: Math.abs(current.getBoundingClientRect().x - target) < 1,
+        seconds: row.querySelector('.code-time').textContent,
+      };
+      await refresh;
+      return { ...snapshot, fadingIn: getComputedStyle(next).opacity === '0' };
     });
+    assert.deepEqual(transition, { promoted: '359 152', fromRight: true, fadingIn: true, seconds: '30' });
     await page.waitForFunction(() => window.copiedCode === '969429');
     await expectCodes(alice, '359152', '969429', 30);
     assert.ok(await alice.locator('.code-next').evaluate(button => button === document.activeElement),
       'the refresh leaves keyboard focus on the selected button');
+    await expectCodes(bob, '45349119', '69332375', 3);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.deepEqual(await bob.evaluate(async row => {
+      Date.now = () => 63_000;
+      await row._tick();
+      return [row.querySelector('.code-current .code-value').textContent,
+        row.querySelector('.code-pair').getAnimations({ subtree: true }).length];
+    }), ['6933 2375', 0], 'reduced motion keeps the code handoff without sliding');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await bob.evaluate(async row => {
+      Date.now = () => 60_000;
+      await row._tick();
+    });
     await expectCodes(bob, '45349119', '69332375', 3);
     await tail.scrollIntoViewIfNeeded();
     await expectCodes(tail, '359152', '969429', 30);

@@ -431,6 +431,12 @@
   "themeLight": {
     "message": "Light"
   },
+  "showCodeIcons": {
+    "message": "Show website icons in Codes"
+  },
+  "showCodeIconsHint": {
+    "message": "Loads icons by sending website hostnames to your vault’s icon service."
+  },
   "manageVaults": {
     "message": "Manage vaults"
   },

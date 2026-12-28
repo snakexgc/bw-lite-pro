@@ -9,6 +9,7 @@ import { vaultSyncButton } from './vault-list.js';
 import { vaultTag } from './vault-rows.js';
 import { repromptView } from './vault-editor.js';
 import { readCodes, watchTotp } from './totp.js';
+import { codeIcon } from './code-icon.js';
 
 function grouped(code) {
   if (code.length < 6) return code;
@@ -16,17 +17,62 @@ function grouped(code) {
   return code.slice(0, middle) + ' ' + code.slice(middle);
 }
 
+// The shared TOTP clock updates the number once a second. Let the browser
+// interpolate the bar and ring together from the actual sub-second position.
+function countdown(time, progress) {
+  let animations = [], expires;
+  return (value, remaining) => {
+    if (expires !== value?.expires) {
+      for (const animation of animations) animation.cancel();
+      expires = value?.expires;
+      animations = value ? [
+        progress.animate({ transform: ['scaleX(1)', 'scaleX(0)'] }, value.period * 1000),
+        time.animate({ '--code-sweep': ['360deg', '0deg'] }, value.period * 1000),
+      ] : [];
+    }
+    if (value) {
+      const elapsed = Date.now() - (expires - value.period) * 1000;
+      // Re-align after sleep or a wall-clock adjustment without restarting every tick.
+      for (const animation of animations) {
+        if (animation.pending || Math.abs(animation.currentTime - elapsed) > 100) animation.currentTime = elapsed;
+      }
+    }
+    const text = value ? String(remaining) : '';
+    if (time.textContent !== text) {
+      time.textContent = text;
+      time.ariaLabel = value ? t('totpSecondsLeft', remaining) : '';
+    }
+    time.classList.toggle('long-period', value?.period > 999);
+  };
+}
+
+// Move only the digits. Both copy targets and their keyboard focus stay put.
+function codeTransition(current, next) {
+  let slide, fade;
+  return (value, state) => {
+    if (!value || state === 'refresh') {
+      slide?.cancel();
+      fade?.cancel();
+      slide = undefined;
+      if (!value || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      slide = current.animate({
+        transform: ['var(--code-from-next)', 'translateX(0)'],
+        color: ['var(--code-muted)', 'var(--fg)'],
+      }, { duration: 340, easing: 'cubic-bezier(.25,.7,.25,1)' });
+    } else if (slide && value.next) {
+      // A slow vault read should still get the full fade once the preview arrives.
+      const delay = Math.max(0, 130 - slide.currentTime);
+      fade = next.animate({ opacity: [0, 1] }, { delay, duration: 230, fill: 'backwards', easing: 'ease-out' });
+    }
+  };
+}
+
 function codeCard(item, mixed, verified, verify, notify) {
   const name = item.name.trim() || item.uris[0] || t('noName');
-  // A local monogram keeps the list usable offline without sending sites to an icon service.
-  const initial = String.fromCodePoint(name.codePointAt(0)).toUpperCase();
-  const icon = h('span', { className: 'code-icon', ariaHidden: 'true' }, initial);
-  let hue = 0;
-  for (const ch of name.slice(0, 32)) hue = (hue * 31 + ch.codePointAt(0)) % 360;
-  icon.style.setProperty('--hue', String(hue));
   const time = h('span', { className: 'code-time', role: 'timer' });
   const progress = h('div', { className: 'code-progress', ariaHidden: 'true' });
-  const head = h('div', { className: 'code-identity' }, icon,
+  const updateTime = countdown(time, progress);
+  const head = h('div', { className: 'code-identity' }, codeIcon(item),
     h('div', { className: 'info' },
       h('b', { title: name, dir: 'auto' }, name),
       h('small', { title: item.username, dir: 'auto' }, item.username || t('noUsername'))),
@@ -61,30 +107,32 @@ function codeCard(item, mixed, verified, verify, notify) {
       },
     }, h('span', { className: 'code-label' }, t(next ? 'codesNext' : 'codesCurrent')), digits);
     body.append(control);
-    return (code, state) => {
+    const show = (code, state) => {
       // A clock tick must not take keyboard focus away from a copy button.
       control.disabled = !code && state !== 'refresh';
-      digits.textContent = code ? grouped(code) : '';
+      const text = code ? grouped(code) : '';
+      if (text !== digits.textContent) digits.textContent = text;
     };
+    return { show, digits };
   };
   const current = button(false), next = button(true);
+  const transition = codeTransition(current.digits, next.digits);
   const error = h('p', { className: 'code-error err', hidden: true });
   card.append(error);
   let shown;
   const generation = watchTotp(card, item, true, (value, remaining, state) => {
     if (shown !== value || !value) {
       shown = value;
-      current(value?.code, state);
-      next(value?.next, state);
+      current.show(value?.code, state);
+      next.show(value?.next, state);
+      transition(value, state);
       body.hidden = state === 'error';
       error.hidden = !body.hidden;
       error.textContent = body.hidden ? t('codesUnavailable') : '';
       body.classList.toggle('code-long', value?.code.length > 8);
     }
-    time.textContent = value ? remaining + 's' : '';
-    time.ariaLabel = value ? t('totpSecondsLeft', remaining) : '';
+    updateTime(value, remaining);
     card.classList.toggle('expiring', !!value && remaining <= value.period * 0.4);
-    progress.style.transform = 'scaleX(' + (value ? remaining / value.period : 0) + ')';
   }, item.reprompt ? conceal : undefined);
   return card;
 }

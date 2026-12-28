@@ -36,7 +36,7 @@ async function start() {
   let s;
   [popup.settings, s] = await Promise.all([
     local.get(['accounts', 'activeAccountId', 'used', 'deviceId', 'neverLock', 'autoFill', 'autoFillMatch', 'enablePasskeys', 'generatorPreferences',
-      'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+      'showCodeIcons', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     mode === 'pk' ? session.get(`pk:${modeKey}`) : {}, !mode && !detached && watchActiveTab()]);
   await clearLegacyLists(session, normalizedAccounts(popup.settings.accounts).map(a => a.id), local);
   if (mode === 'pk') {

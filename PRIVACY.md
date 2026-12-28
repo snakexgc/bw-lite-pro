@@ -2,6 +2,8 @@
 
 bw lite+ connects to the Bitwarden or Vaultwarden server you sign in to for authentication and vault sync. It sends that server your email, a hash derived from your master password, two-step login codes, and your encrypted vault items when you add or edit them. Your master password itself never leaves the extension.
 
+By default, **Codes** requests icons for visible cards from the vault’s icon service. Bitwarden cloud accounts use the icon service for their region. Self-hosted accounts use the vault server’s `/icons` endpoint. The service receives the website hostname from a saved address or, when there is no address, a login name that is itself a domain. Requests omit the website path, query, cookies, referrer and vault credentials. The extension caches icons in memory and uses a local globe when an icon is unavailable. You can turn off **Show website icons in Codes** under **Settings → Appearance**.
+
 When a passkey request requires a WebAuthn related-origin check, bw lite+ reads the public `/.well-known/webauthn` document from the domain for which the passkey was requested. The extension uses the document to verify that the requesting site is allowed to use a passkey for that domain. The HTTPS request omits cookies and the page referrer.
 
 The Firefox package uses the webRequest permission to check whether a top-level page allows passkey registration and sign-in when Firefox does not expose that information to content scripts. The extension keeps the recent document addresses, response times and the two passkey permissions in memory for the tab. Closing the tab clears this record.

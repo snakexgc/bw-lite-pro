@@ -4,6 +4,7 @@ import { t } from '../i18n/messages.js';
 import { lockAll } from './account-views.js';
 import { vaultView } from './vault-list.js';
 import { codesView } from './codes.js';
+import { clearCodeIcons } from './code-icon.js';
 import { clearTotps } from './totp.js';
 import { generatorView } from './generator.js';
 import { sendView } from './send.js';
@@ -19,6 +20,7 @@ function clearListWork() {
   clearTimeout(popup.renderTimer);
   popup.cancelSearch?.();
   popup.cancelSearch = undefined;
+  clearCodeIcons();
   clearTotps();
 }
 

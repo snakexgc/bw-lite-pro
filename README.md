@@ -19,6 +19,8 @@ The toolbar icon flashes yellow when there’s a new login to review. Open the e
 
 Open **Codes** to see the current and next verification codes for logins across your unlocked vaults. Click either code to copy it. Choose **Add TOTP** to enter a setup key or import a QR image. You can also right-click a QR code on a website and choose **Scan QR code to add TOTP**. Confirm the suggested login, search your unlocked vaults, or choose **New login** to open the full editor with the setup key and website prefilled when available. [Add verification codes](docs/vaults.md#add-a-verification-code)
 
+**Codes** loads website icons from each vault’s icon service. To keep website hostnames local, turn off **Show website icons in Codes** under **Settings → Appearance**.
+
 Open **Generator** to create a password, passphrase or username. Its history keeps the last 50 generated values and shows each result’s copy status.
 
 Open **Send** to share encrypted text or a file, copy its link, and manage access. [Using Send](docs/send.md)

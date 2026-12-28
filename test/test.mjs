@@ -17,6 +17,7 @@ execFileSync(process.execPath, [fileURLToPath(new URL('./audit/active-sync.mjs',
 await import('./audit/session.mjs');
 await import('./audit/runtime-sdk.mjs');
 await import('./totp.mjs');
+await import('./website-icon.mjs');
 await import('./totp-import.mjs');
 await import('./qr.mjs');
 await import('./test-totp-save.mjs');
