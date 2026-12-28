@@ -3,17 +3,19 @@ import { t } from '../i18n/messages.js';
 import { matchVaultSearch, parseVaultQuery, vaultSearchValues } from '../vault/search.js';
 import { popup } from './state.js';
 
-export function vaultSearchField({ id = 'search', label = t('searchAllLogins'), value = '', modes, results, change, keydown }) {
+export function vaultSearchField({
+  id = 'search', label = t('searchAllLogins'), placeholder = label, value = '', modes, results, change, keydown,
+}) {
   const paint = h('span');
   const mirror = h('span', { className: 'vault-search-mirror', ariaHidden: 'true', hidden: true }, paint);
   let composing = false, highlighted = false;
   const syncScroll = () => { paint.style.transform = 'translateX(' + -(input.scrollLeft || 0) + 'px)'; };
   const refreshMirror = () => { mirror.hidden = composing || !highlighted; };
   const input = h('input', {
-    id, type: 'search', value, placeholder: label, ariaLabel: label,
+    id, type: 'search', value, placeholder, ariaLabel: label,
     title: t('searchPrefixHint'), autocomplete: 'off', spellcheck: false, autocapitalize: 'off',
     oninput: () => { clear.hidden = !input.value; change(input.value); },
-    onkeydown: e => !e.isComposing && !composing && keydown(e),
+    onkeydown: e => !e.isComposing && !composing && keydown?.(e),
     onscroll: syncScroll,
     oncompositionstart: () => { composing = true; refreshMirror(); },
     oncompositionend: () => { composing = false; refreshMirror(); syncScroll(); },

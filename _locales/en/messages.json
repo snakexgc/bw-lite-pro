@@ -348,6 +348,7 @@
   },
   "navCodes": { "message": "Codes" },
   "codesSearch": { "message": "Search names, usernames or websites" },
+  "codesFilterPlaceholder": { "message": "Name, user or site" },
   "codesEmpty": { "message": "No codes yet. Choose Add TOTP to enter a key or right-click a QR code on a website." },
   "scanTotpQr": { "message": "Scan QR code to add TOTP" },
   "codesAdd": { "message": "Add TOTP" },

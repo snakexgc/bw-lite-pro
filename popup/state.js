@@ -21,6 +21,7 @@ const popup = {
   pageUrl: undefined,
   query: '',
   searchModes: { matchCase: false, wholeWord: false, regex: false },
+  codesSearchModes: { matchCase: false, wholeWord: false, regex: false },
   cancelSearch: undefined,
   fileSendRequest: !mode && location.search && new URLSearchParams(location.search).get('sendFile'),
   passkeyRequest: undefined,

@@ -26,7 +26,7 @@ Export starts with password-protected JSON selected. Use the file password to re
 
 **Autofill suggestions** lists matches for the current page. **All items** lists logins from every unlocked vault. Search by name, username or saved website. Each card shows the entry name when present, followed by its websites and usernames. Click the arrow beside a website to open it in a new tab.
 
-In **Vault** and the login picker in **Add TOTP**, start a search with `u:` for usernames, `n:` for names or `w:` for websites. For example, `u:alice` finds usernames containing “alice” and `!u:alice` excludes them. The same exclusion rule applies to `!n:` and `!w:`. Use the buttons in the search box to match case, match whole words or use a regular expression.
+In **Vault**, **Codes** and the login picker in **Add TOTP**, start a search with `u:` for usernames, `n:` for names or `w:` for websites. For example, `u:alice` finds usernames containing “alice” and `!u:alice` excludes them. The same exclusion rule applies to `!n:` and `!w:`. Use the buttons in the search box to match case, match whole words or use a regular expression.
 
 Use **new** to add a login or **edit** beside a username to update it. The popup lists login items only. The editor includes website match rules, favorite and master-password re-prompt settings, passkey details, folders and collections, and custom fields. When automatic filling is enabled, you can set a page-load preference for each login. If a login contains a TOTP secret, its current code and remaining time appear beside the account. Click the code to copy it. You can add a secret or an `otpauth://` URI in the editor.
 

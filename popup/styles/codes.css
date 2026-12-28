@@ -68,16 +68,22 @@ main:has(> #totp-add-form) {
 }
 .codes-filter {
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   border: 1px solid var(--line);
-  padding-inline: 10px;
+  padding-inline-end: 9px;
   border-radius: 8px;
 }
-.codes-filter:focus-within { border-color: var(--muted); }
-.codes-filter::before { content: ''; flex: none; width: 15px; height: 15px; background: var(--muted); mask: url('../../icons/search.svg') center / contain no-repeat; }
-.codes-filter input { padding: 8px 2px; border: none; background: transparent; }
-.codes-filter input::placeholder { color: var(--muted); }
-.codes-filter .section-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+.codes-filter:focus-within { border-color: var(--fg); }
+.codes-filter .vault-search { border: 0; }
+.codes-filter input { border-radius: 8px; text-overflow: ellipsis; }
+.codes-filter .section-count {
+  min-width: calc(2ch + 8px);
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
 .codes-empty { margin: 22px auto; max-width: 36ch; text-align: center; color: var(--muted); text-wrap: pretty; }
 
 @property --code-sweep {
@@ -196,6 +202,10 @@ main:has(> #totp-add-form) {
   color: var(--bg);
   pointer-events: none;
 }
+@container (width < 370px) {
+  #codes-add { width: var(--control-height); padding: 0; }
+  #codes-add span { display: none; }
+}
 @container (width < 340px) {
   .code-card { padding-inline: 10px; }
   .code-identity { gap: 6px; }
@@ -207,7 +217,6 @@ main:has(> #totp-add-form) {
   .code-pair .code-value { font-size: min(11cqi, 22px); }
 }
 @media (forced-colors: active) {
-  .codes-filter::before { forced-color-adjust: none; background: CanvasText; }
   .code-progress { forced-color-adjust: none; background: Highlight; }
   .code-time:not(:empty)::before { forced-color-adjust: none; color: Highlight; --line: Canvas; }
 }

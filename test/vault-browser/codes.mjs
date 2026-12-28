@@ -76,6 +76,69 @@ async function checkCountdown(card) {
   assert.ok(Math.abs(start[0] - middle[0] - 0.5 / 7) < 0.001, 'the seven-second bar and ring move continuously');
 }
 
+async function checkCodeSearch(page) {
+  const search = page.locator('#codes-search'), count = page.locator('.codes-filter .section-count');
+  const options = page.locator('.vault-search-options');
+  const expectUsers = async users => {
+    await page.locator('#codes-list[aria-busy="false"]').waitFor();
+    assert.equal(await count.textContent(), String(users.length));
+    assert.deepEqual((await page.locator('.code-identity .info small').allTextContents()).sort(), users);
+  };
+  const find = async (term, users) => {
+    await search.fill(term);
+    await expectUsers(users);
+  };
+  await find('n:account', ['alice', 'bob']);
+  await find('!u:user-', ['alice', 'bob', 'end-of-list', 'first', 'invalid', 'second']);
+  await find('w:work.example', ['bob']);
+  await find('u:work.example', []);
+  await find('u:BOB', ['bob']);
+  await options.locator('.vault-search-matchCase').click();
+  await expectUsers([]);
+  await options.locator('.vault-search-wholeWord').click();
+  await find('n:Service 1', ['user-1']);
+  await options.locator('.vault-search-regex').click();
+  const expression = 'u:^(alice|bob)$';
+  await find(expression, ['alice', 'bob']);
+
+  await page.locator('#codes-add').click();
+  await page.locator('#totp-cancel').click();
+  assert.equal(await search.inputValue(), expression);
+  assert.equal(await options.locator('[aria-pressed=true]').count(), 3);
+  await expectUsers(['alice', 'bob']);
+
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ ...viewport, width: 320 });
+  await find('u:^(alice|bob|another-long-username)$', ['alice', 'bob']);
+  await search.press('End');
+  await page.waitForFunction(() => {
+    const input = document.getElementById('codes-search'), paint = document.querySelector('.vault-search-mirror > span');
+    return input.scrollLeft > 0 && new DOMMatrix(getComputedStyle(paint).transform).m41 === -input.scrollLeft;
+  });
+  assert.ok(await page.locator('.codes-tools').evaluate(row => row.scrollWidth <= row.clientWidth));
+  assert.ok(await page.getByRole('button', { name: 'Add TOTP', exact: true }).isVisible());
+  await page.setViewportSize(viewport);
+
+  await search.fill('u:[');
+  const feedback = page.locator('#codes-search-feedback');
+  await feedback.filter({ hasText: /\S/ }).waitFor();
+  assert.equal(await search.getAttribute('aria-invalid'), 'true');
+  assert.equal(await page.locator('.code-card').count(), 0, 'an invalid regex clears the previous codes');
+  await page.locator('.vault-search-clear').click();
+  await page.locator('.code-card').nth(53).waitFor({ state: 'attached' });
+  assert.equal(await count.textContent(), '54');
+  assert.equal(await search.inputValue(), '');
+  assert.notEqual(await search.getAttribute('aria-invalid'), 'true');
+  assert.equal(await feedback.textContent(), '');
+
+  await find('u:bob', ['bob']);
+  await page.locator('.nav-vault').click();
+  assert.equal(await page.locator('#search').inputValue(), '');
+  assert.equal(await options.locator('[aria-pressed=true]').count(), 0, 'Codes search modes stay separate from Vault');
+  await page.locator('.nav-codes').click();
+  await search.waitFor();
+}
+
 export async function checkCodes(context, popupUrl) {
   const page = await context.newPage();
   try {
@@ -173,7 +236,9 @@ export async function checkCodes(context, popupUrl) {
     await first.locator('.code-reveal').waitFor();
     assert.equal(await rendered(cards).count(), 0, 'verification does not survive leaving Codes');
 
-    await search.fill('alice');
+    const regex = page.locator('.codes-filter .vault-search-options .vault-search-regex');
+    await regex.click();
+    await search.fill('u:^alice$');
     await expectCodes(alice, '359152', '969429', 30);
     await page.evaluate(async seed => {
       const bw = await import('/platform/bitwarden.js');
@@ -186,10 +251,16 @@ export async function checkCodes(context, popupUrl) {
       await cacheSavedCipher(local, session, 'personal', key, raw);
     }, custom);
     await expectCodes(alice, '45349119', '69332375', 3);
+    assert.equal(await search.inputValue(), 'u:^alice$');
+    assert.equal(await regex.getAttribute('aria-pressed'), 'true', 'vault updates retain the Codes search options');
+    await regex.click();
     assert.ok(await page.evaluate(async () => {
       const { 'personal:summary8': summary } = await chrome.storage.session.get('personal:summary8');
       return !summary.includes('JBSWY3DPEHPK3PXP') && !summary.includes('45349119') && !summary.includes('69332375');
     }), 'the new seed and its codes are absent from the search index');
+    await checkCodeSearch(page);
+    await search.fill('alice');
+    await expectCodes(alice, '45349119', '69332375', 3);
     const other = await context.newPage();
     await other.goto(popupUrl);
     await other.getByTitle('Lock all vaults', { exact: true }).click();

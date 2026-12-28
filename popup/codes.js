@@ -5,6 +5,7 @@ import { locked } from './accounts.js';
 import { unlockView } from './account-views.js';
 import { clearListWork, showMainTab } from './navigation.js';
 import { cacheView } from './view-session.js';
+import { vaultSearchField } from './search-field.js';
 import { vaultSyncButton } from './vault-list.js';
 import { vaultTag } from './vault-rows.js';
 import { repromptView } from './vault-editor.js';
@@ -155,12 +156,14 @@ export function codesView(restored, verifiedItem, message) {
     feedback.textContent = message;
     feedbackTimer = setTimeout(() => { feedback.textContent = ''; }, 1600);
   };
-  const search = h('input', {
-    id: 'codes-search', type: 'search', autocomplete: 'off', spellcheck: false,
-    placeholder: t('codesSearch'), ariaLabel: t('codesSearch'), value: restored?.query || '',
-    oninput: () => { draw(); cacheView(read, viewId); },
+  const modes = popup.codesSearchModes;
+  if (restored?.searchModes) Object.assign(modes, restored.searchModes);
+  const search = vaultSearchField({
+    id: 'codes-search', label: t('codesSearch'), placeholder: t('codesFilterPlaceholder'),
+    value: restored?.query || '', modes, results: list,
+    change: () => { draw(); cacheView(read, viewId); },
   });
-  const read = () => ({ screen: 'codes', query: search.value });
+  const read = () => ({ screen: 'codes', query: search.input.value, searchModes: { ...modes } });
   const verify = item => {
     // Resume only the filter after a reopen. Verification belongs to this
     // exact summary and is never stored in the route or the vault.
@@ -169,11 +172,14 @@ export function codesView(restored, verifiedItem, message) {
   };
   const draw = (verified, scroll = 0) => {
     clearListWork();
-    list.replaceChildren();
     list.scrollTop = 0;
-    const query = search.value.trim().toLowerCase();
-    const rows = query ? items.filter(item => [item.name, item.username, ...item.uris].some(
-      text => text.toLowerCase().includes(query))) : items;
+    const query = search.readQuery();
+    if (!query.term) return render(items, verified, scroll);
+    count.textContent = '';
+    search.filter(items, query, rows => render(rows, verified, scroll));
+  };
+  const render = (rows, verified, scroll) => {
+    list.replaceChildren();
     count.textContent = String(rows.length);
     if (!rows.length) {
       list.append(h('p', { className: 'codes-empty', role: 'status' }, t(items.length ? 'noSearchMatches' : 'codesEmpty')));
@@ -192,14 +198,19 @@ export function codesView(restored, verifiedItem, message) {
     append();
   };
   const stillLocked = locked().length;
-  const add = h('button', { id: 'codes-add', type: 'button', className: 'primary', onclick: async () => {
-    const { addTotpView } = await import('./add-totp.js');
-    if (add.isConnected) addTotpView({}, { ...read(), scroll: list.scrollTop });
-  } }, t('codesAdd'));
+  const addLabel = t('codesAdd');
+  const add = h('button', {
+    id: 'codes-add', type: 'button', className: 'primary', ariaLabel: addLabel, title: addLabel,
+    onclick: async () => {
+      const { addTotpView } = await import('./add-totp.js');
+      if (add.isConnected) addTotpView({}, { ...read(), scroll: list.scrollTop });
+    },
+  }, h('span', {}, addLabel));
   const viewId = showMainTab('codes', [vaultSyncButton(result, true)], read,
-    h('div', { className: 'codes-tools' }, h('header', { className: 'codes-filter' }, search, count), add), result, list, feedback,
+    h('div', { className: 'codes-tools' }, h('header', { className: 'codes-filter' }, search.element, count), add),
+    search.feedback, result, list, feedback,
     ...(stillLocked ? [h('footer', {}, h('button', { className: 'link', onclick: unlockView }, t('lockedCount', stillLocked)))] : []));
   draw(verifiedItem, restored?.scroll);
   if (message) notify(message);
-  search.focus();
+  search.input.focus();
 }
