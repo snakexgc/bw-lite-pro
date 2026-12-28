@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import * as bw from '../platform/bitwarden.js';
+import { sealCipherBlob } from '../vault/cipher-blob.js';
 import { catalogDetail, catalogItems } from '../vault/item-catalog.js';
+import { matchVaultSearch, parseVaultQuery, vaultSearchValues } from '../vault/search.js';
 import { vaultResponse } from '../vault/sync-response.js';
 import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault/cache.js';
 
@@ -253,12 +255,13 @@ export async function vaultSummaryChecks() {
   assert.deepEqual(vaultResponse(fromApi), { profile: { organizations: [], providerOrganizations: [{ providerId: 'p', id: 'o' }] },
     ciphers: [{ id: 'i', login: { passwordRevisionDate: 'date' }, viewPassword: false }], policies: [{ data: { KeyKeptAsSent: true } }] });
   assert.throws(() => vaultResponse({ viewPassword: false, ViewPassword: true }));
-  const partial = { ...orgItem, partialData: JSON.stringify({ name: await e('Public name'), uris: [
+  const partial = { ...orgItem, partialData: JSON.stringify({ name: await e('Public name'), username: raw.login.username, uris: [
     { uri: await e('https://invalid.example'), uriChecksum: checksum }, raw.login.uris[0] ], password: raw.login.password }) };
   const state = { 'a:catalogIds': [partial.id], 'a:transfer': { policies: [] }, 'a:profile': provider, ['a:c:' + partial.id]: partial };
   const store = { get: async slots => Object.fromEntries(slots.map(slot => [slot, state[slot]])) };
   const [description] = await catalogItems(store, 'a', key);
   assert.deepEqual([description.name, description.uris, description.restricted], ['Public name', [url], true]);
+  assert.equal(Object.hasOwn(description, 'username'), false);
   const restricted = await catalogDetail(store, description, key);
   assert.deepEqual(restricted.data, { name: 'Public name', login: { uris: [{ uri: url }] } });
   assert.deepEqual(restricted.attachments, []);
@@ -267,6 +270,28 @@ export async function vaultSummaryChecks() {
   state['a:c:' + partial.id] = personalPartial;
   assert.deepEqual(await catalogItems(store, 'a', key), []);
   assert.equal(await catalogDetail(store, description, key), null);
+
+  const data = await sealCipherBlob({ name: 'Alice', typeData: { type: 'login', username: 'Bob' } },
+    cipherKey, bw.wrapVaultKey, bw.b64);
+  state['a:catalogIds'] = [archived.id, 'trash', 'damaged'];
+  state['a:c:' + archived.id] = archived;
+  state['a:c:trash'] = { ...raw, id: 'trash', deletedDate: 'now', data };
+  state['a:c:damaged'] = { ...archived, id: 'damaged', login: { ...raw.login, username: 'corrupt' } };
+  const catalog = await catalogItems(store, 'a', key);
+  assert.deepEqual(catalog.map(item => [item.group, item.name, item.username]), [
+    ['archive', 'Portal', 'alice'], ['trash', 'Alice', 'Bob'], ['archive', 'Portal', undefined],
+  ]);
+  assert.deepEqual(catalog[2].uris, [url], 'a damaged username does not hide the item or its websites');
+  const search = (text, modes = {}) => {
+    const query = parseVaultQuery(text);
+    const values = [...catalog, description].map(item => vaultSearchValues(item, query, modes));
+    return matchVaultSearch(values, query, modes);
+  };
+  assert.deepEqual(search('u:Alice'), [0]);
+  assert.deepEqual(search('!U:alice'), [1, 2, 3]);
+  assert.deepEqual(search('u:example.test'), []);
+  assert.deepEqual(search('u:^B.*$', { regex: true, matchCase: true }), [1]);
+  assert.deepEqual(search('u:.*', { regex: true }), [0, 1], 'unreadable and restricted usernames are unavailable');
   const modernPublic = await crypto.subtle.importKey('spki', await crypto.subtle.exportKey('spki', rsa.publicKey),
     { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
   const wrappedSha256 = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, modernPublic, orgKey);

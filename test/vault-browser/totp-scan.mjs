@@ -9,6 +9,33 @@ const multiple = 'https://accounts.example.test/setup?return=private-query#priva
 const exact = 'https://multiple.example.test/setup';
 const configured = 'https://configured.example.test/setup';
 
+async function checkPickerLayout(page) {
+  const size = page.viewportSize();
+  const search = page.locator('#totp-search');
+  await search.fill('example.test'); // Include enough logins to scroll even in the taller popup.
+  let previous;
+  for (const height of [460, 600]) {
+    await page.setViewportSize({ ...size, height });
+    const layout = await page.locator('#totp-results').evaluate(list => {
+      const rect = id => document.getElementById(id).getBoundingClientRect();
+      const results = list.getBoundingClientRect(), create = rect('totp-new'), hint = rect('totp-new-hint');
+      const cancel = rect('totp-cancel');
+      return {
+        height: results.height, scrollable: list.scrollHeight > list.clientHeight,
+        gap: create.top - results.bottom, bottom: innerHeight - cancel.bottom,
+        grouped: hint.top >= results.bottom && hint.bottom <= cancel.top && create.bottom <= cancel.top,
+      };
+    });
+    assert.ok(layout.scrollable && layout.grouped);
+    assert.ok(layout.gap >= 0 && layout.gap <= 24 && layout.bottom >= 0 && layout.bottom <= 24,
+      'the login list reaches the bottom actions and Cancel stays in view');
+    if (previous) assert.ok(Math.abs((height - layout.height) - previous) <= 1, 'only the login list grows on resize');
+    previous = height - layout.height;
+  }
+  await page.setViewportSize(size);
+  await search.clear();
+}
+
 async function checkBinding(scan, url) {
   const selected = scan.locator('#totp-selected');
   const save = scan.locator('#totp-add-form [type=submit]');
@@ -19,6 +46,8 @@ async function checkBinding(scan, url) {
     assert.equal(await selected.getAttribute('data-id'), id);
     assert.equal(await selected.getAttribute('data-account'), account);
     assert.ok(await save.isVisible());
+    assert.ok(await save.evaluate(button => button.getBoundingClientRect().bottom <= innerHeight),
+      'the link action remains in view with a code preview and a selected login');
     assert.ok(await scan.locator('#totp-new-hint').isHidden());
   };
   if (url === exact) {
@@ -131,6 +160,7 @@ export async function checkTotpScan(context, worker, popupUrl, saveImage) {
           await manual.locator('#totp-selected[data-id="studio"][data-account="team"]').waitFor();
           assert.equal(await manual.locator('#totp-key').inputValue(), '');
           await manual.locator('#totp-change').click();
+          await checkPickerLayout(manual);
           await manual.locator('#totp-key').fill(seed);
           await manual.locator('#totp-new').click();
           assert.equal(await manual.locator('#save-name').inputValue(), 'studio.sample.test');

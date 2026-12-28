@@ -3,6 +3,7 @@ import { errorText, t } from '../i18n/messages.js';
 import { totpTarget } from '../vault/cache.js';
 import { acct, rank } from './accounts.js';
 import { h } from './dom.js';
+import { vaultSearchField } from './search-field.js';
 import { local, popup } from './state.js';
 
 // Keep the account and item together. Two unlocked vaults can have identical
@@ -17,9 +18,24 @@ export function totpLoginPicker(pageUrl, onChange, onCreate) {
   const heading = h('strong');
   const change = h('button', { type: 'button', className: 'link', id: 'totp-change', onclick: reset }, t('codesChange'));
   const selected = h('div', { id: 'totp-selected', role: 'status' });
-  const search = h('input', { id: 'totp-search', type: 'search', placeholder: t('codesSearch'),
-    ariaLabel: t('codesSearch'), spellcheck: false, autocomplete: 'off' });
   const results = h('div', { id: 'totp-results', role: 'group', ariaLabel: t('searchResults') });
+  const search = vaultSearchField({
+    id: 'totp-search', label: t('codesSearch'), results,
+    modes: { matchCase: false, wholeWord: false, regex: false, unorderedKeywords: true },
+    change: () => {
+      automatic = false;
+      ++revision;
+      error.textContent = '';
+      draw();
+    },
+    keydown: e => {
+      if (!['Enter', 'ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const first = results.querySelector('.totp-login:enabled');
+      if (e.key === 'Enter') first?.click();
+      else first?.focus();
+    },
+  });
   const create = h('button', { type: 'button', id: 'totp-new', onclick: () => {
     ++revision;
     automatic = false;
@@ -27,7 +43,7 @@ export function totpLoginPicker(pageUrl, onChange, onCreate) {
   } }, t('codesNew'));
   const hint = h('small', { id: 'totp-new-hint' }, t('codesNewHint'));
   const error = h('p', { className: 'err', role: 'alert' });
-  const choose = h('div', { className: 'totp-choose' }, search, results, error,
+  const choose = h('div', { className: 'totp-choose' }, search.element, search.feedback, results, error,
     h('div', { className: 'totp-create' }, hint, create));
   const element = h('section', { className: 'totp-picker' },
     h('div', { className: 'totp-heading' }, heading, change), selected, choose);
@@ -48,13 +64,14 @@ export function totpLoginPicker(pageUrl, onChange, onCreate) {
   }
 
   function draw() {
-    const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const suggested = !terms.length && matches.length;
+    const query = search.readQuery();
+    const suggested = !query.term && matches.length;
     heading.textContent = t(suggested ? 'codesSiteMatches' : 'codesExisting');
-    const rows = !terms.length ? (suggested ? matches : ordered) : ordered.filter(item => {
-      const value = [item.name, item.username, ...item.uris].join(' ').toLowerCase();
-      return terms.every(term => value.includes(term));
-    });
+    if (!query.term) return render(suggested ? matches : ordered);
+    search.filter(ordered, query, render);
+  }
+
+  function render(rows) {
     results.replaceChildren();
     if (!rows.length) results.append(h('p', { role: 'status' }, t('noSearchMatches')));
     let offset = 0;
@@ -94,8 +111,8 @@ export function totpLoginPicker(pageUrl, onChange, onCreate) {
   function reset() {
     automatic = false;
     show(null);
-    search.focus();
-    search.select();
+    search.input.focus();
+    search.input.select();
   }
 
   async function select(item, recommended) {
@@ -114,19 +131,10 @@ export function totpLoginPicker(pageUrl, onChange, onCreate) {
     if (revision === request && element.isConnected) show(item);
   }
 
-  search.oninput = () => {
-    automatic = false;
-    ++revision;
-    error.textContent = '';
-    draw();
-  };
-  search.onkeydown = e => {
-    if (e.isComposing || !['Enter', 'ArrowDown'].includes(e.key)) return;
-    e.preventDefault();
-    const first = results.querySelector('.totp-login:enabled');
-    if (e.key === 'Enter') first?.click();
-    else first?.focus();
-  };
+  // Opening the login editor cancels any pending search worker.
+  function resume() {
+    if (results.ariaBusy === 'true') draw();
+  }
   function recommend(username) {
     if (!automatic) return;
     const candidates = matches.length > 1 && username ? matches.filter(item => item.username === username) : matches;
@@ -135,5 +143,5 @@ export function totpLoginPicker(pageUrl, onChange, onCreate) {
     show(null);
     if (item && !item.hasTotp && !unavailable.has(item)) void select(item, true);
   }
-  return { element, recommend, get item() { return current; } };
+  return { element, recommend, resume, get item() { return current; } };
 }

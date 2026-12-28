@@ -33,7 +33,8 @@ async function itemDescription(raw, owner, profile) {
     const name = content ? content.name : await decStr(raw.name, key);
     if (raw.type !== 1) return { name };
     const { uris } = content ? blobLoginUris(content.typeData) : await verifiedLoginUris(raw, key, profile);
-    return { name, uris };
+    const username = content ? content.typeData.username ?? '' : await decStr(raw.login?.username, key).catch(() => undefined);
+    return { name, uris, ...(typeof username === 'string' && { username }) };
   } finally { if (key !== owner) clearKey(key); }
 }
 

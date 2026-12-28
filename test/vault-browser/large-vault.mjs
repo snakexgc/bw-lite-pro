@@ -1,6 +1,65 @@
 import assert from 'node:assert/strict';
 import { items, longUrl, region, seedLogins } from './fixtures.mjs';
 
+async function checkPickerSearch(page) {
+  const search = page.locator('#totp-search');
+  const rows = page.locator('#totp-results .totp-login');
+  const matchCase = page.locator('.vault-search-matchCase');
+  const wholeWord = page.locator('.vault-search-wholeWord');
+  const regex = page.locator('.vault-search-options .vault-search-regex');
+  const ids = () => rows.evaluateAll(choices => choices.map(choice => choice.dataset.id));
+  assert.match(await search.getAttribute('title'), /u:/);
+  for (const [term, expected] of [
+    ['w:site-385', ['385']], ['n:Account 385', ['385']], ['n:user-385', []],
+    ['u:site-385', []], ['!u:user-', ['work']], ['u:USER-385', ['385']],
+  ]) {
+    await search.fill(term);
+    assert.deepEqual(await ids(), expected, term);
+  }
+  assert.equal(await page.locator('.vault-search-prefix').innerText(), 'u:');
+  await matchCase.click();
+  assert.deepEqual(await ids(), []);
+  assert.ok(await search.evaluate(input => document.activeElement === input));
+  await search.fill('site-385 user-385');
+  assert.deepEqual(await ids(), ['385'], 'matching case preserves unordered picker keywords');
+  await search.fill('SITE-385 user-385');
+  assert.deepEqual(await ids(), []);
+  await matchCase.click();
+  assert.deepEqual(await ids(), ['385']);
+  await search.fill('u:user-38');
+  assert.equal(await rows.count(), 6);
+  await wholeWord.click();
+  assert.deepEqual(await ids(), []);
+  await wholeWord.click();
+  await regex.click();
+  await search.fill('u:[');
+  await page.locator('#totp-search[aria-invalid="true"]').waitFor();
+  assert.ok(await page.locator('#totp-search-feedback').isVisible());
+  await search.press('Enter');
+  assert.deepEqual(await ids(), []);
+  assert.equal(await page.locator('#totp-error').innerText(), '');
+  await search.fill('u:^user-385$');
+  await rows.first().waitFor();
+  assert.deepEqual(await ids(), ['385']);
+  assert.ok(await page.locator('#totp-search-feedback').isHidden());
+  await search.press('ArrowDown');
+  assert.ok(await rows.first().evaluate(row => document.activeElement === row));
+
+  // Leave during the worker debounce. Returning must finish the latest search.
+  await search.evaluate(input => {
+    input.value = 'u:^user-384$';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('totp-new').click();
+  });
+  await page.locator('#edit-login').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await rows.first().waitFor();
+  assert.deepEqual(await ids(), ['384']);
+  await page.locator('.vault-search-clear').click();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await rows.count(), 30);
+  await regex.click();
+}
+
 export async function checkLargeVault(context, popupUrl) {
   const entries = Array.from({ length: 386 }, (_, i) => {
     const id = String(i).padStart(3, '0');
@@ -75,6 +134,7 @@ export async function checkLargeVault(context, popupUrl) {
   assert.ok(await selected.isHidden());
   assert.ok(await page.locator('#totp-new-hint').isVisible());
   assert.ok(await save.isHidden());
+  await checkPickerSearch(page);
   for (const text of ['Account 385', 'user-385', 'site-385.test', 'SITE-385 user-385']) {
     await lookup.fill(text);
     await results.filter({ hasText: 'user-385' }).waitFor();
@@ -125,8 +185,12 @@ export async function checkLargeVault(context, popupUrl) {
   assert.equal(await lookup.inputValue(), 'not-a-login');
   assert.ok(await save.isHidden());
   assert.equal(await page.evaluate(() => window.exposedSetupKey), false, 'the editor must never put the setup key in a session draft');
+  await page.locator('.vault-search-matchCase').click();
+  await lookup.fill('u:user-385');
   await page.locator('#totp-cancel').click();
   await page.locator('.nav-vault').click();
   await page.waitForFunction(async () => (await chrome.storage.session.get('popupView')).popupView?.screen === 'vault');
+  assert.equal(await search.inputValue(), '', 'the TOTP login filter stays in the picker');
+  assert.equal(await page.locator('.vault-search-matchCase').getAttribute('aria-pressed'), 'false');
   await page.close();
 }

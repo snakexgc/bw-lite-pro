@@ -8,7 +8,7 @@ export async function checkAdvancedVaultSearch(page) {
     { name: 'Portal', username: 'alice' },
     { name: 'Portalized', username: 'bob' },
     { name: 'portal access', username: 'carol' },
-    { name: 'Saved site', username: 'dana', uris: ['https://example.test/login', 'https://example.test/Portal'] },
+    { name: 'Saved site', username: 'PortalUser', uris: ['https://example.test/login', 'https://example.test/Portal'] },
     { name: 'Literal URL', username: 'erin', uris: ['https://example.test/Portal!n:zzz'] },
     { name: 'Literal n:Portal', username: 'frank' },
     { name: '2031-09-21', username: 'user-date' },
@@ -21,7 +21,8 @@ export async function checkAdvancedVaultSearch(page) {
     const account = { id: 'search-fixture', server: 'https://example.test', email: 'search@example.test',
       label: 'Search fixture', lastSync: Date.now() };
     const archived = { id: 'archived', type: 1, archivedDate: '2031-01-01',
-      name: await encrypt('Archived site'), login: { uris: [{ uri: await encrypt('https://archive.example.test/Portal') }] } };
+      name: await encrypt('Archived site'), login: { username: await encrypt('archive-user'),
+        uris: [{ uri: await encrypt('https://archive.example.test/Portal') }] } };
     await chrome.storage.local.set({ accounts: [account], 'search-fixture:c:archived': archived,
       'search-fixture:catalogIds': ['archived'], 'search-fixture:transfer': { policies: [] } });
     const list = rows.map((row, index) => ({ a: account.id, id: String(index), uris: [], ...row }));
@@ -48,6 +49,8 @@ export async function checkAdvancedVaultSearch(page) {
   await find('w:portal', ['Saved site', 'Literal URL']);
   assert.equal(await page.locator('.vault-search-prefix').allTextContents().then(parts => parts.join('')), 'w:');
   await find('n:portal', ['Portal', 'Portalized', 'portal access', 'Literal n:Portal']);
+  await find('u:portal', ['Saved site']);
+  await find('!u:portal', rows.filter(row => row.name !== 'Saved site').map(row => row.name));
   await find('!w:portal', rows.filter(row => !row.uris).map(row => row.name));
   await find('!n:portal', ['Saved site', 'Literal URL', '2031-09-21', 'Regex sample ' + datePattern]);
   await find('Literal n:Portal', ['Literal n:Portal']);
@@ -58,22 +61,27 @@ export async function checkAdvancedVaultSearch(page) {
   const ignored = page.locator('.vault-search-ignored');
   assert.equal(await ignored.textContent(), '!n');
   assert.equal(await ignored.evaluate(el => getComputedStyle(el).textDecorationLine), 'line-through');
+  await find('U!wN:portal', ['Saved site']);
+  assert.equal(await ignored.textContent(), '!wN');
 
   await caseSensitive.click();
   assert.equal(await caseSensitive.getAttribute('aria-pressed'), 'true');
   assert.equal(await search.evaluate(el => el === document.activeElement), true, 'clicking a mode keeps the typing focus');
   await find('n:portal', ['portal access']);
+  await find('u:portal', []);
   await wholeWord.focus();
   await page.keyboard.press('Space');
   assert.equal(await wholeWord.getAttribute('aria-pressed'), 'true');
   await find('n:Portal', ['Portal', 'Literal n:Portal']);
   await find('w:Portal', ['Saved site', 'Literal URL']);
+  await find('u:Portal', []);
 
   await regex.click();
   assert.equal(await regex.getAttribute('aria-pressed'), 'true');
   await find('n!w: ' + datePattern, ['2031-09-21']);
   assert.equal(await query(datePattern).evaluate(el => el.className), 'vault-search-regex');
   await find('n:Portal|access', ['Portal', 'portal access', 'Literal n:Portal']);
+  await find('u:^PortalUser$', ['Saved site']);
   await find('!w:Portal$', rows.filter(row => row.name !== 'Saved site').map(row => row.name));
 
   const invalid = 'n:[';
@@ -88,6 +96,7 @@ export async function checkAdvancedVaultSearch(page) {
 
   const filter = page.locator('.vault-filter select');
   await filter.selectOption('archive');
+  await find('u:archive-user', ['Archived site']);
   await find('w:archive.example.test', ['Archived site']);
   await filter.selectOption('active');
   await find('w:archive.example.test', []);

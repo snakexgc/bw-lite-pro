@@ -103,6 +103,7 @@ export function addTotpView(draft = {}, back) {
 
   function mount() {
     showView(h('h1', {}, t('codesAdd')), form);
+    picker.resume();
     refreshPreview();
   }
   function saved() {

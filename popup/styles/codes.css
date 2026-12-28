@@ -6,17 +6,39 @@
   background: linear-gradient(currentColor 0 0) center / 100% 2px no-repeat,
               linear-gradient(currentColor 0 0) center / 2px 100% no-repeat;
 }
+main:has(> #totp-add-form) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#totp-add-form, .totp-fields, .totp-picker, .totp-choose {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-width: 0;
+}
 #totp-add-form { gap: 14px; }
-.totp-fields { display: grid; min-width: 0; gap: 12px; padding: 0; margin: 0; border: 0; }
+.totp-fields { gap: 12px; padding: 0; margin: 0; border: 0; }
 .totp-fields input, #totp-add-form .inline button { border-radius: 7px; }
 .totp-source { overflow-wrap: anywhere; color: var(--muted); font-size: 12px; margin-top: -6px; }
-.totp-picker, .totp-choose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.totp-picker, .totp-choose { gap: 7px; }
+.totp-choose .vault-search { flex: none; border-radius: 7px; }
 .totp-heading, .totp-create, .totp-login, #totp-selected { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .totp-heading button.link { padding: 0; min-height: 18px; }
 .totp-create { margin-top: 3px; }
 .totp-create small { font-size: 11px; color: var(--muted); }
 .totp-create button { border-radius: 7px; }
-#totp-results { max-height: 164px; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+/* The list takes the spare height without pushing the actions down as results load. */
+#totp-results {
+  flex-grow: 1;
+  contain: size;
+  min-height: 4.5em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
 #totp-results p { margin: 8px 0; color: var(--muted); }
 .totp-login, #totp-selected { width: 100%; min-width: 0; text-align: start; padding: 8px 10px; border-radius: 8px; }
 .totp-login { border: 1px solid transparent; }
@@ -38,6 +60,12 @@
 .totp-preview span:last-child { color: #45d9b8; }
 :root[data-theme="light"] .totp-preview span:last-child { color: #087965; }
 #totp-add-form .inline { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (height < 440px) {
+  main:has(> #totp-add-form) > h1 { margin-bottom: 6px; }
+  #totp-add-form, .totp-fields { gap: 8px; }
+  .totp-key-header { margin-bottom: -4px; }
+  .totp-preview { padding-block: 4px; }
+}
 .codes-filter {
   align-items: center;
   gap: 10px;
