@@ -75,7 +75,7 @@
     host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;bottom:20px;left:50%;transform:translateX(-50%);pointer-events:none';
     const label = host.attachShadow({ mode: 'closed' }).appendChild(document.createElement('div'));
     label.setAttribute('role', 'status');
-    label.style.cssText = 'background:#222;color:white;font:14px/1.5 system-ui;padding:10px 16px;border-radius:10px;box-shadow:0 4px 16px #0003;width:max-content;max-width:min(80vw,420px)';
+    label.style.cssText = 'background:#222;color:white;font:14px/1.5 system-ui;padding:10px 16px;border-radius:8px;box-shadow:0 4px 16px #0003;width:max-content;max-width:min(80vw,420px)';
     label.textContent = chrome.i18n.getMessage(key);
     document.documentElement.append(host);
     setTimeout(() => host.remove(), 3500);

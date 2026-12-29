@@ -1,17 +1,14 @@
 .settings-heading { justify-content: space-between; align-items: center; min-height: var(--control-height); margin-bottom: 10px; }
 .settings-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; text-transform: none; letter-spacing: normal; }
 .settings-title:focus { outline: none; }
-.settings-menu { border-block-start: 1px solid var(--line); }
+.settings-menu { display: grid; gap: 6px; }
 .settings-panel label.settings-check { display: flex; width: 100%; min-height: 36px; padding-block: 6px; gap: 8px; color: var(--fg); font: inherit; letter-spacing: normal; text-transform: none; }
-.settings-check input:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
-.settings-hint { margin: 0 0 2px 20px; color: var(--muted); font-size: 11px; }
+.settings-hint { margin: 0 0 2px calc(var(--checkbox-size) + 8px); color: var(--muted); font-size: 11px; }
 .settings-browser-autofill { margin-bottom: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .settings-browser-autofill a { color: var(--fg); text-underline-offset: 2px; white-space: nowrap; }
 .settings-browser-autofill input:disabled { opacity: .4; cursor: default; }
-.settings-browser-autofill input:indeterminate { background: var(--bg); border-color: var(--muted); box-shadow: none; }
-.settings-browser-autofill input:indeterminate::before { content: ''; display: block; width: 6px; height: 2px; margin: 4px auto; background: currentColor; }
-.settings-browser-autofill .err { margin: 4px 0 0 20px; color: var(--err); }
-button.settings-link { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 8px 10px; border: 0; border-block-end: 1px solid var(--line); text-align: start; white-space: normal; }
+.settings-browser-autofill .err { margin-block: 4px 0; color: var(--err); }
+button.settings-link { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 8px 10px; text-align: start; white-space: normal; }
 button.settings-link:hover:not(:disabled) { background: color-mix(in srgb, var(--muted) 14%, var(--bg)); color: var(--fg); border-color: var(--line); }
 button.settings-link:focus-visible { outline-offset: -2px; }
 .settings-next { flex: none; width: 6px; height: 6px; margin-inline-end: 3px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
@@ -46,7 +43,7 @@ button.settings-link:focus-visible { outline-offset: -2px; }
 /* Keep the native picker and allow the selected email and server to wrap. */
 .logout-choice { display: grid; grid-template-columns: minmax(0, 1fr); }
 .logout-choice > * { grid-area: 1 / 1; }
-.logout-selection { position: relative; pointer-events: none; margin: 1px 22px 1px 1px; padding: 7px 0 7px 8px; background: var(--bg); overflow-wrap: anywhere; }
+.logout-selection { position: relative; pointer-events: none; margin: 1px 22px 1px 1px; padding: 7px 0 7px 8px; background: var(--bg); border-radius: var(--radius); overflow-wrap: anywhere; }
 .logout-selection:empty { display: none; }
 @media (forced-colors: active) {
   .logout-selection { grid-row: 2; margin: 0; padding: 0; }

@@ -215,11 +215,12 @@ test('field suggestions wrap full URLs and preserve website Enter handling until
   await menu.waitFor();
   const layout = await page.evaluate(() => [...observedMenu.querySelectorAll('.otp')].map(line => {
     const digits = line.querySelector('[data-code]'), code = digits.getBoundingClientRect();
-    const clock = line.querySelector('time').getBoundingClientRect();
-    return { direction: getComputedStyle(digits).direction, left: clock.left,
+    const time = line.querySelector('time'), clock = time.getBoundingClientRect();
+    return { direction: getComputedStyle(digits).direction, left: clock.left, radius: getComputedStyle(time).borderRadius,
       centered: Math.abs(code.top + code.height / 2 - clock.top - clock.height / 2) < 0.5 };
   }));
   assert.equal(layout.length, 2);
+  assert.ok(layout.every(row => row.radius === '8px'), 'wide countdowns use the same corner radius as account cards');
   assert.ok(layout.every(row => row.direction === 'ltr' && row.centered), 'an RTL page must not reverse the code groups or shift their centers');
   assert.ok(Math.abs(layout[0].left - layout[1].left) < 0.5, 'short and long countdowns share one column');
   await otp.press('ArrowUp');

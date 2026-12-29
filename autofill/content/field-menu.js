@@ -2,6 +2,7 @@
   if (globalThis.bwliteRefreshPasskeys) return;
   const t = (key, substitutions) => chrome.i18n.getMessage(key, substitutions);
   const forms = globalThis.bwliteForms;
+  const radius = '8px';
 
   let menu, menuFor, menuInputTimer, menuClock, menuKeys;
   let menuRequest = 0;
@@ -52,7 +53,7 @@
         div { color-scheme: light; --bg: #fff; --fg: #000; --muted: #6b6b6b; --line: #d0d0d0; }
       }
       button { all: unset; box-sizing: border-box; display: block; min-width: 0; padding: 7px 10px; cursor: pointer;
-        background: var(--bg); border: 1px solid var(--line); border-radius: 8px; text-align: start; }
+        background: var(--bg); border: 1px solid var(--line); border-radius: ${radius}; text-align: start; }
       button:hover { border-color: var(--muted); }
       button:focus-visible, button[aria-selected="true"] { outline: 1px solid var(--fg); outline-offset: -2px; }
       b, small { display: block; overflow-wrap: anywhere; }
@@ -60,7 +61,7 @@
       [data-code]::before { content: attr(data-code); font-size: clamp(12px, 9vw, 16px); font-weight: 600; }
       time { display: inline-grid; place-items: center; box-sizing: border-box; height: 28px;
         flex: none; width: max(28px, calc(${clockDigits}ch + 8px)); padding: 0 2px;
-        border: 2px solid transparent; border-radius: 20px; font-variant-numeric: tabular-nums;
+        border: 2px solid transparent; border-radius: ${clockDigits > 2 ? radius : '50%'}; font-variant-numeric: tabular-nums;
         background: linear-gradient(var(--bg),var(--bg)) padding-box, conic-gradient(var(--fg) var(--left),var(--line) 0) border-box; }
       small { color: var(--muted); font-size: 11px; line-height: 16px; }
       [role="status"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

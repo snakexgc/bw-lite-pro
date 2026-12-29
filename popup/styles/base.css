@@ -1,6 +1,7 @@
-:root { --bg: #000; --fg: #fff; --muted: #8c8c8c; --line: #333; --err: #ff6b6b; color-scheme: dark; }
+:root { --bg: #000; --fg: #fff; --muted: #8c8c8c; --line: #333; --err: #ff6b6b; --radius: 8px; --checkbox-size: 20px; color-scheme: dark; }
 :root[data-theme="light"] { --bg: #fff; --fg: #000; --muted: #6b6b6b; --line: #d0d0d0; --err: #c40000; color-scheme: light; }
-* { box-sizing: border-box; border-radius: 0; }
+* { box-sizing: border-box; }
+button, input, textarea, select, input::file-selector-button, summary, a { border-radius: var(--radius); }
 [hidden] { display: none !important; }
 body { --popup-height: 600px; --control-height: 34px; margin: 0; width: 380px; max-width: 100%; max-height: var(--popup-height); background: var(--bg); color: var(--fg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", monospace; }
 main { padding: 12px; }
@@ -20,7 +21,7 @@ main[data-main-tab] > :not(.main-scroll) { flex: none; }
 .main-scroll { flex: 1; min-height: 0; }
 /* The outer gutter belongs to the bar, so the pointer leaves the button before the popup edge. */
 .main-nav { display: flex; margin: 0 -12px; padding: 4px; border-top: 1px solid var(--line); background: var(--bg); }
-.main-nav button { display: grid; justify-items: center; align-content: center; gap: 2px; flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 5px; padding: 4px; background: transparent; color: var(--muted); font-size: 11px; line-height: 16px; }
+.main-nav button { display: grid; justify-items: center; align-content: center; gap: 2px; flex: 1; min-width: 0; min-height: 44px; border: 0; padding: 4px; background: transparent; color: var(--muted); font-size: 11px; line-height: 16px; }
 .main-nav button::before { content: ''; width: 16px; height: 16px; background: currentColor; mask: var(--nav-icon) center / contain no-repeat; }
 .main-nav .nav-vault { --nav-icon: url('../../icons/vault.svg'); }
 .main-nav .nav-codes { --nav-icon: url('../../icons/codes.svg'); }
@@ -80,8 +81,12 @@ header input { flex: 1; }
 footer { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 footer button.link { padding: 0; }
 label.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-input[type="checkbox"] { flex: none; width: 12px; height: 12px; padding: 0; margin: 0; border: 1px solid var(--muted); cursor: pointer; }
-input[type="checkbox"]:checked { background: var(--fg); border-color: var(--fg); box-shadow: inset 0 0 0 2px var(--bg); }
+/* Keep the sides long enough for the shared radius to leave a flat edge. */
+input[type="checkbox"] { display: inline-grid; place-items: center; flex: none; width: var(--checkbox-size); height: var(--checkbox-size); padding: 0; margin: 0; border: 1px solid var(--muted); cursor: pointer; }
+input[type="checkbox"]:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
+input[type="checkbox"]:checked:not(:indeterminate) { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+input[type="checkbox"]:checked:not(:indeterminate)::before { content: ''; width: 4px; height: 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+input[type="checkbox"]:indeterminate::before { content: ''; width: 10px; border-top: 2px solid currentColor; }
 .muted { margin: 0 0 10px; overflow-wrap: anywhere; }
 .list + .inline { margin-top: 10px; }
 .inline + .inline { margin-top: 6px; }
@@ -93,7 +98,7 @@ button.quiet { min-height: 24px; border: 0; padding: 2px 5px; background: none; 
 button.quiet:hover:not(:disabled) { background: none; color: var(--fg); text-decoration: underline; }
 .popout-action { position: relative; display: inline-flex; align-items: center; }
 .bar button, button.open-in-window { min-height: 28px; }
-.popout-error { position: absolute; z-index: 1; inset: 100% 0 auto auto; width: max-content; max-width: 220px; padding: 4px 8px; background: var(--bg); border: 1px solid var(--line); }
+.popout-error { position: absolute; z-index: 1; inset: 100% 0 auto auto; width: max-content; max-width: 220px; padding: 4px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
 
 .fill-destination { margin: 0 0 12px; }
 .fill-destination dt { margin-top: 8px; }

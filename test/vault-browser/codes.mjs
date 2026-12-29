@@ -49,6 +49,9 @@ async function expectCodes(card, current, next, seconds) {
 }
 
 async function checkCodeLayout(card) {
+  const radii = await card.evaluate(row => [row, ...row.querySelectorAll('.code-icon, button')]
+    .map(el => getComputedStyle(el).borderRadius));
+  assert.deepEqual([...new Set(radii)], ['8px'], 'code cards, icons and copy targets match the vault controls');
   const [left, right] = await card.locator('.code-value').evaluateAll(values => values.map(value => {
     const style = getComputedStyle(value), button = value.parentElement;
     return {

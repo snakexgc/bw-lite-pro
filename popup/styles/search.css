@@ -5,6 +5,7 @@
   align-items: center;
   min-width: 0;
   border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 :root[data-theme="light"] .vault-search { --search-regex-color: #216e29; }
 .vault-search:focus-within { border-color: var(--fg); }
@@ -40,7 +41,6 @@
   min-height: 0;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 3px;
   background: transparent;
   color: var(--muted);
 }

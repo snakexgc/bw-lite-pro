@@ -59,8 +59,10 @@ export async function checkToolbarLayout(driver) {
       const { x, y, width, height } = d.querySelector(selector).getBoundingClientRect();
       return { x, y, width, height };
     };
+    const controls = d.querySelectorAll('button, input, select, textarea, .vault-search, .login-card, .codes-filter, .generator-modes, .generator-modes span, .generator-preview');
     return {
       width: w.innerWidth, height: w.innerHeight, pageTop: d.scrollingElement.scrollTop,
+      radii: [...new Set(Array.from(controls, el => w.getComputedStyle(el).borderRadius))],
       brand: rect('.bar .brand'), lock: rect('[title="Lock all vaults"]'), nav: rect('.main-nav'),
       vaultButton: rect('.nav-vault'), codesButton: rect('.nav-codes'), generatorButton: rect('.nav-generator'), settingsButton: rect('.nav-settings'),
     };
@@ -123,6 +125,7 @@ export async function checkToolbarLayout(driver) {
 
   let popup = await open();
   const short = await measure(popup);
+  assert.deepEqual(short.radii, ['8px'], 'cards and controls share one corner radius across tabs');
   assert.equal(short.width, 480, 'short vault opens at Bitwarden’s default popup width');
   assert.equal(short.height, 600, 'short vault opens at the default height when the display has room');
   assert.equal(short.nav.width, short.width);
