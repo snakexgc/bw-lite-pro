@@ -159,8 +159,7 @@ export function codesView(restored, verifiedItem, message) {
   const modes = popup.codesSearchModes;
   if (restored?.searchModes) Object.assign(modes, restored.searchModes);
   const search = vaultSearchField({
-    id: 'codes-search', label: t('codesSearch'), placeholder: t('codesFilterPlaceholder'),
-    value: restored?.query || '', modes, results: list,
+    id: 'codes-search', value: restored?.query || '', modes, results: list,
     change: () => { draw(); cacheView(read, viewId); },
   });
   const read = () => ({ screen: 'codes', query: search.input.value, searchModes: { ...modes } });

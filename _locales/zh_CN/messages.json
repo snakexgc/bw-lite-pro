@@ -348,7 +348,6 @@
   },
   "navCodes": { "message": "验证码" },
   "codesSearch": { "message": "搜索名称、用户名或网站" },
-  "codesFilterPlaceholder": { "message": "名称、用户名或网站" },
   "codesEmpty": { "message": "暂无验证码。点击“添加 TOTP”输入密钥，也可以右键扫描网页上的二维码。" },
   "scanTotpQr": { "message": "扫描二维码添加 TOTP" },
   "codesAdd": { "message": "添加 TOTP" },

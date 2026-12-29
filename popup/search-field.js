@@ -4,7 +4,7 @@ import { matchVaultSearch, parseVaultQuery, vaultSearchValues } from '../vault/s
 import { popup } from './state.js';
 
 export function vaultSearchField({
-  id = 'search', label = t('searchAllLogins'), placeholder = label, value = '', modes, results, change, keydown,
+  id = 'search', label = t('searchAllLogins'), value = '', modes, results, change, keydown,
 }) {
   const paint = h('span');
   const mirror = h('span', { className: 'vault-search-mirror', ariaHidden: 'true', hidden: true }, paint);
@@ -12,7 +12,7 @@ export function vaultSearchField({
   const syncScroll = () => { paint.style.transform = 'translateX(' + -(input.scrollLeft || 0) + 'px)'; };
   const refreshMirror = () => { mirror.hidden = composing || !highlighted; };
   const input = h('input', {
-    id, type: 'search', value, placeholder, ariaLabel: label,
+    id, type: 'search', value, placeholder: label, ariaLabel: label,
     title: t('searchPrefixHint'), autocomplete: 'off', spellcheck: false, autocapitalize: 'off',
     oninput: () => { clear.hidden = !input.value; change(input.value); },
     onkeydown: e => !e.isComposing && !composing && keydown?.(e),

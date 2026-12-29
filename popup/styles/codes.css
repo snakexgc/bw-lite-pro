@@ -93,18 +93,16 @@ main:has(> #totp-add-form) {
   --urgent: #ffc069;
   --accent: var(--fresh);
   --code-muted: color-mix(in srgb, var(--fg) 60%, var(--bg));
-  --surface: color-mix(in srgb, var(--fg) 5%, var(--bg));
   container-type: inline-size;
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
   padding: 12px 14px 6px;
   content-visibility: auto;
   contain-intrinsic-block-size: auto 85px;
 }
-:root[data-theme="light"] .code-card { --fresh: #087965; --urgent: #a54807; --surface: #fafafa; }
+:root[data-theme="light"] .code-card { --fresh: #087965; --urgent: #a54807; }
 .code-card + .code-card { margin-top: 8px; }
 .code-card.expiring { --accent: var(--urgent); }
 .code-track { position: absolute; inset: 0 0 auto; height: 3px; background: var(--line); }
@@ -179,7 +177,7 @@ main:has(> #totp-add-form) {
 .code-long .code-value { font-size: min(6.6cqi, 26px); }
 .code-pair .code-reveal { grid-column: 1 / -1; margin-inline: 6px; border: 1px solid var(--line); white-space: normal; }
 .code-pair button:hover:not(:disabled), .code-pair button:focus-visible {
-  background: color-mix(in srgb, var(--fg) 7%, var(--surface));
+  background: color-mix(in srgb, var(--fg) 7%, var(--bg));
   color: var(--fg);
 }
 .code-pair button:hover:not(:disabled) .code-label { text-decoration: underline; text-underline-offset: 2px; }
@@ -205,7 +203,6 @@ main:has(> #totp-add-form) {
 @container (width < 340px) {
   .code-card { padding-inline: 10px; }
   .code-identity { gap: 6px; }
-  .codes-filter input::placeholder { font-size: 11px; }
 }
 @container (width < 220px) {
   .code-pair { grid-template-columns: 1fr; --code-from-next: translateY(calc(100% + 25px)); }

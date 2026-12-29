@@ -147,8 +147,13 @@ export async function checkCodes(context, popupUrl) {
   try {
     await page.goto(popupUrl);
     await seedCodes(page);
+    const vaultPlaceholder = await page.locator('#search').getAttribute('placeholder');
+    const background = el => getComputedStyle(el).backgroundColor;
+    const vaultBackground = await page.locator('.login-card').first().evaluate(background);
     await page.locator('.nav-codes').click();
     const search = page.locator('#codes-search'), cards = page.locator('.code-card');
+    assert.equal(await search.getAttribute('placeholder'), vaultPlaceholder, 'Codes uses the Vault search prompt');
+    assert.equal(await cards.first().evaluate(background), vaultBackground, 'Codes and Vault use the same card background');
     const card = text => cards.filter({ hasText: text });
     const alice = card('alice'), bob = card('bob'), tail = card('end-of-list');
     const rendered = row => row.locator('.code-value').filter({ hasText: /\d/ });
