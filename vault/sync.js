@@ -54,6 +54,7 @@ export function syncVaultAccount(local, session, account, options = {}) {
 
 async function syncAccountRequest(local, session, account, {
   key, previous, force = true, scheduled = false, useStaged = false, stagedOnly = false, skipTokenRefresh = false,
+  reportRevisionError = false,
 } = {}) {
   const prefix = account.id + ':', generationSlot = prefix + 'generation', keySlot = prefix + 'key';
   const identity = { id: account.id, server: account.server, protectedKey: account.protectedKey };
@@ -104,7 +105,10 @@ async function syncAccountRequest(local, session, account, {
     if (!sync && !force && lastSync > 0) {
       let revision;
       try { revision = await bw.api(client, '/accounts/revision-date'); }
-      catch { return; }
+      catch {
+        if (reportRevisionError) throw issue('syncFailed');
+        return;
+      }
       if (revision < 0) {
         await client.invalidate(client.tokens);
         return;

@@ -2,12 +2,21 @@
 // bridge.js; the answer is a credential, an error, or "fallback" to hand the call to the browser's own passkey UI.
 (() => {
   const c = navigator.credentials;
-  if (!c || !window.PublicKeyCredential) return;
+  if (!c || !window.PublicKeyCredential || globalThis.origin === 'null') return;
+  const inherited = globalThis.location?.protocol === 'about:';
+  if (inherited && window === window.top) return;
   const native = { create: c.create.bind(c), get: c.get.bind(c) };
   const bytes = (b) => (ArrayBuffer.isView(b) ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : new Uint8Array(b));
   const b64u = (b) => btoa(String.fromCharCode(...bytes(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const buf = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0)).buffer;
-  const toJSON = (v) => (v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? b64u(v)
+  // Options can be built in a same-origin frame with a different ArrayBuffer constructor.
+  const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+  function isBufferSource(v) {
+    if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer) return true;
+    if (!v || typeof v !== 'object' || typeof v.byteLength !== 'number') return false;
+    try { bufferLength.call(v); return true; } catch { return false; }
+  }
+  const toJSON = (v) => (isBufferSource(v) ? b64u(v)
     : Array.isArray(v) ? v.map(toJSON)
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toJSON(x)])) : v);
   // writable: @github/webauthn-json assigns its own credential.toJSON, which throws on a read-only property
@@ -84,14 +93,24 @@
   const wrap = (kind) => async function (o) {
     if (!o?.publicKey || (o.mediation === 'conditional' && kind === 'create') ||
         o.mediation === 'silent' || o.mediation === 'immediate' || (kind === 'get' && o.uiMode === 'immediate')) return native[kind](o);
-    if (o.mediation === 'conditional') return conditionalGet(o);
+    // Blank frames have no field menu. A conditional provider there could never be selected.
+    if (o.mediation === 'conditional') return inherited ? native.get(o) : conditionalGet(o);
     const r = await ask(kind, o.publicKey, o.signal, false);
     if (r.fallback) return native[kind](o);
     if (r.error) throw new DOMException(r.error.message, r.error.name);
     return credential(r.result);
   };
-  c.create = wrap('create');
-  c.get = wrap('get');
+  if (!inherited) c.create = wrap('create');
+  // Some callers invoke CredentialsContainer.prototype.get.call(navigator.credentials, ...).
+  // Only handle this document's container. Preserve the original receiver check for other calls.
+  const proto = window.CredentialsContainer?.prototype;
+  const originalGet = c.get, get = wrap('get');
+  if (proto && proto.get === originalGet && !Object.hasOwn(c, 'get')) {
+    proto.get = function (options) {
+      return this === c ? get(options) : originalGet.call(this, options);
+    };
+  }
+  if (c.get === originalGet) c.get = get;
   const enabled = () => new Promise(resolve => {
     const id = crypto.randomUUID();
     const finish = value => { clearTimeout(timer); removeEventListener('message', receive); resolve(value); };

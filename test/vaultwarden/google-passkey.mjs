@@ -12,7 +12,10 @@ export async function checkGooglePasskeyOptions(context, masterPassword) {
   context.on('page', recordPopup);
   try {
     await site.route('**/*', route => route.request().url() === origin + '/passkey-fixture'
-      ? route.fulfill({ contentType: 'text/html', body: '<title>Local passkey fixture</title>' }) : route.abort());
+      ? route.fulfill({ contentType: 'text/html', body: `<title>Local passkey fixture</title>
+        <iframe name="blank" src="about:blank"></iframe>
+        <iframe name="srcdoc" srcdoc="<!doctype html><title>Inherited origin</title>"></iframe>
+        <iframe name="blocked" allow="publickey-credentials-get 'none'" srcdoc="<!doctype html>"></iframe>` }) : route.abort());
     await site.goto(origin + '/passkey-fixture');
     await cdp.send('WebAuthn.enable', { enableUI: false });
     const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2',
@@ -23,18 +26,22 @@ export async function checkGooglePasskeyOptions(context, masterPassword) {
       user: { id: 'c3ludGhldGlj', name: 'fixture', displayName: 'Synthetic account' },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' } };
-    const start = async (kind, options) => {
+    const start = async (kind, options, { fromFrame = false, target = site } = {}) => {
       const challenge = randomBytes(32).toString('base64url');
-      await site.evaluate(({ kind, options }) => {
+      await target.evaluate(({ kind, options, fromFrame }) => {
         const parse = kind === 'create' ? 'parseCreationOptionsFromJSON' : 'parseRequestOptionsFromJSON';
-        window.fixtureCredential = navigator.credentials[kind]({ publicKey: PublicKeyCredential[parse](options) })
-          .then(credential => credential.toJSON());
-      }, { kind, options: { ...options, challenge } });
+        const source = fromFrame ? document.body.appendChild(document.createElement('iframe')).contentWindow : window;
+        const publicKey = source.PublicKeyCredential[parse](options);
+        if (fromFrame && publicKey.challenge instanceof ArrayBuffer) throw Error('Expected a cross-realm challenge');
+        const pending = fromFrame ? CredentialsContainer.prototype.get.call(navigator.credentials, { publicKey })
+          : navigator.credentials[kind]({ publicKey });
+        window.fixtureCredential = pending.then(credential => credential.toJSON());
+      }, { kind, options: { ...options, challenge }, fromFrame });
       return challenge;
     };
     const sha = bytes => createHash('sha256').update(bytes).digest();
-    const checked = async (kind, challenge, registration) => {
-      const result = await site.evaluate(() => window.fixtureCredential);
+    const checked = async (kind, challenge, registration, target = site) => {
+      const result = await target.evaluate(() => window.fixtureCredential);
       const response = result.response, cd = Buffer.from(response.clientDataJSON, 'base64url');
       const data = JSON.parse(cd), auth = Buffer.from(response.authenticatorData, 'base64url');
       assert.deepEqual([data.type, data.origin, data.challenge, data.crossOrigin], ['webauthn.' + kind, origin, challenge, false]);
@@ -76,13 +83,62 @@ export async function checkGooglePasskeyOptions(context, masterPassword) {
     assert.deepEqual(signed.clientExtensionResults, {});
     assert.equal(await usbCount(), baseline, 'a matching vault credential completes the request before native WebAuthn');
 
-    // A missing vault credential can still be on the device. An explicitly USB-only list skips the vault entirely.
-    await checked('get', await start('get', { ...get, allowCredentials: [{ id: usb.id, type: 'public-key' }] }), usb);
+    // Only the other credential needs a PRF. A same-origin frame built this request.
+    const framed = context.waitForEvent('page');
+    const framedChallenge = await start('get', { ...get, allowCredentials: [usbDescriptor,
+      { id: vault.id, type: 'public-key', transports: ['hybrid'] }],
+      extensions: { prf: { evalByCredential: { [usb.id]: { first: 'c2FsdA' } } } } }, { fromFrame: true });
+    await approve(await framed, 'Use');
+    await checked('get', framedChallenge, vault);
+    assert.equal(await usbCount(), baseline, 'the other credential must not divert this request to native WebAuthn');
+
+    // These frames call their own navigator.credentials.get, not the top document's wrapper.
+    for (const name of ['blank', 'srcdoc']) {
+      const frame = site.frame({ name });
+      assert.equal(frame.url(), 'about:' + name);
+      const choosing = context.waitForEvent('page');
+      const challenge = await start('get', get, { target: frame });
+      await approve(await choosing, 'Use');
+      await checked('get', challenge, vault, frame);
+      assert.equal(await usbCount(), baseline, `about:${name} uses the vault credential`);
+    }
+
+    const beforeBlocked = opened.length;
+    const blocked = site.frame({ name: 'blocked' });
+    const blockedError = await blocked.evaluate(async options => {
+      const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
+      try { await navigator.credentials.get({ publicKey, signal: AbortSignal.timeout(3000) }); }
+      catch (error) { return error.name; }
+    }, { ...get, challenge: randomBytes(32).toString('base64url') });
+    assert.equal(blockedError, 'NotAllowedError');
+    assert.equal(opened.length, beforeBlocked, 'a policy-blocked iframe cannot open the extension');
+    assert.equal(await usbCount(), baseline);
+
+    const signing = context.waitForEvent('page');
+    const prfChallenge = await start('get', { ...get, extensions: {
+      prf: { eval: { first: randomBytes(32).toString('base64url') } },
+    } });
+    const signingPicker = await signing;
+    await signingPicker.getByText(/can sign in but cannot provide a PRF result/).waitFor();
+    await approve(signingPicker, 'Use');
+    const signatureOnly = await checked('get', prfChallenge, vault);
+    assert.deepEqual(signatureOnly.clientExtensionResults, { prf: {} }, 'no PRF secret is returned');
+    assert.equal(await usbCount(), baseline, 'PRF evaluation must not silently select native WebAuthn');
+
+    // Missing credentials require a choice. Only the user can hand a regular sign-in back to the browser.
+    const missing = context.waitForEvent('page');
+    const nativeChallenge = await start('get', { ...get, allowCredentials: [{ id: usb.id, type: 'public-key' }] });
+    const emptyPicker = await missing;
+    await emptyPicker.getByText(/No passkey matches this sign-in request from google\.com/).waitFor();
+    assert.equal(await emptyPicker.getByRole('button', { name: 'Use', exact: true }).count(), 0);
+    assert.equal(await usbCount(), baseline, 'a missing vault passkey does not silently invoke native WebAuthn');
+    await emptyPicker.getByRole('button', { name: 'Use device or security key', exact: true }).click();
+    await checked('get', nativeChallenge, usb);
     assert.equal(await usbCount(), baseline + 1);
     const beforeHardware = opened.length;
     await checked('get', await start('get', { ...get, allowCredentials: [usbDescriptor] }), usb);
     assert.equal(await usbCount(), baseline + 2);
     assert.equal(opened.length, beforeHardware, 'hardware-only requests go directly to the browser');
-    console.log('Simulated accounts.google.com verified a vault passkey with AppID/empty PRF, then native fallback for missing and USB-only credentials');
+    console.log('Simulated accounts.google.com verified vault assertions, explicit device choice and USB-only delegation');
   } finally { context.removeListener('page', recordPopup); await site.close(); }
 }

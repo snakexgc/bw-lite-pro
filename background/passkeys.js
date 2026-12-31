@@ -43,8 +43,9 @@ async function clearPasskeys(matches) {
   });
 }
 
-function passkeysEnabled(v, origin) {
-  return v.enablePasskeys && v.accounts.length && !v.neverSave.includes(new URL(origin).hostname) &&
+function passkeysEnabled(v, origin, kind = 'get') {
+  // "Never save on this site" suppresses new registrations, not existing sign-ins.
+  return v.enablePasskeys && v.accounts.length && (kind !== 'create' || !v.neverSave.includes(new URL(origin).hostname)) &&
     !v.accounts.some(a => { try { return new URL(a.server).origin === origin; } catch { return false; } });
 }
 
@@ -59,10 +60,7 @@ async function discoverPasskeys(v, rpId, options) {
       credentials = selected?.data.passkeys?.filter(p => p.rpId.toLowerCase() === rpId) || [];
     }
     for (const p of credentials) {
-      if (p.discoverable !== 'true') continue;
-      let id;
-      try { id = bw.b64u(bw.credIdBytes(p.credentialId)); } catch { continue; }
-      if (options.allowCredentials?.length && !options.allowCredentials.some(d => (d.type ?? 'public-key') === 'public-key' && d.id === id)) continue;
+      if (!bw.passkeyMatches(p, rpId, options, { conditional: true })) continue;
       rows.push({ account: item.a, cipher: item.id, credential: p.credentialId, username: p.userName || item.username, name: item.name });
     }
   }
@@ -77,8 +75,8 @@ async function inlineAssertion(request, slot, v) {
   if (!item || item.reprompt) return null;
   const cancel = { bwliteRes: id, error: { name: 'NotAllowedError', message: 'Cancelled' } };
   const selected = await readSelected(item, 'passkey', v);
-  const credential = selected?.data.passkeys?.find(p => p.credentialId === selection.credential && p.discoverable === 'true' &&
-    bw.passkeyMatches(p, rpId, options));
+  const credential = selected?.data.passkeys?.find(p => p.credentialId === selection.credential &&
+    bw.passkeyMatches(p, rpId, options, { conditional: true }));
   if (!credential || selected.data.reprompt) return cancel;
   if (Number(credential.counter || 0) !== 0) return null;
   const current = async () => {
@@ -90,6 +88,15 @@ async function inlineAssertion(request, slot, v) {
   const result = await bw.passkeyGet(credential, options, origin, false, request);
   if (!await markUsed(item, v.version) || !await current()) return cancel;
   return { bwliteRes: id, result };
+}
+
+// The picker only needs to know which credentials request PRF. Keep input bytes out of session storage.
+function handoffOptions(o) {
+  const prf = o.extensions?.prf;
+  if (!prf) return o;
+  const markers = prf.eval !== undefined ? { eval: true } :
+    { evalByCredential: Object.fromEntries(Object.keys(prf.evalByCredential ?? {}).map(id => [id, true])) };
+  return { ...o, extensions: { ...o.extensions, prf: markers } };
 }
 
 async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection, crossOrigin, topOrigin, contextId, ceremonyId }, { origin, url, tab, documentId, frameId = 0 }) {
@@ -108,7 +115,7 @@ async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection,
     || (bw.isPublicSuffix(rpId) && !(host === 'localhost' && rpId === 'localhost'))) return fallback;
   if (crossOrigin && (kind !== 'get' || !frameId || !http(topOrigin) || new URL(tab.url).origin !== topOrigin)) return fallback;
   const v = await vault(), version = v.version;
-  if (!passkeysEnabled(v, origin)) return fallback;
+  if (!passkeysEnabled(v, origin, kind)) return fallback;
   if (!(host === rpId || host.endsWith(`.${rpId}`)) && !(await checkRelatedOrigin({
     id: bwliteReq, ceremonyId: kind === 'get' && (bwliteDiscover || selection) ? ceremonyId : undefined,
     tabId: tab.id, frameId, documentId, contextId, origin, topOrigin, rpId, challenge: o.challenge, version,
@@ -131,7 +138,7 @@ async function passkey({ bwliteReq, bwliteDiscover, kind, options: o, selection,
       if (frame.origin === origin) loginUrl = frame.origin + frame.pathname;
     } catch { /* An opaque frame has no reusable URL. */ }
   }
-  const request = { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId, frameId, contextId,
+  const request = { id: bwliteReq, kind, options: handoffOptions(o), origin, rpId, tabId: tab.id, documentId, frameId, contextId,
     ...(kind === 'create' && { loginUrl }),
     ...(crossOrigin && { crossOrigin, topOrigin }), ...(selection && { selection: { ...selection,
       userPresent: selection.userPresent === true && frameId === 0 && !crossOrigin && !!contextId } }),

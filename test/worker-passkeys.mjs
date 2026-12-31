@@ -1,4 +1,4 @@
-import { createdWindows, sendRuntime, sessionStore } from './worker-fixture.mjs';
+import { createdWindows, localStore, sendRuntime, sessionStore } from './worker-fixture.mjs';
 import assert from 'node:assert/strict';
 import { oldFetch } from './transport.mjs';
 
@@ -131,6 +131,51 @@ await sendRuntime({ bwliteReq: 'rp-cable', kind: 'get', options: { challenge: 'c
 await sendRuntime({ bwliteReq: 'rp-noparams', kind: 'create', options: create({ pubKeyCredParams: [] }) },
   { origin: 'https://login.github.io', tab: { id: 5 }, url: 'https://login.github.io/' });
 
-assert.equal(createdWindows.length, windowsBeforeL3 + 1, 'external-only transports use the browser and empty pubKeyCredParams allow ES256');
+assert.equal(createdWindows.length, windowsBeforeL3 + 2, 'unknown transports are ignored and empty pubKeyCredParams allow ES256');
+
+{
+  const origin = 'https://accounts.google.com', rpId = 'google.com';
+  const sender = { origin, tab: { id: 10 }, url: origin + '/signin' };
+  const get = { bwliteReq: 'sign-in', kind: 'get', options: { challenge: 'c', rpId } };
+  const previous = await sessionStore.get('b:summary8');
+  try {
+    const frame = { ...sender, url: 'about:srcdoc', frameId: 1, tab: { id: 10, url: sender.url } };
+    for (const override of [{ frameId: 0 }, { url: 'about:other' }, { url: 'data:text/html,' },
+      { origin: 'null' }, { tab: { id: 10, url: 'https://different.example/' } }]) {
+      assert.equal((await sendRuntime(get, { ...frame, ...override })).fallback, true);
+    }
+    assert.equal((await sendRuntime({ bwliteReq: 'frame-create', kind: 'create', options: create() }, frame)).fallback, true);
+    assert.equal(await sendRuntime(get, frame), null);
+    await sendRuntime({ bwliteAbort: get.bwliteReq }, frame);
+
+    await localStore.set({ neverSave: ['accounts.google.com'] });
+    assert.equal(await sendRuntime({ bwlitePasskeysEnabled: true }, sender), true);
+    assert.equal((await sendRuntime({ bwliteReq: 'save', kind: 'create', options: create() }, sender)).fallback, true,
+      'never save suppresses registration');
+    assert.equal(await sendRuntime(get, sender), null, 'never save still allows signing in');
+    await sendRuntime({ bwliteAbort: get.bwliteReq }, sender);
+
+    const passkeys = ['AQID', 'BAUG'].map(id => ({ credentialId: 'b64.' + id, rpId, userName: 'user', discoverable: 'true' }));
+    await sessionStore.set({ 'b:summary8': JSON.stringify([{ a: 'b', id: 'login', name: 'Test', username: 'user', uris: [], passkeys }]) });
+    const discover = { ...get, bwliteDiscover: true, options: { ...get.options,
+      allowCredentials: [{ id: 'AQID' }, { id: 'BAUG' }],
+      extensions: { prf: { evalByCredential: { AQID: { first: 'c2FsdA' } } } } } };
+    assert.deepEqual((await sendRuntime(discover, sender)).map(row => row.credential), ['b64.BAUG'],
+      'conditional suggestions exclude the credential requiring PRF');
+    for (const prf of [discover.options.extensions.prf, { eval: { first: 'c2FsdA' } }]) {
+      assert.equal(await sendRuntime({ ...get, options: { ...discover.options, extensions: { prf } } }, sender), null);
+      const handoff = [...sessionStore.data.values()].find(row => row?.id === get.bwliteReq);
+      assert.ok(handoff?.options.extensions.prf);
+      assert.ok(!JSON.stringify(handoff).includes('c2FsdA'), 'PRF inputs stay out of session storage');
+      await sendRuntime({ bwliteAbort: get.bwliteReq }, sender);
+    }
+    await localStore.set({ enablePasskeys: false });
+    assert.equal((await sendRuntime(get, sender)).fallback, true);
+    assert.deepEqual(await sendRuntime(discover, sender), []);
+  } finally {
+    await localStore.remove(['neverSave', 'enablePasskeys']);
+    await sessionStore.set(previous);
+  }
+}
 
 for (const k of sessionStore.data.keys()) if (k.startsWith('pk:')) sessionStore.data.delete(k);

@@ -1,5 +1,5 @@
 import { chinese, makePopup, popupAccount, popupKey, popupList } from './harness.mjs';
-import { challenge, cipherCredential, encryptPopupField, findButton, passkeyAccount, passkeyItem, pkRequest, popupSummary } from './fixtures.mjs';
+import { challenge, cipherCredential, encryptPopupField, findButton, passkeyAccount, passkeyItem, pkRequest, popupSummary, textOf } from './fixtures.mjs';
 import assert from 'node:assert/strict';
 import * as bw from '../../platform/bitwarden.js';
 
@@ -22,7 +22,8 @@ assert.equal(listenerPopup.sent.at(-1)[1].bwliteRes, 'request');
 let passkeyCalls = 0;
 
 const passkeyPopup = await makePopup('#pk=use', {
-  local: { accounts: [passkeyAccount], 'acct:c:cipher': { id: 'cipher', type: 1, login: { fido2Credentials: [cipherCredential] } } },
+  local: { accounts: [passkeyAccount], neverSave: ['example.com'],
+    'acct:c:cipher': { id: 'cipher', type: 1, login: { fido2Credentials: [cipherCredential] } } },
   session: {
     'acct:key': popupKey, 'acct:summary8': popupSummary(passkeyItem), 'pk:use': { ...pkRequest, id: 'use-request' },
   },
@@ -79,7 +80,7 @@ assert.ok(useButton?.onclick, 'passkey view renders the real Use handler');
 
 await useButton.onclick({ isTrusted: true });
 
-assert.equal(passkeyCalls, 1, 'Use invokes passkey signing');
+assert.equal(passkeyCalls, 1, 'suppressing save prompts does not prevent signing with an existing passkey');
 
 assert.equal(passkeyPopup.sent.at(-1)[1].bwliteRes, 'use-request', 'passkey Use answers the originating request');
 
@@ -124,9 +125,45 @@ assert.equal(findButton(excludePk.app, 'Save as new login'), null, 'an excluded 
 
 assert.ok(findButton(excludePk.app, '1 locked'), 'a locked vault can be unlocked from the passkey window');
 
+// The same site can have another passkey that the server did not allow for this account.
+for (const scenario of ['different-id', 'revision-failed', 'sync-failed', 'locked-vault', 'stale-selection']) {
+  const lastSync = Date.now(), accounts = [{ ...passkeyAccount, lastSync }];
+  if (scenario === 'locked-vault') accounts.push(popupAccount('locked'));
+  const request = { ...pkRequest, checkVaults: true, options: { ...pkRequest.options,
+    allowCredentials: [{ type: 'public-key', id: 'AQID', transports: ['internal', 'hybrid'] }] } };
+  if (scenario === 'stale-selection') request.selection = { account: 'acct', cipher: 'removed', credential: 'b64.AQID' };
+  const target = await makePopup('#pk=miss', {
+    local: { accounts, 'acct:ids': ['cipher'], 'acct:c:cipher': { id: 'cipher', type: 1, login: { fido2Credentials: [cipherCredential] } } },
+    session: { 'acct:key': popupKey, 'acct:summary8': popupSummary(passkeyItem), 'pk:miss': request },
+  }, { bw: { api: async (_, path) => {
+    if (scenario === 'revision-failed' || path === '/sync') throw new Error('private server detail');
+    return scenario === 'sync-failed' ? lastSync + 1 : lastSync;
+  } } });
+  await target.api.start();
+  if (scenario === 'stale-selection') {
+    assert.equal(target.sent.at(-1)[1].fallback, true, 'the pending browser autofill provider remains available');
+    continue;
+  }
+  assert.equal(target.closed, false, scenario);
+  assert.equal(target.sent.length, 0, 'the browser must wait for an explicit choice');
+  assert.equal(findButton(target.app, 'Use'), null, 'a passkey outside allowCredentials cannot be used');
+  assert.equal(!!findButton(target.app, '1 locked'), scenario === 'locked-vault');
+  const message = textOf(target.app);
+  assert.match(message, /example\.com/);
+  assert.equal(message.includes('Vault sync failed'), scenario.endsWith('-failed'), scenario);
+  assert.doesNotMatch(message, /private server detail/);
+  const fallback = scenario === 'different-id';
+  await findButton(target.app, fallback ? 'Use device or security key' : 'Cancel').onclick();
+  assert.equal(target.closed, true);
+  assert.equal(target.sent.length, 1);
+  const reply = target.sent[0][1];
+  assert.equal(reply.fallback === true, fallback);
+  if (!fallback) assert.equal(reply.error.name, 'NotAllowedError');
+}
+
 // An actual encrypted create + update, including interrupted writes. A
 // credential must never be returned until the second write is confirmed.
-for (const scenario of ['success', 'lost-post', 'lost-put', 'locked', 'mismatched']) {
+for (const scenario of ['success', 'lost-post', 'lost-put', 'locked', 'mismatched', 'never-save']) {
   const target = await makePopup('#pk=fresh', {
     local: { accounts: [passkeyAccount] },
     session: { 'acct:key': popupKey, 'acct:summary8': '[]', 'pk:fresh': { ...pkRequest, kind: 'create', loginUrl: 'https://example.com/join', options: {
@@ -147,7 +184,13 @@ for (const scenario of ['success', 'lost-post', 'lost-put', 'locked', 'mismatche
       if (scenario === 'mismatched') body.login.username = null;
       return Response.json({ ...body, id, creationDate: revisionDate, revisionDate, edit: true });
     };
+    if (scenario === 'never-save') await target.local.set({ neverSave: ['example.com'] });
     await create.onclick();
+    if (scenario === 'never-save') {
+      assert.deepEqual(calls, [], 'a new save exclusion prevents creating a passkey');
+      assert.equal(target.sent.at(-1)[1].error.name, 'NotAllowedError');
+      continue;
+    }
     const second = scenario === 'success' || scenario === 'lost-put';
     const expected = [['POST', '/api/ciphers']];
     if (second) expected.push(['PUT', '/api/ciphers/' + id]);
@@ -191,6 +234,11 @@ for (const scenario of ['zero', 'mixed', 'selected-zero', 'selected-count', 'mis
   await target.api.start();
   assert.deepEqual(calls, ['zero', 'selected-zero', 'recent-create'].includes(scenario) ? [] : ['/accounts/revision-date'], scenario);
   if (scenario === 'mixed') assert.ok(target.api.getPk()?.checkedAccounts?.has('acct'));
+  if (scenario === 'missing') {
+    assert.equal(target.sent.length, 0);
+    assert.ok(findButton(target.app, 'Use device or security key'));
+    assert.match(textOf(target.app), /No passkey matches this sign-in request from example\.com/);
+  }
   await target.session.remove('pk:precheck');
 }
 

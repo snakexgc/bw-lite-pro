@@ -15,12 +15,26 @@ function credIdBytes(id) {
   return Uint8Array.from(id.replace(/-/g, '').match(/../g), x => parseInt(x, 16));
 }
 
-function passkeyMatches(p, rpId, options) {
+// Hybrid and unknown transport hints can accompany synced passkeys.
+const externalTransports = new Set(['usb', 'ble', 'nfc', 'smart-card']);
+export function supportsPasskeyDescriptor(d) {
+  return (d.type ?? 'public-key') === 'public-key' &&
+    !(d.transports?.length && d.transports.every(t => externalTransports.has(t)));
+}
+
+export function requestsPrf(options, id) {
+  const prf = options.extensions?.prf;
+  return prf?.eval !== undefined || !!prf?.evalByCredential && Object.hasOwn(prf.evalByCredential, id);
+}
+
+function passkeyMatches(p, rpId, options, { conditional = false } = {}) {
   if (p?.rpId?.toLowerCase() !== rpId) return false;
-  if (!options.allowCredentials?.length) return p.discoverable === undefined || p.discoverable === 'true';
   let id;
   try { id = b64u(credIdBytes(p.credentialId)); } catch { return false; }
-  return options.allowCredentials.some(d => (d.type ?? 'public-key') === 'public-key' && d.id === id);
+  // Only the explicit picker can explain the lack of PRF output before the user signs.
+  if (conditional && (p.discoverable !== 'true' || requestsPrf(options, id))) return false;
+  if (!options.allowCredentials?.length) return p.discoverable === undefined || p.discoverable === 'true';
+  return options.allowCredentials.some(d => d.id === id && supportsPasskeyDescriptor(d));
 }
 
 const cborBytes = (b) => concat(b.length < 24 ? [0x40 + b.length] : b.length < 256 ? [0x58, b.length] : [0x59, b.length >> 8, b.length & 255], b);
@@ -91,7 +105,9 @@ async function passkeyGet(p, o, origin, verified = false, frame) {
   const sig = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, concat(auth, await sha256(cd))));
   const id = b64u(credIdBytes(p.credentialId));
   const response = toJSON({ clientDataJSON: cd, authenticatorData: auth, signature: der(sig), userHandle: p.userHandle ? unb64u(p.userHandle) : null });
-  return { id, rawId: id, type: 'public-key', authenticatorAttachment: 'platform', clientExtensionResults: {}, response };
+  // A non-PRF authenticator can sign but cannot return secret material.
+  const clientExtensionResults = requestsPrf(o, id) ? { prf: {} } : {};
+  return { id, rawId: id, type: 'public-key', authenticatorAttachment: 'platform', clientExtensionResults, response };
 }
 
 export { PASSKEY_FIELDS, credIdBytes, passkeyCreate, passkeyGet, passkeyMatches };

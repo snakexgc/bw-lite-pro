@@ -5,6 +5,7 @@ import { createPasskeyLogin, itemIsCurrent, loadItem, saveItem } from './vault-a
 import { repromptView } from './vault-editor.js';
 import { t } from '../i18n/messages.js';
 import * as bw from '../platform/bitwarden.js';
+import { requestsPrf } from '../platform/passkey.js';
 import { showView } from './navigation.js';
 import { unlockView } from './account-views.js';
 import { withStateLock } from '../auth/account-state.js';
@@ -69,7 +70,8 @@ function passkeyView() {
     const target = request.documentId ? { documentId: request.documentId } : { frameId: request.frameId || 0 };
     const [current, settings, active] = await Promise.all([session.get(handoff), local.get(['enablePasskeys', 'neverSave']),
       chrome.tabs.sendMessage(request.tabId, { bwlitePasskeyActive: request.id, contextId: request.contextId }, target).catch(() => false)]);
-    return active === true && settings.enablePasskeys !== false && !settings.neverSave?.includes(new URL(origin).hostname) &&
+    return active === true && settings.enablePasskeys !== false &&
+      (kind !== 'create' || !settings.neverSave?.includes(new URL(origin).hostname)) &&
       request === popup.passkeyRequest && Date.now() < request.expires && popup.keys[id] === key && current[handoff]?.id === request.id;
   };
   let working = false;
@@ -137,7 +139,9 @@ function passkeyView() {
     }
     const rows = matches.map(m => pkRow(m.p.userName || m.i.username || t('noUsername'),
       `${m.i.name}${multi ? ` · ${acct(m.i.a)?.label}` : ''}`, action(t('use'), true, () => use(m))));
-    return show(t('signInWithPasskey'), rows.length ? t('passkeysFor', rpId) : t('noPasskeys', rpId), rows);
+    const message = rows.length ? 'passkeysFor' : request.syncFailed ? 'passkeySyncFailed' : 'noPasskeys';
+    const notice = matches.some(m => requestsPrf(o, m.id)) ? [h('br'), t('passkeyPrfNotice')] : [];
+    return show(t('signInWithPasskey'), [t(message, rpId), ...notice], rows);
   }
 
   const exclude = ids(o.excludeCredentials);

@@ -1011,7 +1011,18 @@
     }
   },
   "noPasskeys": {
-    "message": "No passkey for $SITE$ in bw lite+.",
+    "message": "No passkey matches this sign-in request from $SITE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "passkeyPrfNotice": {
+    "message": "This site also requested PRF. bw lite+ can sign in but cannot provide a PRF result. If the site needs it to decrypt data, use a device or security key."
+  },
+  "passkeySyncFailed": {
+    "message": "Vault sync failed. No cached passkey matches this sign-in request from $SITE$.",
     "placeholders": {
       "site": {
         "content": "$1"

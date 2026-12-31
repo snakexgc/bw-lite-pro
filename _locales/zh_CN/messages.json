@@ -1011,7 +1011,18 @@
     }
   },
   "noPasskeys": {
-    "message": "bw lite+ 中无 $SITE$ 的通行密钥。",
+    "message": "未找到与 $SITE$ 本次登录请求匹配的通行密钥。",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      }
+    }
+  },
+  "passkeyPrfNotice": {
+    "message": "此网站还请求了 PRF。bw lite+ 可以验证身份，但无法提供解密所需的 PRF 结果。如需解密，请使用设备或安全密钥。"
+  },
+  "passkeySyncFailed": {
+    "message": "密码库同步失败。本地未找到与 $SITE$ 本次登录请求匹配的通行密钥。",
     "placeholders": {
       "site": {
         "content": "$1"

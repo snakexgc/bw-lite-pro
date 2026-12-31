@@ -99,12 +99,17 @@ async function openUnlockedView() {
     }
     const candidates = unlocked().filter(a => a.id === active && !done.has(a.id) && (missing || stale(a) || counted.has(a.id)));
     if (candidates.length) {
-      await Promise.allSettled(candidates.map(a => syncAccount(a, { force: false })));
+      const reportRevisionError = missing && !request.selection;
+      const results = await Promise.allSettled(candidates.map(a => syncAccount(a, { force: false, reportRevisionError })));
       if (popup.passkeyRequest !== request) return;
+      if (reportRevisionError) request.syncFailed = results.some(r => r.status === 'rejected');
       candidates.forEach(a => done.add(a.id));
       merge();
     }
-    if (missing && !locked().length && !popup.vault.some(i => i.passkeys?.some(p => bw.passkeyMatches(p, request.rpId, request.options)))) return answer({ fallback: true });
+    // Conditional autofill already has a browser request in progress. A regular
+    // sign-in waits for the user to choose a device even when no passkey matches.
+    if (request.selection && missing && !locked().length &&
+      !popup.vault.some(i => i.passkeys?.some(p => bw.passkeyMatches(p, request.rpId, request.options)))) return answer({ fallback: true });
   }
   return popup.passkeyRequest ? passkeyView() : vaultView();
 }

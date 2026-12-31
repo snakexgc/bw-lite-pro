@@ -30,6 +30,7 @@ const response = (m, id) => {
       const clean = Object.fromEntries(names.filter((k) => rr[k] !== undefined).map((k) => [k, rr[k]]));
       const extensions = r.clientExtensionResults?.credProps && typeof r.clientExtensionResults.credProps === 'object'
         ? { credProps: { rk: r.clientExtensionResults.credProps.rk === true } } : {};
+      if (!rr.attestationObject && r.clientExtensionResults?.prf) extensions.prf = {};
       out.result = { id: r.id, rawId: r.rawId, type: r.type, authenticatorAttachment: r.authenticatorAttachment,
         clientExtensionResults: extensions, response: clean };
     }
@@ -38,6 +39,8 @@ const response = (m, id) => {
 };
 const activePasskeys = new Set();
 const contextId = crypto.randomUUID();
+// about:blank and srcdoc have a null URL origin even when they inherit the parent's HTTPS origin.
+const passkeyOrigin = globalThis.origin ?? location.origin;
 const effectivePolicy = globalThis.document?.permissionsPolicy ?? globalThis.document?.featurePolicy;
 const needsHeaderPolicy = !!globalThis.document && !effectivePolicy && window === window.top;
 async function readHeaderPolicy() {
@@ -64,21 +67,23 @@ function clearRequest(id) {
 }
 const send = (m, id) => {
   const r = response(m, id);
-  if (r) { clearRequest(id); postMessage(r, location.origin); }
+  if (r) { clearRequest(id); postMessage(r, passkeyOrigin); }
 };
 
 // Frames without an inspectable effective policy delegate to the native client.
 // All context and activation data comes from the isolated world.
 function frameContext(kind) {
   const policy = effectivePolicy;
+  const inherited = location.protocol === 'about:';
+  if (inherited && (kind !== 'get' || window === window.top || !passkeyOrigin.startsWith('https://'))) return null;
   if (policy && !policy.allowsFeature('publickey-credentials-' + kind)) return null;
   if (!policy && globalThis.document && !headerPolicy?.[kind]) return null;
   if (!globalThis.document || window === window.top) return {};
   if (!policy || globalThis.origin === 'null') return null;
   const ancestors = location.ancestorOrigins;
   if (!ancestors?.length) return null;
-  const crossOrigin = Array.from(ancestors).some(origin => origin !== location.origin);
-  if (crossOrigin && kind === 'create') return null;
+  const crossOrigin = Array.from(ancestors).some(origin => origin !== passkeyOrigin);
+  if (crossOrigin && (kind === 'create' || inherited)) return null;
   return { crossOrigin, ...(crossOrigin && { topOrigin: ancestors[ancestors.length - 1] }) };
 }
 
@@ -114,10 +119,10 @@ function abortRequest(id) {
 }
 addEventListener('pagehide', () => { for (const id of activePasskeys) abortRequest(id); });
 addEventListener('message', async (e) => {
-  if (e.source !== window || !e.data) return;
+  if (passkeyOrigin === 'null' || e.source !== window || !e.data) return;
   if (idOf(e.data.bwliteCheckAvailability)) {
     const id = e.data.bwliteCheckAvailability;
-    const publish = enabled => postMessage({ bwliteAvailable: id, enabled: enabled === true }, location.origin);
+    const publish = enabled => postMessage({ bwliteAvailable: id, enabled: enabled === true }, passkeyOrigin);
     try { chrome.runtime.sendMessage({ bwlitePasskeysEnabled: true }).then(publish, () => publish(false)); }
     catch { publish(false); }
     return;

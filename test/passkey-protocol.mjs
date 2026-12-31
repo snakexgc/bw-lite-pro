@@ -71,13 +71,60 @@ assert.deepEqual(fromB64u(assertion.response.authenticatorData).subarray(0, 32),
 
 const input = { first: 'c2FsdA' };
 for (const prf of [{ eval: input }, { evalByCredential: { [created.result.id]: input } }]) {
-  assert.equal(validPasskeyOptions('get', { ...options, extensions: { appid, prf } }), false,
-    'PRF evaluation must reach an authenticator that can return the secret');
+  const get = { ...options, extensions: { appid, prf } };
+  assert.equal(validPasskeyOptions('get', get), true, 'an optional PRF input can accompany a regular assertion');
+  assert.equal(bw.passkeyMatches(created.passkey, rpId, get), true);
+  assert.equal(bw.passkeyMatches({ ...created.passkey, discoverable: 'true' }, rpId, get, { conditional: true }), false);
+  assert.deepEqual((await bw.passkeyGet(created.passkey, get, origin, true)).clientExtensionResults, { prf: {} },
+    'a non-PRF passkey must never return PRF results');
+}
+for (const invalid of [null, [], {}, { first: '!' }, { first: 'AQ', second: 3 }]) {
+  assert.equal(validPasskeyOptions('get', { ...options, extensions: { prf: { eval: invalid } } }), false);
+}
+const otherId = 'AAEC';
+const mixed = { ...options, allowCredentials: [...options.allowCredentials, { id: otherId, type: 'public-key' }] };
+const withPrf = evalByCredential => ({ ...mixed, extensions: { appid, prf: { evalByCredential } } });
+const selective = withPrf({ [otherId]: { ...input, second: 'AQ' } });
+assert.equal(validPasskeyOptions('get', selective), true, 'a PRF input for a different credential leaves the vault passkey available');
+assert.equal(bw.passkeyMatches(created.passkey, rpId, selective), true);
+assert.equal(bw.passkeyMatches({ ...created.passkey, credentialId: 'b64.' + otherId, discoverable: 'true' }, rpId,
+  selective, { conditional: true }), false);
+assert.equal(bw.passkeyMatches(verifiedCreation.passkey, rpId, selective), false, 'the allow list remains restrictive');
+assert.deepEqual((await bw.passkeyGet(created.passkey, selective, origin, true)).clientExtensionResults, {});
+assert.equal(validPasskeyOptions('get', withPrf({ [created.result.id]: input, [otherId]: input, bGVnYWN5: input })), true);
+assert.equal(validPasskeyOptions('get', { ...selective, allowCredentials: [] }), false);
+assert.equal(validPasskeyOptions('get', { ...selective, allowCredentials: undefined }), false);
+assert.equal(validPasskeyOptions('get', { ...options, allowCredentials: null }), false, 'a malformed list is not unrestricted');
+for (const map of [null, [], { '': input }, { AQ: input }, { [otherId]: null }, { [otherId]: {} },
+  { [otherId]: { first: '!' } }, { [otherId]: { ...input, second: 1 } }]) {
+  assert.equal(validPasskeyOptions('get', withPrf(map)), false, 'malformed PRF credential maps use native validation');
+}
+for (const id of ['A', 'AA==', 'AB']) {
+  assert.equal(validPasskeyOptions('get', { ...withPrf({ [id]: input }), allowCredentials: [...options.allowCredentials, { id }] }),
+    false, 'PRF keys must be canonical base64url even if the same malformed ID is present in the list');
 }
 assert.equal(validPasskeyOptions('create', { ...verificationOptions, pubKeyCredParams: [{ alg: -7 }],
   user: { ...verificationOptions.user, displayName: 'Ben' }, extensions: { prf: {} } }), false, 'PRF registration needs a capable authenticator');
 assert.equal(validPasskeyOptions('get', { ...request, allowCredentials: [options.allowCredentials[0]] }), false,
   'a hardware-only allow list still uses the browser');
+
+for (const transports of [['hybrid'], ['cable'], ['future'], ['usb', 'hybrid'], ['nfc', 'unknown'], [], undefined]) {
+  const get = { ...options, allowCredentials: [{ ...options.allowCredentials[1], transports }] };
+  assert.equal(validPasskeyOptions('get', get), true, 'hybrid or unknown transports can still use a vault passkey');
+  assert.equal(bw.passkeyMatches(created.passkey, rpId, get), true);
+}
+for (const transports of [['usb'], ['nfc'], ['ble'], ['smart-card'], ['usb', 'ble', 'nfc']]) {
+  assert.equal(validPasskeyOptions('get', { ...options, allowCredentials: [options.allowCredentials[0], { id: otherId, transports }] }),
+    false, 'explicitly hardware-only requests use native WebAuthn');
+}
+const longest = bw.b64u(new Uint8Array(1023));
+const longList = id => ({ ...options, allowCredentials: [{ id }, ...options.allowCredentials] });
+assert.equal(validPasskeyOptions('get', longList(longest)), true, 'a 1023-byte ID must not mask another allowed passkey');
+assert.equal(bw.passkeyMatches(created.passkey, rpId, longList(longest)), true);
+assert.equal(bw.passkeyMatches({ ...created.passkey, credentialId: 'b64.' + longest }, rpId, longList(longest)), true);
+assert.equal(validPasskeyOptions('get', longList(bw.b64u(new Uint8Array(1024)))), false);
+assert.equal(bw.passkeyMatches({ ...created.passkey, discoverable: 'true', credentialId: 'invalid' }, rpId, { challenge }),
+  false, 'discoverable credentials also need a usable ID');
 
 assert.deepEqual(bw.credIdBytes('b64.AAEC'), new Uint8Array([0, 1, 2]));
 

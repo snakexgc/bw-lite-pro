@@ -27,7 +27,14 @@ export function handleMessage(m, sender, reply) {
   }
   const senderOrigin = (() => {
     if (!sender?.tab || !Number.isInteger(sender.tab.id) || typeof sender.origin !== 'string' || typeof sender.url !== 'string') return false;
-    try { return new URL(sender.url).origin === sender.origin; } catch { return false; }
+    try {
+      const page = new URL(sender.url);
+      if (page.protocol !== 'about:') return page.origin === sender.origin;
+      // Only Chromium-supplied HTTPS origins inherited from the same top-level site can sign in.
+      return (page.pathname === 'blank' || page.pathname === 'srcdoc') && sender.frameId > 0 &&
+        sender.origin.startsWith('https://') && new URL(sender.tab.url).origin === sender.origin &&
+        !m?.crossOrigin && (m?.kind === 'get' || m?.bwliteDiscover || m?.bwliteAbort || m?.bwlitePasskeysEnabled);
+    } catch { return false; }
   })();
   const webSender = Number.isInteger(sender?.tab?.id) && http(sender.url) && (sender.origin === undefined || senderOrigin);
   const job = m?.bwlitePolicyForNavigation && senderOrigin
