@@ -34,6 +34,15 @@ export async function checkPopupResume(context, worker, url) {
     const doc = chrome.extension.getViews({ type: 'popup' })[0].document;
     return selectors.map(s => doc.querySelector(s)?.value);
   }, selectors);
+  const newItem = async type => {
+    await click('#vault-new');
+    const option = `button[data-new-type="${type}"]:enabled`;
+    await waitFor(option);
+    await click(option);
+    if (type === 'folder') return waitFor('#folder-name');
+    await waitFor('#save-name');
+    assert.deepEqual(await values(['#save-type']), [String(type)]);
+  };
   try {
     const other = await context.newPage();
     await other.route('https://other.test/', route => route.fulfill({ contentType: 'text/html', body: 'Other site' }));
@@ -73,8 +82,14 @@ export async function checkPopupResume(context, worker, url) {
     await open('#setting-theme');
     await click('.nav-vault');
     await waitFor('.vault-filter .vault-search-options .vault-search-regex[aria-pressed="false"]');
-    await click('.bar nav button');
-    await waitFor('#save-name');
+    await newItem('folder');
+    await fill({ '#folder-name': 'Travel/Bookings' });
+    await close();
+    await open('#folder-name');
+    assert.deepEqual(await values(['#folder-name']), ['Travel/Bookings']);
+    await click('.editor-actions button[type=button]');
+    await waitFor('#vault-new');
+    await newItem(1);
     await click('.review-list:has(#save-url) > button');
     await waitFor('#save-url-2');
     const fields = { '#save-name': 'Unfinished login', '#save-password': 'draft fixture password', '#save-url-2': 'https://draft.example.test/', '#save-notes': 'unsaved note' };
@@ -106,8 +121,7 @@ export async function checkPopupResume(context, worker, url) {
         ? Promise.resolve(Response.json({ ...JSON.parse(options.body), id, edit: true, creationDate: new Date().toISOString(), revisionDate: new Date().toISOString() }))
         : fetch(url, options);
     }, createdId);
-    await click('.bar nav button');
-    await waitFor('#save-name');
+    await newItem(1);
     await fill({ '#save-name': 'Saved from resumed draft', '#save-password': 'fixture value' });
     await close();
     await open('#save-name');
@@ -117,15 +131,7 @@ export async function checkPopupResume(context, worker, url) {
     await open('#search');
     assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get('popupView')).popupView?.draft), undefined);
 
-    await click('.bar nav button');
-    await waitFor('#save-type');
-    await control.evaluate(() => {
-      const view = chrome.extension.getViews({ type: 'popup' })[0];
-      const type = view.document.querySelector('#save-type');
-      type.value = '2';
-      type.dispatchEvent(new view.Event('change', { bubbles: true }));
-    });
-    await control.waitForFunction(() => chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector('#save-type')?.value === '2');
+    await newItem(2);
     await fill({ '#save-name': 'Unfinished note', '#save-notes': 'typed draft' });
     await close();
     await open('#save-notes');

@@ -774,6 +774,30 @@
   "allItems": {
     "message": "所有项目"
   },
+  "vaultFavorites": {
+    "message": "收藏夹"
+  },
+  "vaultTypes": {
+    "message": "类型"
+  },
+  "vaultSearchIn": {
+    "message": "在“$NAME$”中搜索",
+    "placeholders": {
+      "name": { "content": "$1" }
+    }
+  },
+  "vaultFolders": {
+    "message": "我的文件夹"
+  },
+  "vaultSharedFolders": {
+    "message": "共享文件夹"
+  },
+  "vaultHiddenItems": {
+    "message": "隐藏的项目"
+  },
+  "vaultPremiumRequired": {
+    "message": "需要高级版订阅"
+  },
   "searchResults": {
     "message": "搜索结果"
   },
@@ -922,6 +946,12 @@
   "newButton": {
     "message": "新增"
   },
+  "vaultNewItem": { "message": "新增项目" },
+  "vaultNewFolder": { "message": "新增文件夹" },
+  "vaultFolderHint": { "message": "用 / 创建子文件夹，例如「工作/差旅」。" },
+  "folderNameRequired": { "message": "请输入文件夹名称。" },
+  "folderSaveUnconfirmed": { "message": "未能确认文件夹是否创建成功。请同步并检查文件夹后再试。" },
+  "folderSavedCacheError": { "message": "文件夹已创建，请同步以刷新文件夹列表。" },
   "addLogin": {
     "message": "添加登录项"
   },

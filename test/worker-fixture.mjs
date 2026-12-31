@@ -76,9 +76,12 @@ const sendRuntime = (message, sender = { tab: { id: 1 }, url: 'https://one.examp
   const web = { ...popup, tab: { id: 1 }, frameId: 0, url: 'https://one.example/' };
   for (const sender of [web, { ...popup, frameId: 3 }, { ...popup, id: 'other' },
     { ...popup, url: chrome.runtime.getURL('other.html') }, { ...popup, url: popup.url + '#save=abc' }]) {
+    assert.equal(await sendRuntime({ bwliteCreateFolder: { accountId: account.id, name: 'Folder' } }, sender), undefined);
     assert.equal(await history('list', {}, sender), null, 'only the top-level generator popup may read history');
     assert.equal(await history('add', { entry }, sender), null);
   }
+  assert.equal((await sendRuntime({ bwliteCreateFolder: { accountId: account.id, name: ' ' } }, popup)).error.messageId,
+    'folderNameRequired', 'only the toolbar may submit folder requests');
   assert.equal(await history('list', { protectedKey: 'previous-wrapped-key' }), null);
   assert.equal(await history('list', { accountId: 'removed' }), null);
   assert.deepEqual(await history('list', { accountId: 'without-wrapper', protectedKey: undefined }), { ok: true, rows: [] });

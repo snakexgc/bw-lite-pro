@@ -20,10 +20,13 @@ export function vaultSearchField({
     oncompositionstart: () => { composing = true; refreshMirror(); },
     oncompositionend: () => { composing = false; refreshMirror(); syncScroll(); },
   });
+  function reset() {
+    input.value = '';
+    clear.hidden = true;
+  }
   const clear = h('button', { className: 'vault-search-button vault-search-clear', type: 'button', hidden: !value,
     ariaLabel: t('searchClear'), title: t('searchClear'), onclick: () => {
-      input.value = '';
-      clear.hidden = true;
+      reset();
       change('');
       input.focus();
     } }, '×');
@@ -88,7 +91,7 @@ export function vaultSearchField({
       results.replaceChildren();
     });
   }
-  return { element, input, feedback, readQuery, filter };
+  return { element, input, reset, feedback, readQuery, filter };
 }
 
 // Arbitrary expressions run outside the popup so a slow match cannot stall editing.

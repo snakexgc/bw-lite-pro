@@ -8,7 +8,8 @@ const english = { lang: 'en', login: 'Log in', save: 'Save', settings: 'Settings
   forgetDevice: 'Forget device', remove: 'Remove',
   server: 'Server', email: 'Email', password: 'Master password', authenticatorCode: 'Authenticator code',
   emailCode: 'Email code', switchMethod: 'Switch method', resendCode: 'Resend code',
-  suggestions: 'Autofill suggestions', all: 'All items', results: 'Search results', fill: 'Fill', fillOnce: 'Fill once', cancel: 'Cancel',
+  suggestions: 'Autofill suggestions', all: 'All items', noFolder: 'No folder', results: 'Search results',
+  fill: 'Fill', fillOnce: 'Fill once', cancel: 'Cancel',
   back: 'Back', discard: 'Discard',
   description: 'Minimal unofficial', command: 'Fill the top login for this site' };
 export const cases = [
@@ -20,7 +21,8 @@ export const cases = [
     forgetDevice: '忘记设备', remove: '移除',
     server: '服务器', email: '邮箱', password: '主密码', authenticatorCode: '身份验证器验证码',
     emailCode: '邮箱验证码', switchMethod: '切换方式', resendCode: '重发验证码',
-    suggestions: '自动填充建议', all: '所有项目', results: '搜索结果', fill: '填充', fillOnce: '填充一次', cancel: '取消',
+    suggestions: '自动填充建议', all: '所有项目', noFolder: '无文件夹', results: '搜索结果',
+    fill: '填充', fillOnce: '填充一次', cancel: '取消',
     back: '返回', discard: '丢弃',
     description: '轻量级非官方', command: '填充此网站的首选登录项' },
   { browser: 'en-US', ...english },

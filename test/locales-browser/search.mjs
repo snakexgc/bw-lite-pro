@@ -94,11 +94,12 @@ export async function checkAdvancedVaultSearch(page) {
   await regex.click();
   await find('n: ' + datePattern, ['Regex sample ' + datePattern]);
 
-  const filter = page.locator('.vault-filter select');
-  await filter.selectOption('archive');
+  await search.clear();
+  await page.locator('.vault-category[data-category="archive"]').click();
   await find('u:archive-user', ['Archived site']);
   await find('w:archive.example.test', ['Archived site']);
-  await filter.selectOption('active');
+  await search.clear();
+  await page.locator('.vault-back').click();
   await find('w:archive.example.test', []);
   await search.fill('w:' + 'example.test/'.repeat(20));
   await search.press('End');
@@ -113,7 +114,7 @@ export async function checkAdvancedVaultSearch(page) {
   });
   await page.getByRole('button', { name: '清除搜索', exact: true }).click();
   assert.equal(await search.inputValue(), '');
-  await page.getByRole('region', { name: '所有项目', exact: true }).waitFor();
+  await page.getByRole('region', { name: '无文件夹', exact: true }).waitFor();
 
   for (const width of [480, 380, 320]) {
     await page.setViewportSize({ width, height: 480 });

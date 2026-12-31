@@ -3,7 +3,7 @@ import { cipherCollectionIds, cipherKeyResolver, organizationKeySource, requires
 import { b64, clearKey, decStr, decrypt, protocolError, sha256, unb64 } from '../platform/crypto.js';
 import { cipherBlob, openCipherBlob } from './cipher-blob.js';
 import { PASSKEY_FIELDS } from '../platform/passkey.js';
-import { PUBLIC_PASSKEY_FIELDS, isSummary } from './login-summary.js';
+import { PUBLIC_PASSKEY_FIELDS, isSummary, summaryPlacement } from './login-summary.js';
 import { activeLogin, attachmentDetails } from './login-details.js';
 
 const collator = new Intl.Collator();
@@ -85,7 +85,7 @@ async function readLogin(c, key, purpose, profile, stamp) {
   ]);
   const display = { ...base, name, username, ...uris, passkeys, uriStamp: stamp ?? await uriSourceStamp(c, profile) };
   if (purpose === 'summary') {
-    const summary = { ...display, favorite: !!c.favorite, note: !!source.notes || undefined, hasPassword: !!l.password || undefined,
+    const summary = { ...display, ...summaryPlacement(c), favorite: !!c.favorite, note: !!source.notes || undefined, hasPassword: !!l.password || undefined,
       hasTotp: !!l.totp || undefined, hasFields: source.fields?.some(fillable) || undefined };
     if (!isSummary(summary)) throw protocolError('invalidVaultCache', 'Invalid vault cache');
     return summary;
@@ -135,7 +135,13 @@ async function readVault(sync, userKey, prev, purpose) {
     if (cached && cached.id === c.id && cached.rev != null && cached.rev === c.revisionDate
       && !!(cached.favorite ?? cached.raw?.favorite) === !!c.favorite
       && cached.uriStamp === stamp && !!cached.reprompt === (c.reprompt === 1) && (cached.viewPassword === false) === (c.viewPassword === false)) {
-      if (purpose === 'summary' ? isSummary(cached) : cached.raw && cached.key && (!c.fields?.length || Array.isArray(cached.fields))) return cached;
+      // Personal filing and collection assignments can change without a new cipher revision.
+      if (purpose === 'summary' && isSummary(cached)) {
+        const placement = summaryPlacement(c);
+        return cached.folderId === placement.folderId && cached.collectionIds?.length === placement.collectionIds.length &&
+          cached.collectionIds.every((id, i) => id === placement.collectionIds[i]) ? cached : { ...cached, ...placement };
+      }
+      if (purpose === 'full' && cached.raw && cached.key && (!c.fields?.length || Array.isArray(cached.fields))) return cached;
     }
     let key;
     try {

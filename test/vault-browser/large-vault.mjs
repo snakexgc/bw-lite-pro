@@ -72,7 +72,9 @@ export async function checkLargeVault(context, popupUrl) {
   await page.evaluate(seedLogins, { entries: [...entries, { ...items[0], totp: seed }] });
   await page.reload();
   const search = page.locator('#search');
-  await search.waitFor();
+  await page.locator('.vault-category[data-category="type-1"]').filter({ hasText: '387' }).waitFor();
+  assert.equal(await page.locator('.login-card').count(), 0, 'a large vault opens without rendering hundreds of logins');
+  await page.locator('.vault-all').click();
   assert.equal(await region(page, 'All items').locator('.section-count').innerText(), '387');
   await search.fill('user-');
   assert.equal(await region(page, 'Search results').locator('.section-count').innerText(), '386');

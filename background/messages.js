@@ -3,6 +3,7 @@ import { setBrowserAutofillOverride } from '../autofill/browser-settings.js';
 import { updatePendingDraft } from '../vault/pending-saves.js';
 import { commitPendingSave } from '../vault/pending-login-save.js';
 import { saveManualLogin } from '../vault/manual-login-save.js';
+import { createFolder } from '../vault/folder-save.js';
 import { http, local, requestId, session, toolbarSender } from './platform.js';
 import { markUsed, vault } from './vault.js';
 import { acknowledgeSaveReminder } from './toolbar.js';
@@ -55,6 +56,7 @@ export function handleMessage(m, sender, reply) {
       ? setBrowserAutofillOverride(m.bwliteBrowserAutofill).then(issue => ({ issue }))
     : m?.bwliteReviewOpened === true ? acknowledgeSaveReminder(sender)
     : m?.bwliteSaveLogin && toolbarSender(sender) ? saveWithPopupView(m.bwliteSaveLogin, () => saveManualLogin(local, session, m.bwliteSaveLogin))
+    : m?.bwliteCreateFolder && toolbarSender(sender) ? saveWithPopupView(m.bwliteCreateFolder, () => createFolder(local, session, m.bwliteCreateFolder))
     : m && Object.hasOwn(m, 'bwlitePopupView') && toolbarSender(sender) ? storePopupView(m.bwlitePopupView).then(() => ({ ok: true }))
     : m?.bwliteCommitPending && toolbarSender(sender) ? commitPendingSave(local, session, m.bwliteCommitPending)
     : m?.bwlitePendingDraft && toolbarSender(sender) ? updatePendingDraft(session, m.bwlitePendingDraft.id, m.bwlitePendingDraft.draft).then(ok => ({ ok }))

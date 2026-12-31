@@ -35,7 +35,8 @@ export async function saveWithPopupView(request, save) {
   await update(view => session.set({ [popupViewSlot]: { ...view, submitting: true } })).catch(() => {});
   try {
     const reply = await save();
-    await update(view => (reply?.ok || reply?.savedLogin || reply?.error?.messageId === 'loginSaveUnconfirmed')
+    await update(view => (reply?.ok || reply?.savedLogin || reply?.savedFolder ||
+      ['loginSaveUnconfirmed', 'folderSaveUnconfirmed'].includes(reply?.error?.messageId))
       ? session.remove(popupViewSlot) : session.set({ [popupViewSlot]: { ...view, submitting: false } })).catch(() => {});
     return reply;
   } catch (error) {

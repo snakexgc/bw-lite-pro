@@ -9,12 +9,14 @@ import { sendView } from './send.js';
 import { restoreSettings } from './settings.js';
 import { editView, openEdit, repromptView } from './vault-editor.js';
 import { openCatalogItem, vaultView } from './vault-list.js';
+import { folderEditor } from './vault-create.js';
 
 async function restoreEditor(view) {
   const account = acct(view.account.id);
   const key = account && popup.keys[account.id];
   if (!key || account.server !== view.account.server || account.protectedKey !== view.account.protectedKey ||
       !await keyIsCurrent(account.id, key)) throw new Error(t('vaultClosedDuringSave'));
+  if (view.screen === 'folder') return folderEditor(account.id, view);
   if (view.type === 1) {
     if (!view.itemId) return editView(null, account.id, view);
     const item = popup.vault.find(i => i.a === account.id && i.id === view.itemId);
@@ -36,6 +38,7 @@ async function restoreEditor(view) {
 export async function restoreView(view) {
   if (view?.submitting) return vaultView(view);
   switch (view?.screen) {
+    case 'folder':
     case 'editor': return restoreEditor(view);
     case 'catalog': {
       const key = popup.keys[view.accountId];

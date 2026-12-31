@@ -1,11 +1,15 @@
 import { h, run, status, title } from './dom.js';
 import { errorText, t } from '../i18n/messages.js';
-import { byName, keyIsCurrent, locked, rank, unlocked } from './accounts.js';
+import { keyIsCurrent, locked, rank, unlocked } from './accounts.js';
 import { activeVault, selectVault, syncActive } from './vault-sync.js';
 import { catalogFields } from '../vault/catalog-view.js';
-import { editView, repromptView } from './vault-editor.js';
+import { repromptView } from './vault-editor.js';
+import { chooseNewItem } from './vault-create.js';
 import { detached, local, popup } from './state.js';
-import { catalogDetail, catalogItems, invalidateCatalog } from '../vault/item-catalog.js';
+import { catalogDetail, invalidateCatalog } from '../vault/item-catalog.js';
+import { readVaultCategories } from './vault-categories.js';
+import { categoryRows, vaultHome } from './vault-home.js';
+import { newItemTypesFlag } from '../platform/config-cache.js';
 import { readLoginOptions } from '../vault/login-options.js';
 import { clearListWork, showMainTab, showRememberedView } from './navigation.js';
 import { cacheView } from './view-session.js';
@@ -19,7 +23,7 @@ import { itemShareButton, prepareItemShares } from './item-share.js';
 import { vaultSearchField } from './search-field.js';
 import { refreshCodes } from './codes.js';
 
-let selectedVaultGroup = 'active', filterTabId;
+let selectedCategory, filterTabId;
 
 function vaultSyncTitle() {
   const last = activeVault()?.lastSync;
@@ -76,6 +80,9 @@ export function catalogStorageChanged(changes) {
   for (const account of unlocked()) {
     const prefix = account.id + ':';
     const transfer = changes[prefix + 'transfer'];
+    const config = changes[prefix + 'serverConfig'];
+    if (!changes[prefix + 'index8'] && (changes[prefix + 'loginOptions'] ||
+        !!config?.oldValue?.features?.[newItemTypesFlag] !== !!config?.newValue?.features?.[newItemTypesFlag])) redraw = true;
     const policiesChanged = transfer && JSON.stringify(transfer.oldValue?.policies) !== JSON.stringify(transfer.newValue?.policies);
     const accessChanged = policiesChanged || [prefix + 'profile', prefix + 'catalogIds'].some(slot =>
       changes[slot] && JSON.stringify(changes[slot].oldValue) !== JSON.stringify(changes[slot].newValue));
@@ -102,23 +109,27 @@ function vaultView(restored) {
   if (filterTabId !== tabId) {
     filterTabId = tabId;
     popup.query = '';
-    selectedVaultGroup = 'active';
+    selectedCategory = undefined;
   }
   if (restored?.screen === 'vault' && restored.tabId === tabId) {
     if (typeof restored.query === 'string') popup.query = restored.query;
     if (restored.searchModes) Object.assign(popup.searchModes, restored.searchModes);
-    if (['active', 'archive', 'trash'].includes(restored.group)) selectedVaultGroup = restored.group;
+    selectedCategory = restored.category ?? (['archive', 'trash'].includes(restored.group) ? restored.group : undefined);
   }
   popup.saveOffer = null;
   ++popup.reviewRead;
-  const multi = popup.accounts.length > 1;
+  if (restored?.createdFolder) {
+    selectedCategory = undefined;
+    popup.query = '';
+  }
+  const home = vaultHome(activeVault()?.id, restored?.createdFolder);
   const siteFor = loginsBySite(popup.vault, popup.tabSites, i => popup.equiv.get(i.a), rank, popup.settings.used, popup.settings.autoFillMatch);
   const here = [...siteFor.keys()];
   const topSite = popup.pageUrl?.startsWith('https://') && popup.tabSites.find(site => site.frameId === 0 && site.href === popup.pageUrl);
   const fillHere = item => fill(item, (selected, code, guard) =>
     fillTab(tab, selected, popup.equiv.get(item.a), code, guard, siteFor.get(item), popup.settings.autoFillMatch));
-  const readView = () => ({ screen: 'vault', tabId, query: popup.query, searchModes: { ...popup.searchModes }, group: selectedVaultGroup });
-  let top, viewId;
+  const readView = () => ({ screen: 'vault', tabId, query: popup.query, searchModes: { ...popup.searchModes }, category: selectedCategory });
+  let top, viewId, overview;
   const remember = () => { viewId = cacheView(readView, viewId); };
   const sections = h('div', { className: 'vault-sections main-scroll' });
   const search = vaultSearchField({
@@ -130,31 +141,54 @@ function vaultView(restored) {
     },
     keydown: e => e.key === 'Enter' && top && fillHere(top),
   });
-  let catalog = [];
+  const offsets = new Map();
+  const navigate = (key, returning = false) => {
+    if (!returning) offsets.set(selectedCategory, sections.scrollTop);
+    selectedCategory = key;
+    popup.query = '';
+    search.reset();
+    draw(returning ? offsets.get(key) : 0);
+    remember();
+    search.input.focus();
+  };
+  const back = h('button', { type: 'button', className: 'vault-back',
+    onclick: () => navigate(overview?.categories.get(selectedCategory)?.parent, true) }, t('back'));
+  const all = h('button', { type: 'button', className: 'vault-all', onclick: () => navigate('all') }, t('allItems'));
   // Vault, cipher and access changes replace this view; searches can reuse the local permission reads.
   const shareAvailability = new WeakMap();
-  const group = h('select', { ariaLabel: t('vault'), onchange: () => { selectedVaultGroup = group.value; draw(); remember(); } },
-    ['active', 'archive', 'trash'].map((value, i) => h('option', { value, selected: value === selectedVaultGroup }, t(['allItems', 'archivedItems', 'trash'][i]))));
   let drawNumber = 0;
-  const draw = () => {
+  const draw = (scroll = 0) => {
     clearListWork();
     const currentDraw = ++drawNumber, view = popup.viewVersion;
     const current = () => currentDraw === drawNumber && view === popup.viewVersion;
-    sections.scrollTop = 0;
+    const category = overview?.categories.get(selectedCategory);
+    if (selectedCategory && overview && !category) {
+      selectedCategory = undefined;
+      popup.query = '';
+      search.reset();
+      remember();
+    }
+    const query = search.readQuery();
+    back.hidden = !selectedCategory;
+    all.hidden = !!selectedCategory || !!query.term;
+    search.input.placeholder = search.input.ariaLabel = category && category.key !== 'all'
+      ? t('vaultSearchIn', category.name) : t('searchAllLogins');
+    sections.className = 'vault-sections main-scroll' + (!selectedCategory && !query.term ? ' vault-home' : '');
+    top = null;
     const pending = [];
-    const section = (label, items, enterTarget, empty) => {
+    const itemList = (items, enterTarget) => {
       const list = h('div', { className: 'list' });
       pending.push(loginRows(list, items, { enterTarget, tab, siteFor, topSite, fillHere,
         openCatalogItem: item => openCatalogItem(item).catch(e => status(errorText(e))) }));
+      return list;
+    };
+    const section = (label, items, enterTarget, empty, children) => {
       return h('section', { className: 'vault-section', ariaLabel: label },
         h('h2', { className: 'section-heading' }, label, h('span', { className: 'section-count' }, String(items.length))),
-        items.length ? list : h('p', { className: 'section-empty' }, empty));
+        children?.length && categoryRows(children, navigate),
+        items.length ? itemList(items, enterTarget) : !children?.length && h('p', { className: 'section-empty' }, empty));
     };
-    const query = search.readQuery();
-    const selectedGroup = group.value || 'active';
-    const extra = catalog.filter(i => i.group === selectedGroup);
-    const itemsInGroup = selectedGroup === 'active' ? (extra.length ? popup.vault.concat(extra).sort(byName) : popup.vault) : extra;
-    // Bound storage reads and rendering across both sections. Typing or switching tabs cancels queued rows.
+    // Bound storage reads and rendering across sections. Typing or switching tabs cancels queued rows.
     const appendBatch = () => {
       const batch = [];
       while (pending.length && batch.length < 32) {
@@ -181,17 +215,29 @@ function vaultView(restored) {
       if (prepared) void prepared.then(append, () => append(null));
       else append(null);
     };
-    if (!query.term) {
-      top = !query.operator && selectedGroup === 'active' ? here[0] : null;
+    sections.scrollTop = 0;
+    if (!query.term && !selectedCategory) {
+      top = !query.operator ? here[0] : null;
       const groups = [];
-      if (popup.pageUrl && selectedGroup === 'active') groups.push(section(t('autofillSuggestions'), here, top, t('noSuggestions')));
-      groups.push(section(t(selectedGroup === 'active' ? 'allItems' : selectedGroup === 'archive' ? 'archivedItems' : 'trash'), itemsInGroup, null, t('noVaultItems')));
+      if (popup.pageUrl) groups.push(section(t('autofillSuggestions'), here, top, t('noSuggestions')));
+      if (overview?.sections.length) groups.push(...home(overview.sections, itemList, navigate, () => draw(sections.scrollTop)));
+      else groups.push(h('p', { className: 'section-empty' }, t(overview ? 'noVaultItems' : 'transferLoading')));
       sections.replaceChildren(...groups);
       appendBatch();
+      sections.scrollTop = scroll;
       return;
     }
-    top = null;
-    search.filter(itemsInGroup, query, items => {
+    if (!overview && selectedCategory) {
+      sections.replaceChildren(h('p', { className: 'section-empty' }, t('transferLoading')));
+      return;
+    }
+    if (!query.term) {
+      sections.replaceChildren(section(category.name, category.items, null, t('noVaultItems'), category.children));
+      appendBatch();
+      sections.scrollTop = scroll;
+      return;
+    }
+    search.filter(category?.items ?? overview?.active ?? popup.vault, query, items => {
       top = siteFor.has(items[0]) ? items[0] : null;
       sections.replaceChildren(section(t('searchResults'), items, top, t('noSearchMatches')));
       appendBatch();
@@ -199,21 +245,31 @@ function vaultView(restored) {
   };
   const result = h('p', { id: 'status', className: 'err', role: 'status' });
   const stillLocked = locked().length;
-  const addLogin = h('button', { className: 'quiet', title: t('addLogin'),
-    onclick: () => editView(null).catch(e => status(errorText(e))) }, t('newButton'));
-  viewId = showMainTab('vault', [addLogin, vaultSyncButton(result, true)], restored?.submitting ? undefined : readView,
+  const addItem = h('button', { id: 'vault-new', className: 'quiet', title: t('vaultNewItem'), ariaHasPopup: 'dialog',
+    onclick: () => chooseNewItem(overview?.categories.get(selectedCategory)).catch(e => status(errorText(e))) }, t('newButton'));
+  viewId = showMainTab('vault', [addItem, vaultSyncButton(result, true)], restored?.submitting ? undefined : readView,
     h('section', { id: 'pending-logins', className: 'pending-logins', hidden: true }),
-    h('header', { className: 'vault-filter' }, search.element, group), search.feedback, result, sections,
+    h('header', { className: 'vault-filter' }, back, search.element, all), search.feedback, result, sections,
     ...(stillLocked ? [h('footer', {}, h('button', { className: 'link', onclick: unlockView }, t('lockedCount', stillLocked)))] : []));
   draw();
   const before = popup.viewVersion;
-  void Promise.all(unlocked().map(a => catalogItems(local, a.id, popup.keys[a.id]))).then(results => {
+  const report = e => { if (before === popup.viewVersion) status(errorText(e)); };
+  const ready = readVaultCategories(report).then(results => {
     if (before !== popup.viewVersion) return;
-    catalog = results.flat().sort(byName);
-    if (catalog.length) draw();
-  }).catch(e => { if (before === popup.viewVersion) status(errorText(e)); });
+    overview = results;
+    const created = overview.categories.get(restored?.createdFolder);
+    if (created?.parent) {
+      selectedCategory = created.parent;
+      remember();
+    }
+    draw(sections.scrollTop);
+    if (created) {
+      const row = [...sections.querySelectorAll('.vault-category')].find(button => button.dataset.category === created.key);
+      row?.focus();
+    }
+  }).catch(report);
   search.input.focus();
-  return refreshPendingBar();
+  return Promise.all([refreshPendingBar(), ready]);
 }
 
 export { openCatalogItem, vaultSyncButton, vaultView };

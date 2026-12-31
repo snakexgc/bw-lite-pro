@@ -4,7 +4,8 @@ import { responseValue, vaultFetch } from './transport.js';
 const globalConfigs = new Map();
 const configKey = server => 'server-config:' + encodeURIComponent(urls(server).api);
 export const sdkPreloginFlag = 'pm-27060-password-prelogin-from-sdk';
-const accountFlags = ['pm-34203-temporary-item-sharing', 'ssh-ecdsa', 'post-quantum-ssh-keys'];
+export const newItemTypesFlag = 'pm-32009-new-item-types';
+const accountFlags = [newItemTypesFlag, 'pm-34203-temporary-item-sharing', 'ssh-ecdsa', 'post-quantum-ssh-keys'];
 
 export function serverConfig(server, json, anonymous = false) {
   const states = responseValue(json, 'FeatureStates');

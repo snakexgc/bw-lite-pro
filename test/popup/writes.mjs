@@ -6,6 +6,23 @@ import { cipherPlacement, readVaultIndex } from '../../vault/cache.js';
 import { withStateLock } from '../../auth/account-state.js';
 
 {
+  const id = 'offline-filing', summary = id + ':summary8', options = id + ':loginOptions';
+  const account = { ...popupAccount(id), lastSync: Date.now() };
+  const old = { a: id, id: 'entry', rev: 'before', name: 'Login', username: 'user', uris: [] };
+  const raw = { id: old.id, revisionDate: old.rev, type: 1, folderId: 'work', login: { password: 'unreadable' } };
+  const popup = await makePopup('', { local: { accounts: [account], [options]: 'corrupt', [id + ':c:entry']: raw },
+    session: { [id + ':key']: popupKey, [summary]: JSON.stringify([old]) } });
+  await popup.api.start();
+  const [current] = popup.api.getAccounts();
+  const list = () => popup.api.accountTask(current, () => popup.api.latestList(current, true));
+  assert.equal((await list())[0].id, old.id, 'a broken directory cannot hide cached logins');
+  assert.deepEqual(JSON.parse(popup.session.data.get(summary)), [old]);
+  popup.local.data.set(options, await encryptPopupField(JSON.stringify({ folders: [{ id: 'work', name: 'Team' }] })));
+  assert.equal((await list())[0].folderId, 'work');
+  assert.deepEqual(JSON.parse(popup.session.data.get(summary)), [{ ...old, folderId: 'work', collectionIds: [] }]);
+}
+
+{
   const account = { ...popupAccount('edit-reply'), lastSync: Date.now() };
   const raw = { id: 'existing', type: 1, revisionDate: 'initial', name: await encryptPopupField('Before'), login: {} };
   const key = bw.unb64(popupKey);

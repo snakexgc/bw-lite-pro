@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { b64, encrypt, makeMasterKey, stretch } from '../platform/bitwarden.js';
+import { b64, decStr, encrypt, makeMasterKey, stretch } from '../platform/bitwarden.js';
 import { mapContent, readItem } from '../transfer/cipher-codec.js';
 import { loadBitwardenSdk } from '../platform/sdk.js';
 import { accessFixture } from './auth-fixtures.mjs';
@@ -67,6 +67,14 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && path === '/api/sync') return json({ ...sync, ciphers: [...ciphers.values()] });
     if (request.method === 'GET' && path === '/api/accounts/revision-date') return json(Date.now());
+    if (request.method === 'POST' && path === '/api/folders') {
+      const chunks = [];
+      for await (const part of request) chunks.push(part);
+      const body = JSON.parse(Buffer.concat(chunks));
+      const folder = { id: crypto.randomUUID(), name: body.name, revisionDate: new Date().toISOString() };
+      sync.folders.push(folder);
+      return json(folder);
+    }
     const [, id] = /^\/api\/ciphers\/([\da-f-]{36})(?:\/(?:partial|share|delete))?$/.exec(path) ?? [];
     if (request.method === 'GET' && id && ciphers.has(id)) return json(ciphers.get(id));
     const creating = ['/api/ciphers', '/api/ciphers/create'].includes(path) && request.method === 'POST';
@@ -82,7 +90,7 @@ const server = createServer(async (request, response) => {
     }
     const body = JSON.parse(Buffer.concat(chunks)), cipherId = id ?? crypto.randomUUID();
     const existing = ciphers.get(cipherId);
-    const raw = { creationDate: new Date().toISOString(), edit: true, viewPassword: true, ...existing, ...(body.cipher ?? body),
+    const raw = { creationDate: new Date().toISOString(), edit: true, viewPassword: true, passwordHistory: [], ...existing, ...(body.cipher ?? body),
       ...(body.collectionIds && { collectionIds: body.collectionIds }), id: cipherId, revisionDate: new Date().toISOString() };
     ciphers.set(cipherId, raw);
     writes.push({ id: cipherId, method: request.method, path, body });
@@ -114,6 +122,35 @@ try {
     await chrome.storage.session.set({ [account.id + ':key']: encoded });
   }, { account, encoded: b64(userKey) });
   await page.reload();
+  const add = page.locator('#vault-new'), dialog = page.locator('#vault-new-dialog');
+  const choose = type => dialog.locator('[data-new-type="' + type + '"]').click();
+  await add.click();
+  await dialog.waitFor();
+  assert.deepEqual(await dialog.locator('[data-new-type]').allTextContents(),
+    ['Login', 'Card', 'Identity', 'Secure note', 'Folder']);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await add.click();
+  await choose('folder');
+  await page.locator('#folder-name').fill('    ');
+  await page.locator('#add-folder button[type="submit"]').click();
+  await page.getByText('Enter a folder name.').waitFor();
+  assert.equal(sync.folders.length, 1);
+  const newFolder = 'Review folder';
+  await page.locator('#folder-name').fill(newFolder);
+  await page.locator('#folder-name').press('Enter');
+  const createdFolder = page.locator('.vault-category').filter({ hasText: newFolder });
+  await createdFolder.waitFor();
+  assert.equal(sync.folders.length, 2);
+  assert.equal(await decStr(sync.folders[1].name, userKey), newFolder);
+  assert.equal(await createdFolder.locator('.category-count').innerText(), '0');
+  await createdFolder.click();
+  await add.click();
+  await choose(1);
+  assert.equal(await page.locator('#save-folder').inputValue(), sync.folders[1].id);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.locator('.vault-back').click();
+  await page.locator('.vault-all').click();
   const button = name => page.getByRole('button', { name, exact: true });
   const open = async name => {
     const card = page.locator('.login-card').filter({ has: page.getByRole('heading', { name, exact: true }) });
@@ -131,8 +168,10 @@ try {
   };
   const newForm = async type => {
     await button('new').click();
-    await page.locator('#save-type').selectOption(String(type));
+    await choose(type > 4 ? 1 : type);
+    if (type > 4) await page.locator('#save-type').selectOption(String(type));
     await page.locator('#edit-login').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#save-type').inputValue(), String(type));
   };
   for (const { type, key, values, editField } of cases) {
     const name = 'Browser ' + key, notes = 'Notes for ' + key;
@@ -247,12 +286,16 @@ try {
   assert.equal(removed.method + ' ' + removed.path, 'PUT /api/ciphers/' + removed.id + '/delete');
   const permittedWrites = writes.length;
   for (const [group, name] of [['active', 'PAM item'], ['archive', 'Archived note'], ['trash', 'Discarded note']]) {
-    await page.getByRole('combobox', { name: 'Vault', exact: true }).selectOption(group);
+    if (group !== 'active') {
+      await page.locator('.vault-back').click();
+      await page.locator('.vault-category[data-category="' + group + '"]').click();
+    }
     await open(name);
     assert.equal(await button('Edit').count(), 0);
     await button('Back').click();
   }
-  await page.getByRole('combobox', { name: 'Vault', exact: true }).selectOption('active');
+  await page.locator('.vault-back').click();
+  await page.locator('.vault-all').click();
   await open('Protected passport');
   const password = page.getByLabel('Master password for Protected passport', { exact: true });
   await password.fill('wrong fixture master');
@@ -291,6 +334,7 @@ try {
   }
   await page.reload();
   await page.locator('#search').waitFor();
+  await page.locator('.vault-all').click();
   await open('Browser sshKey');
   await button('Edit').click();
   await page.locator('#typed-publicKey').waitFor();
@@ -314,6 +358,9 @@ try {
   assert.equal(await page.getByRole('heading', { name: 'Browser card', exact: true }).count(), 0);
   await page.getByRole('heading', { name: 'Browser secureNote', exact: true }).waitFor();
   await button('new').click();
+  await dialog.waitFor();
+  assert.equal(await dialog.locator('[data-new-type="3"]').count(), 0);
+  await choose(1);
   await page.locator('#save-type').waitFor();
   assert.equal(await page.locator('#save-type option[value="3"]').count(), 0);
   assert.equal(writes.length, permittedWrites);

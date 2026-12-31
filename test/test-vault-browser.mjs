@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { checkVaultCards } from './vault-browser/cards.mjs';
+import { checkVaultCategories } from './vault-browser/categories.mjs';
 import { checkSiteAutofill } from './vault-browser/autofill.mjs';
 import { checkFieldMenus } from './vault-browser/field-menus.mjs';
 import { checkTotpScan } from './vault-browser/totp-scan.mjs';
@@ -31,7 +32,8 @@ try {
   await checkCodes(context, popupUrl);
   await checkCodeIcons(context, popupUrl);
   await checkPopupResume(context, worker, popupUrl);
+  await checkVaultCategories(context, popupUrl);
 } finally {
   await context.close();
 }
-console.log('Chromium vault cards, verification codes and website navigation checks ok');
+console.log('Chromium vault categories, cards, verification codes and website navigation checks ok');

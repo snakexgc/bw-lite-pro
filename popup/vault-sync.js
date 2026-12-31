@@ -2,7 +2,7 @@ import { syncVaultAccount } from '../vault/sync.js';
 import { accountTask, acct, adoptAccounts, byName, keyIsCurrent, sess, unlocked } from './accounts.js';
 import { warmServerConfig } from '../platform/server-features.js';
 import { local, popup, session } from './state.js';
-import { readVaultIndex, writeVaultList, writeVaultSummary } from '../vault/cache.js';
+import { hydrateLoginPlacement, readVaultIndex, writeVaultList, writeVaultSummary } from '../vault/cache.js';
 import * as bw from '../platform/bitwarden.js';
 import { errorText } from '../i18n/messages.js';
 import { vaultView } from './vault-list.js';
@@ -97,16 +97,20 @@ async function syncActive() {
 async function latestList(a, restoreSession = false) {
   const slot = `${a.id}:summary8`;
   const stored = (await session.get(slot))[slot];
+  let cached;
   if (stored != null) {
     try {
-      const cached = JSON.parse(stored);
-      if (bw.isVaultList(cached) && cached.every(i => i.a === a.id)) return cached;
+      const list = JSON.parse(stored);
+      if (bw.isVaultList(list) && list.every(i => i.a === a.id)) cached = list;
     } catch {}
-    await session.remove(slot);
+    if (!cached) await session.remove(slot);
   }
-  const fromDisk = await readVaultIndex(local, a.id, popup.keys[a.id]);
-  if (restoreSession && fromDisk) await writeVaultSummary(session, a.id, JSON.stringify(fromDisk));
-  return fromDisk;
+  const items = cached ?? await readVaultIndex(local, a.id, popup.keys[a.id]);
+  if (!items) return items;
+  // An unreadable folder directory must not block access to cached logins.
+  const updated = await hydrateLoginPlacement(local, a.id, popup.keys[a.id], items).catch(() => false);
+  if (restoreSession && (!cached || updated)) await writeVaultSummary(session, a.id, JSON.stringify(items));
+  return items;
 }
 
 export { latestList, loadAccount, loadEquiv, loadVaults, merge, setList, syncAccount, syncActive };

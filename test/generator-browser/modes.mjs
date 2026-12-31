@@ -114,7 +114,8 @@ export async function checkGeneratorModes(popup) {
   await mode('Password').check();
   const beforeVault = await record(popup);
   await button(nav(popup), 'Vault').click();
-  await button(popup, 'new').click();
+  await popup.locator('#vault-new').click();
+  await popup.locator('button[data-new-type="1"]').click();
   await button(popup, 'Gen').click();
   const editorPassword = popup.locator('#save-password');
   await popup.waitForFunction(el => el.value.length > 0, await editorPassword.elementHandle());

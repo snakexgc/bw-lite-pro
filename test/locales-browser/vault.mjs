@@ -23,11 +23,15 @@ export async function checkLocalizedVault(page, locale, manifest) {
   await page.reload();
   await page.locator('#search').waitFor();
   const search = await page.locator('#search').boundingBox();
-  const filter = await page.locator('.vault-filter select').boundingBox();
-  assert.ok(search.width > filter.width, 'the search field has more space than the vault filter');
+  const filter = await page.locator('.vault-filter').boundingBox();
+  assert.ok(search.width > filter.width / 2, 'the search field occupies most of the filter bar');
+  assert.equal(await page.locator('.vault-filter select').count(), 0);
   assert.equal(await page.locator('.bar .brand').innerText(), manifest.name);
-  assert.equal(await page.getByRole('region', { name: locale.all, exact: true }).locator('.section-count').innerText(), '2');
+  assert.equal(await page.getByRole('region', { name: locale.noFolder, exact: true }).locator('.section-count').innerText(), '2');
   assert.equal(await page.getByRole('region', { name: locale.suggestions, exact: true }).count(), 0);
+  await page.locator('.vault-all').click();
+  assert.equal(await page.getByRole('region', { name: locale.all, exact: true }).locator('.section-count').innerText(), '2');
+  await page.locator('.vault-back').click();
   await page.locator('#search').fill('$1');
   assert.equal(await page.getByRole('region', { name: locale.results, exact: true }).locator('.section-count').innerText(), '2');
   await checkWidth(page);
@@ -59,7 +63,7 @@ export async function checkManualFill(context, worker, locale) {
   await sitePopup.setViewportSize(popupSize);
   const suggestions = sitePopup.getByRole('region', { name: locale.suggestions, exact: true });
   assert.equal(await suggestions.locator('.section-count').innerText(), '0');
-  assert.equal(await sitePopup.getByRole('region', { name: locale.all, exact: true }).locator('.section-count').innerText(), '2');
+  assert.equal(await sitePopup.getByRole('region', { name: locale.noFolder, exact: true }).locator('.section-count').innerText(), '2');
   await sitePopup.locator('#search').fill('example-one');
   await sitePopup.getByRole('button', { name: locale.fill, exact: true }).click();
   await sitePopup.getByRole('button', { name: locale.fillOnce, exact: true }).waitFor();
@@ -140,7 +144,8 @@ export async function checkPendingSave(context, worker, url, locale) {
   assert.equal(await bubbles.count(), 2);
   assert.equal(await save.locator('#pending-login').count(), 0);
   await checkWidth(save);
-  const savedCard = save.getByRole('region', { name: locale.all, exact: true }).locator('.login-card').first();
+  const saved = save.getByRole('region', { name: locale.noFolder, exact: true });
+  const savedCard = saved.locator('.login-card').first();
   const appearance = card => card.evaluate(el => {
     const style = getComputedStyle(el);
     const lines = ['.login-name', '.login-uri', '.login-username'].map(selector => {
@@ -152,7 +157,7 @@ export async function checkPendingSave(context, worker, url, locale) {
   const savedStyle = await appearance(savedCard);
   assert.deepEqual(await appearance(other), savedStyle);
   const filter = await save.locator('.vault-filter').boundingBox();
-  for (const row of [other, savedCard, save.locator('.section-heading').last()]) {
+  for (const row of [other, savedCard, saved.locator('.vault-toggle')]) {
     const box = await row.boundingBox();
     assert.ok(Math.abs(box.x - filter.x) < 1 && Math.abs(box.width - filter.width) < 1,
       'pending, filter and saved rows share both edges across separate scroll areas');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as bw from '../../platform/bitwarden.js';
 import { commitPendingSave } from '../../vault/pending-login-save.js';
 import { saveManualLogin } from '../../vault/manual-login-save.js';
+import { createFolder } from '../../vault/folder-save.js';
 import { cipherPlacement } from '../../vault/cache.js';
 import { encryptedLoginOptions, readLoginOptions } from '../../vault/login-options.js';
 import { advanced, review, site, storage } from './fixtures.mjs';
@@ -9,13 +10,17 @@ import { advanced, review, site, storage } from './fixtures.mjs';
 // Called by the integration runner with a disposable account/organization.
 export async function integrationPendingReview(api, credentials, organizationId, collectionId, ownerKey) {
   const key = credentials.userKey, acct = { id: 'integration', server: api.server, tokens: api.tokens, protectedKey: credentials.protectedKey };
-  const folder = await bw.api(api, '/folders', 'POST', { name: await bw.encrypt('Review folder', key) });
+  const disk = storage({ accounts: [acct] }), mem = storage({ 'integration:key': bw.b64(key) });
+  const createdFolder = await createFolder(disk, mem, { accountId: acct.id, server: acct.server,
+    protectedKey: acct.protectedKey, name: 'Review folder' });
+  assert.equal(createdFolder.ok, true, JSON.stringify(createdFolder.error));
+  const [folder] = (await readLoginOptions(disk, acct.id, key)).folders;
+  assert.deepEqual(folder, { id: createdFolder.folderId, name: 'Review folder' });
   const collection = await bw.api(api, '/organizations/' + organizationId + '/collections', 'POST', {
     name: await bw.encrypt('Review collection', ownerKey), groups: [], users: [] });
   const synced = await bw.api(api, '/sync'), currentProfile = { ...synced.profile, requireUriChecksums: bw.requiresUriChecksums(synced.profile) };
   const options = await encryptedLoginOptions(synced, key);
-  const disk = storage({ accounts: [acct], 'integration:profile': currentProfile, 'integration:loginOptions': options });
-  const mem = storage({ 'integration:key': bw.b64(key) });
+  await disk.set({ 'integration:profile': currentProfile, 'integration:loginOptions': options });
   const catalog = await readLoginOptions(disk, acct.id, key);
   assert.ok(catalog.collections.some(c => c.id === collection.id && !c.readOnly));
   assert.ok(catalog.folders.some(f => f.id === folder.id && f.name === 'Review folder'));

@@ -32,8 +32,12 @@ function confirmWrite(response, sent, raw, type, location) {
   }
   if (sent.data) {
     if (!contains(JSON.parse(response.data), JSON.parse(sent.data))) throw issue('loginSaveUnconfirmed');
-  } else if (!['name', 'notes', types[type], 'fields', 'passwordHistory'].every(field => contains(response[field], sent[field])))
-    throw issue('loginSaveUnconfirmed');
+  } else {
+    // Vaultwarden can return [] when a new item omitted its empty password history.
+    if (!contains(response.passwordHistory, sent.passwordHistory ?? []) ||
+        !['name', 'notes', types[type], 'fields'].every(field => contains(response[field], sent[field])))
+      throw issue('loginSaveUnconfirmed');
+  }
   return response;
 }
 

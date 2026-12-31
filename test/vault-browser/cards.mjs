@@ -27,6 +27,7 @@ export async function checkVaultCards(context, popupUrl) {
       && bw.isVaultList(JSON.parse(cache[id + ':summary8'])) && !cache[id + ':summary8'].includes('fixture-password'));
   }), 'upgrading offline replaces legacy plaintext lists with summaries for both accounts');
   const workspace = popup.locator('.login-card').filter({ has: popup.getByText(items[0].username, { exact: true }) });
+  await workspace.waitFor();
   assert.equal(await workspace.count(), 1, 'logins for the same workspace share a card');
   assert.ok(await workspace.getByText('Example Workspace', { exact: true }).isVisible(), 'the saved name identifies the accounts sharing these sites');
   assert.ok(await workspace.getByText('Personal', { exact: true }).isVisible());

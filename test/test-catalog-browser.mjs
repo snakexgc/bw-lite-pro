@@ -88,6 +88,7 @@ try {
     if (!alarm) await new Promise(resolve => setTimeout(resolve, 50));
   }
   assert.equal(alarm?.periodInMinutes, 5);
+  await page.locator('.vault-all').click();
   const card = title => page.locator('.login-card').filter({ has: page.getByRole('heading', { name: title }) });
   const open = async title => {
     await card(title).getByRole('button', { name: 'View', exact: true }).click();
@@ -139,18 +140,19 @@ try {
     }
     await back();
   }
-  const group = page.getByRole('combobox', { name: 'Vault' });
+  await page.locator('.vault-back').click();
   for (const choice of ['archive', 'trash']) {
-    await group.selectOption(choice);
+    await page.locator('.vault-category[data-category="' + choice + '"]').click();
     await open(choice + ' login');
     await detail.getByText('Fixture user', { exact: true }).waitFor();
     assert.equal(await detail.getByLabel('Password', { exact: true }).getAttribute('type'), 'password');
     assert.equal(await page.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
     await back();
-    assert.equal(await group.inputValue(), choice);
+    await page.getByRole('region', { name: choice === 'archive' ? 'Archive' : 'Trash' }).waitFor();
     await card(choice + ' login').waitFor();
+    await page.locator('.vault-back').click();
   }
-  await group.selectOption('active');
+  await page.locator('.vault-all').click();
   await open('No password access');
   await detail.getByText('Visible holder').waitFor();
   assert.equal(await containsValue('forbidden'), false);

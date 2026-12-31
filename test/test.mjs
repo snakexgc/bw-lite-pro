@@ -21,6 +21,7 @@ await import('./website-icon.mjs');
 await import('./totp-import.mjs');
 await import('./qr.mjs');
 await import('./test-totp-save.mjs');
+await import('./test-folder-save.mjs');
 await import('./test-cipher-blob.mjs');
 await import('./test-pending-saves.mjs');
 await import('./test-generator.mjs');

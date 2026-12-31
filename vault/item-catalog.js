@@ -2,6 +2,7 @@ import { clearKey, decStr, decrypt, loginOrganizationKey, unb64 } from '../platf
 import { cipherBlob, openCipherBlob } from './cipher-blob.js';
 import { readItem, types } from '../transfer/cipher-codec.js';
 import { attachmentDetails } from './login-details.js';
+import { summaryPlacement } from './login-summary.js';
 import { vaultResponse } from './sync-response.js';
 import { blobLoginUris, verifiedLoginUris } from './login-reader.js';
 import { allowedItemType } from './item-types.js';
@@ -72,7 +73,7 @@ export async function catalogItems(storage, id, key) {
         : itemDescription(raw, owner, profile)); }
       catch { continue; }
       items.push({ id: raw.id, a: id, type: raw.type, ...description, ...(restricted && { restricted: true }), group, rev: raw.revisionDate,
-        favorite: !!raw.favorite, reprompt: raw.reprompt === 1, hidden: raw.viewPassword === false });
+        ...summaryPlacement(raw), favorite: !!raw.favorite, reprompt: raw.reprompt === 1, hidden: raw.viewPassword === false });
     }
   }
   const latest = await storage.get([p + 'generation', p + 'profile', p + 'transfer', p + 'catalogIds']);

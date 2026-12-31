@@ -24,11 +24,17 @@ Export starts with password-protected JSON selected. Use the file password to re
 
 ## Find and manage logins
 
-**Autofill suggestions** lists matches for the current page. **All items** lists logins from every unlocked vault. Search by name, username or saved website. Each card shows the entry name when present, followed by its websites and usernames. Click the arrow beside a website to open it in a new tab.
+**Autofill suggestions** lists matches for the current page. Below it, browse favorites, item types, personal folders and shared folders. Click a section heading to collapse it. Folder counts include only items directly inside that folder. Open a folder to see its subfolders.
+
+If you have fewer than 100 items outside folders and no shared folders, **No folder** lists those items directly. Otherwise, open **No folder** under **My folders**. **Hidden items** contains **Archive** and **Trash**.
+
+Choose **All items** for the full list of active items across unlocked vaults. Search by name, username or saved website. Opening a type or folder narrows the search to that list. Each login card shows the entry name when present, followed by its websites and usernames. Click the arrow beside a website to open it in a new tab.
 
 In **Vault**, **Codes** and the login picker in **Add TOTP**, start a search with `u:` for usernames, `n:` for names or `w:` for websites. For example, `u:alice` finds usernames containing “alice” and `!u:alice` excludes them. The same exclusion rule applies to `!n:` and `!w:`. Use the buttons in the search box to match case, match whole words or use a regular expression.
 
-Use **new** to add a login or **edit** beside a username to update it. The popup lists login items only. The editor includes website match rules, favorite and master-password re-prompt settings, passkey details, folders and collections, and custom fields. When automatic filling is enabled, you can set a page-load preference for each login. If a login contains a TOTP secret, its current code and remaining time appear beside the account. Click the code to copy it. You can add a secret or an `otpauth://` URI in the editor.
+Choose **new** to add a login, card, identity, secure note or folder. Your organization may restrict which types appear. For other types, including SSH keys, open the login editor and change **Item type**. To nest a folder under an existing one, include the parent name and a slash, as in `Work/Travel`.
+
+Choose **edit** beside a username to update a login. The login editor includes website match rules, favorite and master-password re-prompt settings, passkey details, folders and collections, and custom fields. When automatic filling is enabled, you can set a page-load preference for each login. If a login contains a TOTP secret, its current code and remaining time appear beside the account. Click the code to copy it. You can add a secret or an `otpauth://` URI in the editor.
 
 You can change an organization login’s collections in the editor. The extension selects the collection endpoint from the server configuration, including the one supported by Vaultwarden servers that report API compatibility version `2026.6.0`. Login fields and collection assignments save separately. [Tested server versions and endpoints](bitwarden-request-audit.md)
 

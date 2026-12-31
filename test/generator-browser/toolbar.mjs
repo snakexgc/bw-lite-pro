@@ -130,7 +130,11 @@ export async function checkToolbarLayout(driver) {
   assert.equal(short.height, 600, 'short vault opens at the default height when the display has room');
   assert.equal(short.nav.width, short.width);
   assert.equal(short.nav.y + short.nav.height, short.height);
+  await select(popup, '.vault-all');
+  await ready(popup, '.login-card .login-username');
   await checkShort(popup);
+  assert.deepEqual(await measure(popup), short, 'the single-item list keeps the shared controls in place');
+  await select(popup, '.vault-back');
   await select(popup, '.nav-codes');
   await ready(popup, '#codes-search');
   await checkShort(popup);
@@ -183,7 +187,10 @@ export async function checkToolbarLayout(driver) {
   assert.deepEqual(await measure(popup), short);
 
   // Opening a secondary view must keep the browser-owned popup at the same size.
-  await select(popup, '.bar [title="Add login"]');
+  await select(popup, '#vault-new');
+  await ready(popup, 'button[data-new-type="1"]:enabled');
+  assert.deepEqual(await popup.evaluate(w => [w.innerWidth, w.innerHeight]), [480, 600]);
+  await select(popup, 'button[data-new-type="1"]');
   await ready(popup, '#save-name');
   assert.deepEqual(await popup.evaluate(w => [w.innerWidth, w.innerHeight]), [480, 600]);
   const editorTextNodes = await popup.evaluate(w => [...w.document.querySelectorAll('main, .vault-editor > .main-scroll')]
@@ -241,7 +248,8 @@ export async function checkToolbarLayout(driver) {
   assert.ok(await driver.locator('.main-scroll').evaluate(area => area.scrollTop > 0));
   assert.deepEqual(await measure(window), compact, 'settings scrolls within the same compact viewport');
   await button(nav(driver), 'Vault').click();
-  await driver.getByTitle('Add login', { exact: true }).click();
+  await driver.locator('#vault-new').click();
+  await driver.locator('button[data-new-type="1"]').click();
   await driver.locator('#save-name').waitFor();
   await checkEditorFooter(window);
 }

@@ -1,6 +1,8 @@
 import { allowedItemType, loginTypeAllowed } from './item-types.js';
 import * as bw from '../platform/bitwarden.js';
 import { activeLogin } from './login-details.js';
+import { readLoginOptions } from './login-options.js';
+import { summaryPlacement } from './login-summary.js';
 import { vaultResponse } from './sync-response.js';
 
 const decoder = new TextDecoder();
@@ -28,6 +30,27 @@ export async function clearLegacyLists(session, accountIds, local) {
 
 export function legacyIndexes(id) {
   return [':index', ':index2', ':index3', ':index4', ':index5', ':index6', ':index7'].map(suffix => id + suffix);
+}
+
+// Upgrade old summaries offline, under the same account lock as the list read.
+// Only inspect filing IDs on matching active ciphers, never decrypt their fields.
+export async function hydrateLoginPlacement(local, id, key, items) {
+  const missing = items.filter(item => item.a === id && item.folderId === undefined);
+  if (!missing.length) return false;
+  const options = await readLoginOptions(local, id, key);
+  if (!options.folders?.length && !options.collections?.length) return false;
+  let changed = false;
+  for (let i = 0; i < missing.length; i += 64) {
+    const slots = missing.slice(i, i + 64).map(item => id + ':c:' + item.id);
+    const batch = await local.get(slots);
+    for (const [offset, slot] of slots.entries()) {
+      const item = missing[i + offset], raw = vaultResponse(batch[slot]);
+      if (!activeLogin(raw) || raw.id !== item.id || raw.revisionDate !== item.rev) continue;
+      Object.assign(item, summaryPlacement(raw));
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function cachedProfile(profile) {

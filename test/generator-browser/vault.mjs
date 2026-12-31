@@ -25,7 +25,8 @@ export async function checkEditorOwner(page) {
   for (const existing of [true, false]) {
     if (existing) await button(card('Second login'), 'edit').click();
     else {
-      await button(page, 'new').click();
+      await page.locator('#vault-new').click();
+      await page.locator('button[data-new-type="1"]').click();
       await page.locator('#save-account').selectOption('second');
     }
     await button(page, 'Gen').click();

@@ -15,6 +15,60 @@
 .section-count, .section-empty, .fill-destination dt { color: var(--muted); font-size: 11px; font-weight: 400; }
 .section-empty { margin: 0; }
 
+.vault-filter > button { flex: none; }
+.vault-back::before, .vault-toggle::after {
+  content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 1px 1px 0 0;
+}
+.vault-back::before { transform: rotate(-135deg); margin-inline: 2px 5px; }
+.vault-section > .section-heading { gap: 8px; overflow-wrap: anywhere; }
+.vault-toggle {
+  width: 100%; min-height: 24px; padding: 0; border: 0;
+  gap: 8px; font: inherit; text-align: start;
+}
+.vault-toggle .section-count { margin-inline-start: auto; }
+.vault-toggle::after { margin: 3px 3px 0 0; color: var(--muted); transform: rotate(-45deg); }
+.vault-toggle[aria-expanded=false]::after { margin-top: -3px; transform: rotate(135deg); }
+.vault-group .section-heading:only-child { margin-bottom: 0; }
+.vault-home .vault-toggle:hover:not(:disabled) { background: none; color: var(--fg); }
+.vault-toggle:hover::after, .vault-toggle:hover .section-count { color: var(--fg); }
+
+.vault-category-list { border: 1px solid var(--line); border-radius: var(--radius); }
+.vault-category-list + .list { margin-top: 6px; }
+.vault-category { position: relative; justify-content: flex-start; width: 100%; padding: 7px 10px; gap: 8px; border: 0; text-align: start; }
+.vault-category + .vault-category::before { content: ''; position: absolute; inset: 0 10px auto; border-top: 1px solid var(--line); }
+.vault-category-list .vault-category:hover:not(:disabled) { background: color-mix(in srgb, var(--muted) 14%, var(--bg)); color: var(--fg); }
+.vault-category:focus-visible, .vault-toggle:focus-visible { outline-offset: -2px; }
+.vault-category:disabled { opacity: 1; color: var(--muted); }
+.category-text { flex: 1; min-width: 0; }
+.category-text > * { display: block; overflow: hidden; text-overflow: ellipsis; }
+.category-text small, .category-count { color: var(--muted); font-size: 11px; }
+.category-icon { flex: none; width: 16px; height: 16px; background: var(--muted); mask: var(--category-icon) center / contain no-repeat; }
+.vault-category:hover:enabled .category-icon { background: var(--fg); }
+.category-login { --category-icon: url('../../icons/globe.svg'); }
+.category-card { --category-icon: url('../../icons/card.svg'); }
+.category-identity { --category-icon: url('../../icons/identity.svg'); }
+.category-secureNote { --category-icon: url('../../icons/note.svg'); }
+.category-sshKey { --category-icon: url('../../icons/key.svg'); }
+.category-bankAccount { --category-icon: url('../../icons/bank.svg'); }
+.category-driversLicense { --category-icon: url('../../icons/license.svg'); }
+.category-passport { --category-icon: url('../../icons/passport.svg'); }
+.category-folder { --category-icon: url('../../icons/folder.svg'); }
+.category-collection { --category-icon: url('../../icons/shared-folder.svg'); }
+.category-archive { --category-icon: url('../../icons/archive.svg'); }
+.category-trash { --category-icon: url('../../icons/trash.svg'); }
+.category-locked { --category-icon: url('../../icons/locked.svg'); }
+#vault-new-dialog {
+  width: min(280px, 100% - 24px); max-height: calc(100dvh - 24px); padding: 0;
+  border: 1px solid var(--line); border-radius: var(--radius); color: var(--fg); background: var(--bg);
+}
+#vault-new-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.vault-new-options { display: grid; padding: 12px; gap: 10px; }
+.vault-new-options .section-heading { margin: 0; }
+.vault-new-options > button { justify-self: end; min-width: 60px; }
+@media (forced-colors: active) {
+  .category-icon { forced-color-adjust: none; background: ButtonText; }
+}
+
 .login-card { padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); content-visibility: auto; contain-intrinsic-block-size: auto 54px; }
 .login-card + .login-card { margin-top: 6px; }
 .login-card > .vault { float: inline-end; max-width: 35%; margin-inline-start: 8px; font-size: 11px; line-height: 18px; color: var(--muted); white-space: nowrap; }

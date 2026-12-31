@@ -7,7 +7,44 @@ import { sealCipherBlob } from '../vault/cipher-blob.js';
 import { catalogDetail, catalogItems } from '../vault/item-catalog.js';
 import { matchVaultSearch, parseVaultQuery, vaultSearchValues } from '../vault/search.js';
 import { vaultResponse } from '../vault/sync-response.js';
-import { clearLegacyLists, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault/cache.js';
+import { clearLegacyLists, hydrateLoginPlacement, readVaultIndex, readVaultItem, vaultItemIsCurrent, writeVaultSummary } from '../vault/cache.js';
+
+async function placementChecks(raw, summary, profile, key) {
+  const moved = { ...raw, folderId: 'work', sharedFolderIds: ['team', 'support'] };
+  const refresh = async (cipher, previous) =>
+    (await bw.listVault({ profile, ciphers: [cipher] }, key, new Map([[raw.id, previous]])))[0];
+  const filed = await refresh(moved, summary);
+  assert.deepEqual(filed, { ...summary, folderId: 'work', collectionIds: ['team', 'support'] });
+  assert.deepEqual(bw.toVaultSummary(await bw.decryptLogin(moved, profile, key)), filed);
+  assert.equal(await refresh(moved, filed), filed);
+  const reassigned = await refresh({ ...moved, collectionIds: ['new'] }, filed);
+  assert.deepEqual(reassigned.collectionIds, ['new']);
+  assert.deepEqual(await refresh(raw, reassigned), summary);
+  assert.equal(bw.isVaultList([{ ...summary, folderId: { name: 'invalid' } }]), false);
+  assert.equal(bw.isVaultList([{ ...summary, collectionIds: [{ name: 'invalid' }] }]), false);
+
+  const { folderId, collectionIds, ...legacy } = summary;
+  assert.ok(bw.isVaultList([legacy]));
+  assert.deepEqual(await refresh(moved, legacy), filed);
+  const old = Array.from({ length: 65 }, (_, i) => ({ ...legacy, a: 'account', id: 'login-' + i }));
+  const items = [...old, { ...legacy, a: 'other' }, { ...filed, a: 'account' }];
+  let directory;
+  const reads = [];
+  const local = { async get(slots) {
+    if (slots === 'account:loginOptions') return { [slots]: directory };
+    reads.push(slots.length);
+    return Object.fromEntries(slots.map(slot => [slot, { ...moved, id: slot.slice('account:c:'.length) }]));
+  } };
+  assert.equal(await hydrateLoginPlacement(local, 'account', key, items), false);
+  assert.deepEqual(reads, []);
+  directory = await bw.encrypt(JSON.stringify({ folders: [], collections: [{ id: 'team' }] }), key);
+  assert.equal(await hydrateLoginPlacement(local, 'account', key, items), true);
+  assert.deepEqual(reads, [64, 1]);
+  assert.deepEqual(old[64], { ...filed, a: 'account', id: 'login-64' });
+  assert.equal(items[65].folderId, undefined);
+  assert.equal(await hydrateLoginPlacement(local, 'account', key, items), false);
+  assert.deepEqual(reads, [64, 1], 'upgraded summaries do not reread ciphers');
+}
 
 async function cacheChecks(raw, full, summary, profile, key) {
   const stored = new Map([['account:profile', profile], ['account:ids', [raw.id]], ['account:c:' + raw.id, raw]]);
@@ -175,9 +212,11 @@ export async function vaultSummaryChecks() {
   assert.ok(bw.isVaultList([summary]));
   assert.deepEqual(JSON.parse(JSON.stringify(summary)), {
     id: raw.id, rev: raw.revisionDate, name: 'Portal', username: 'alice', uris: [url], m: [3], uriStamp: summary.uriStamp,
+    folderId: null, collectionIds: [],
     hasPassword: true, hasTotp: true, hasFields: true, note: true, reprompt: true, viewPassword: false, favorite: false,
     passkeys: [{ rpId: 'example.test', credentialId: 'credential', userName: 'alice', discoverable: 'true' }],
   });
+  await placementChecks(raw, summary, profile, key);
   assert.equal(bw.isVaultList([{ ...summary, fields: [] }]), false);
   const archived = { ...raw, archivedDate: '2026-12-01T10:00:00Z' };
   assert.deepEqual(await bw.listVault({ profile, ciphers: [archived] }, key, cachedUrls), []);
@@ -255,11 +294,14 @@ export async function vaultSummaryChecks() {
   assert.deepEqual(vaultResponse(fromApi), { profile: { organizations: [], providerOrganizations: [{ providerId: 'p', id: 'o' }] },
     ciphers: [{ id: 'i', login: { passwordRevisionDate: 'date' }, viewPassword: false }], policies: [{ data: { KeyKeptAsSent: true } }] });
   assert.throws(() => vaultResponse({ viewPassword: false, ViewPassword: true }));
-  const partial = { ...orgItem, partialData: JSON.stringify({ name: await e('Public name'), username: raw.login.username, uris: [
-    { uri: await e('https://invalid.example'), uriChecksum: checksum }, raw.login.uris[0] ], password: raw.login.password }) };
+  const partial = { ...orgItem, folderId: 'org-folder', sharedFolderIds: ['shared'],
+    partialData: JSON.stringify({ name: await e('Public name'), username: raw.login.username, uris: [
+      { uri: await e('https://invalid.example'), uriChecksum: checksum }, raw.login.uris[0] ], password: raw.login.password }) };
   const state = { 'a:catalogIds': [partial.id], 'a:transfer': { policies: [] }, 'a:profile': provider, ['a:c:' + partial.id]: partial };
   const store = { get: async slots => Object.fromEntries(slots.map(slot => [slot, state[slot]])) };
   const [description] = await catalogItems(store, 'a', key);
+  assert.deepEqual([description.folderId, description.collectionIds], ['org-folder', ['shared']]);
+  assert.equal(Object.hasOwn(description, 'organizationId'), false);
   assert.deepEqual([description.name, description.uris, description.restricted], ['Public name', [url], true]);
   assert.equal(Object.hasOwn(description, 'username'), false);
   const restricted = await catalogDetail(store, description, key);

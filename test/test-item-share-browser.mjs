@@ -118,7 +118,7 @@ try {
       passwordHistory: [{ password: 'omitted-history', lastUsedDate: date }] };
     const raw = { ...await mapContent(data, text, 'encrypt'), type: 1, id: source,
       creationDate: date.replace('T', ' '), revisionDate: date,
-      reprompt: 1, folderId: group, attachments: [{ id: 'omitted-attachment', fileName: await text('omitted file') }] };
+      reprompt: 1, folderId: group, favorite: true, attachments: [{ id: 'omitted-attachment', fileName: await text('omitted file') }] };
     const profile = { organizations: [] }, rows = (await bw.listVault({ profile, ciphers: [raw] }, key)).map(row => ({ ...row, a: 'share' }));
     const email = 'share@example.test', kdf = { kdf: 0, kdfIterations: 5000 };
     const wrapper = await bw.stretch(await bw.makeMasterKey('master fixture', email, kdf));

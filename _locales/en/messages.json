@@ -774,6 +774,30 @@
   "allItems": {
     "message": "All items"
   },
+  "vaultFavorites": {
+    "message": "Favorites"
+  },
+  "vaultTypes": {
+    "message": "Types"
+  },
+  "vaultSearchIn": {
+    "message": "Search in $NAME$",
+    "placeholders": {
+      "name": { "content": "$1" }
+    }
+  },
+  "vaultFolders": {
+    "message": "My folders"
+  },
+  "vaultSharedFolders": {
+    "message": "Shared folders"
+  },
+  "vaultHiddenItems": {
+    "message": "Hidden items"
+  },
+  "vaultPremiumRequired": {
+    "message": "Premium subscription required"
+  },
   "searchResults": {
     "message": "Search results"
   },
@@ -922,6 +946,12 @@
   "newButton": {
     "message": "new"
   },
+  "vaultNewItem": { "message": "Add item" },
+  "vaultNewFolder": { "message": "Add folder" },
+  "vaultFolderHint": { "message": "Use / to nest a folder, for example Work/Travel." },
+  "folderNameRequired": { "message": "Enter a folder name." },
+  "folderSaveUnconfirmed": { "message": "Folder creation was not confirmed. Sync and check your folders before trying again." },
+  "folderSavedCacheError": { "message": "The folder was created. Sync to refresh your folder list." },
   "addLogin": {
     "message": "Add login"
   },
